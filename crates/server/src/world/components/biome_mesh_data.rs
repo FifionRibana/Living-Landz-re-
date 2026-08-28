@@ -654,8 +654,36 @@ impl BiomeMeshData {
                             }
                             _ => {}
                         }
+                    } else if let Some(ids) = ymir_biome_ids {
+                        // Out-of-chunk neighbor, Ymir path: read the AUTHORITATIVE
+                        // resolved biome grid (itself derived from water_class /
+                        // lake_mask) — same classification as the in-chunk branch.
+                        // This replaces re-deriving water from a normalized-height
+                        // threshold + the lake map: `water_threshold_norm` is the
+                        // manifest sea-level norm (0.5), which does NOT match the
+                        // u16 height encoding (sea sits at ~0.586), so the old test
+                        // misclassified coastal ocean; water_class answers
+                        // ocean-vs-inland exactly, so drive sea-vs-lake from it.
+                        let (world_w, world_h) = world_dims;
+                        let npos = hex_layout.hex_to_world_pos(*neighbor);
+                        let sx = (npos.x / world_w * img_w as f32) as i32;
+                        let sy = (npos.y / world_h * img_h as f32) as i32;
+                        if sx >= 0 && sy >= 0 && (sx as u32) < img_w && (sy as u32) < img_h {
+                            match BiomeTypeEnum::from_id(
+                                ids[sy as usize * img_w as usize + sx as usize] as i16,
+                            ) {
+                                Some(BiomeTypeEnum::Ocean) | Some(BiomeTypeEnum::DeepOcean) => {
+                                    has_ocean_neighbor = true;
+                                }
+                                Some(BiomeTypeEnum::Lake) => has_lake_neighbor = true,
+                                Some(BiomeTypeEnum::River) => has_river_neighbor = true,
+                                _ => {}
+                            }
+                        }
                     } else if let Some((hm_data, hm_w, hm_h)) = enriched_heightmap {
-                        // Out-of-chunk neighbor: fallback to heightmap + lake map
+                        // Azgaar path (no resolved id grid): fall back to the
+                        // heightmap threshold + lake map. If a container lacks
+                        // water_class this keeps the previous behaviour.
                         let (world_w, world_h) = world_dims;
                         let npos = hex_layout.hex_to_world_pos(*neighbor);
                         let nh = Self::sample_enriched_height(

@@ -84,8 +84,9 @@ pub fn spawn_ocean(
     let world_width = ocean_data.world_width;
     let world_height = ocean_data.world_height;
 
-    // Normalized sea level (Ymir: calibrated ~0.574; Azgaar: 0.0). Drives the
-    // SDF-anchored shore + metric-depth path in the ocean shader.
+    // Normalized sea level from the manifest (Ymir modern: 0.5 — height decodes to
+    // true metres with 0 m at the coastline by construction; Azgaar: 0.0). Drives
+    // the SDF-anchored shore + metric-depth path in the ocean shader.
     let sea_level_norm = cache
         .get_terrain_global()
         .map(|g| g.sea_level_norm)

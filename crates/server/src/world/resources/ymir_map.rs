@@ -81,6 +81,13 @@ pub struct Layer {
     pub height: Option<u32>,
     #[serde(default)]
     pub endianness: Option<String>,
+    /// Metric decode range for a metric raster (metres at code 0 / code MAX).
+    /// Present on modern (`true-metres`) containers; absent on legacy ones — its
+    /// presence is what distinguishes the two (see [`YmirMap::load`]).
+    #[serde(default)]
+    pub min_m: Option<f32>,
+    #[serde(default)]
+    pub max_m: Option<f32>,
 }
 
 // ---------------------------------------------------------------------------
@@ -188,53 +195,139 @@ impl HeightField {
         self.km_per_cell * 1000.0
     }
 
-    /// Re-anchor sea level to the height sampled along the vector coastline.
+    /// Audit the metric zero against the height sampled along the vector
+    /// coastline. **Telemetry by default; re-anchors only legacy containers.**
     ///
-    /// The manifest's `sea_level_norm` (0.5) does not match this map's u16
-    /// encoding: `coastline.geojson` (the authoritative 0 m contour, shared with
-    /// `cliffs.geojson`) actually sits at ~0.574 of the u16 range. Trusting 0.5
-    /// puts the height-derived land/sea boundary (`effective_binary`, mesh, biome)
-    /// ~0.07 norm — dozens of cells — seaward of the real coast, which makes the
-    /// ocean-SDF sign flip far from the coastline (a discontinuous SDF → a 1-px
-    /// beach) and paints a below-sea band as land ("blue spots").
+    /// Modern (true-metres) containers pin `0 m` to the coastline by
+    /// construction (the height layer ships its own `min_m`/`max_m`). We sample
+    /// the metric height **bilinearly** at each sub-cell coastline coordinate
+    /// (the isoline runs *between* cell centres, so nearest-cell rounding reads
+    /// the land- or sea-side cell and biases the result by O(metres)), take the
+    /// median offset from `0 m`, and **warn** only if it exceeds a RELIEF-AWARE
+    /// tolerance.
     ///
-    /// We calibrate `sea_level_norm` to the **median** height-norm along the
-    /// coastline (robust; the spread is ~0.001), then re-anchor `min_m`/`max_m` so
-    /// `metres_of_u16` reports **0 m at that norm**. The total metric span (hence
-    /// `metres_per_height_unit`, hence slopes) is preserved — only the zero moves.
-    /// No-op if the coastline is absent (keep the manifest values).
-    pub fn calibrate_sea_level_from_coastline(&mut self, coastline: &[Vec<[f32; 2]>]) {
-        let w = self.width as usize;
-        let mut norms: Vec<f32> = Vec::new();
-        for line in coastline {
-            for p in line {
-                let cx = (p[0].round() as i64).clamp(0, self.width as i64 - 1) as usize;
-                let cy = (p[1].round() as i64).clamp(0, self.height as i64 - 1) as usize;
-                norms.push(self.data[cy * w + cx] as f32 / 65535.0);
+    /// The tolerance is a quarter of the median |height gradient| along the coast
+    /// (metres per cell — i.e. slope × `metres_per_cell`), floored at a few
+    /// quantisation steps so a perfectly flat coast still tolerates u16 noise. It
+    /// is deliberately NOT one quantisation step: that conflates the u16
+    /// resolution (~0.14 m) with the sub-cell contour-location error, which
+    /// scales with the coastal relief across one cell (several metres), and made
+    /// the check warn on every map. A genuine producer anchoring error (a bias
+    /// larger than the local sub-cell uncertainty) still trips it.
+    ///
+    /// LEGACY containers (`legacy == true`, no per-layer metric range) predate
+    /// true metres: their manifest `sea_level_norm` (0.5) does not match the u16
+    /// encoding (the coast actually sits at ~0.574), which pushed the land/sea
+    /// boundary dozens of cells seaward ("blue spots"). For those — and ONLY
+    /// those — we re-anchor `sea_level_norm`/`min_m`/`max_m` onto the (nearest-
+    /// cell) coastline median, preserving the span. No-op if the coast is absent.
+    pub fn audit_sea_level_from_coastline(&mut self, coastline: &[Vec<[f32; 2]>], legacy: bool) {
+        let w = self.width as i64;
+        let h = self.height as i64;
+        let step_m = self.metres_per_height_unit(); // one u16 quantisation step
+
+        // Sample everything under an immutable borrow, in a block so the borrow
+        // ends before the (legacy-only) mutation below.
+        let (median_off, off_min, off_max, median_grad, median_norm, n) = {
+            // Metric height at cell `(x, y)`, edge-clamped (row-major, y=0 south —
+            // the coordinate space `coastline.geojson` is authored in).
+            let m_at = |x: i64, y: i64| -> f32 {
+                let xi = x.clamp(0, w - 1) as usize;
+                let yi = y.clamp(0, h - 1) as usize;
+                self.metres_of_u16(self.data[yi * self.width as usize + xi])
+            };
+            // Bilinear metric height at a fractional cell coordinate.
+            let sample_m = |px: f32, py: f32| -> f32 {
+                let (x0, y0) = (px.floor() as i64, py.floor() as i64);
+                let (fx, fy) = (px - x0 as f32, py - y0 as f32);
+                let a = m_at(x0, y0) * (1.0 - fx) + m_at(x0 + 1, y0) * fx;
+                let b = m_at(x0, y0 + 1) * (1.0 - fx) + m_at(x0 + 1, y0 + 1) * fx;
+                a * (1.0 - fy) + b * fy
+            };
+            // |height gradient| at the nearest cell, metres per cell (central diff).
+            let grad_m = |px: f32, py: f32| -> f32 {
+                let (cx, cy) = (px.round() as i64, py.round() as i64);
+                let gx = (m_at(cx + 1, cy) - m_at(cx - 1, cy)) * 0.5;
+                let gy = (m_at(cx, cy + 1) - m_at(cx, cy - 1)) * 0.5;
+                (gx * gx + gy * gy).sqrt()
+            };
+
+            let mut offsets: Vec<f32> = Vec::new();
+            let mut grads: Vec<f32> = Vec::new();
+            let mut norms: Vec<f32> = Vec::new(); // nearest-cell (legacy re-anchor)
+            for line in coastline {
+                for p in line {
+                    offsets.push(sample_m(p[0], p[1]));
+                    grads.push(grad_m(p[0], p[1]));
+                    let cx = (p[0].round() as i64).clamp(0, w - 1) as usize;
+                    let cy = (p[1].round() as i64).clamp(0, h - 1) as usize;
+                    norms.push(self.data[cy * self.width as usize + cx] as f32 / 65535.0);
+                }
             }
-        }
-        if norms.is_empty() {
-            return;
-        }
-        norms.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        let median = norms[norms.len() / 2];
+            if offsets.is_empty() {
+                return;
+            }
+            offsets.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            grads.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            norms.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            let mid = offsets.len() / 2;
+            (
+                offsets[mid],
+                offsets[0],
+                offsets[offsets.len() - 1],
+                grads[grads.len() / 2],
+                norms[norms.len() / 2],
+                offsets.len(),
+            )
+        };
 
-        let span = self.max_m - self.min_m; // preserve metres-per-u16-step
-        let old_norm = self.sea_level_norm;
-        self.sea_level_norm = median;
-        self.min_m = -median * span;
-        self.max_m = self.min_m + span;
+        // Relief-aware tolerance: a quarter of the median relief across one cell
+        // (a sub-cell horizontal uncertainty in metres), floored at a few quant
+        // steps for flat coasts. See the method doc for why this is not `step_m`.
+        let tol_m = (0.25 * median_grad).max(4.0 * step_m);
 
-        tracing::info!(
-            "✓ Ymir sea level calibrated from coastline: sea_level_norm {:.4} → {:.4} \
-             (n={}, spread={:.4}); metric range re-anchored to [{:.0}..{:.0}] m",
-            old_norm,
-            median,
-            norms.len(),
-            norms[norms.len().saturating_sub(1)] - norms[0],
-            self.min_m,
-            self.max_m,
-        );
+        if legacy {
+            let span = self.max_m - self.min_m; // preserve metres-per-u16-step
+            let old_norm = self.sea_level_norm;
+            self.sea_level_norm = median_norm;
+            self.min_m = -median_norm * span;
+            self.max_m = self.min_m + span;
+            tracing::warn!(
+                "Ymir LEGACY container (no per-layer metric range): sea level re-anchored \
+                 from coastline: sea_level_norm {:.4} → {:.4} (bilinear offset was {:.2} m, \
+                 n={}); metric range → [{:.0}..{:.0}] m",
+                old_norm,
+                median_norm,
+                median_off,
+                n,
+                self.min_m,
+                self.max_m,
+            );
+        } else if median_off.abs() > tol_m {
+            tracing::warn!(
+                "⚠ Ymir coastline sits {:.2} m off the metric zero (> relief-aware tol {:.2} m; \
+                 median |grad| {:.1} m/cell, range [{:.2}..{:.2}] m, n={}) — producer sea-level \
+                 anchoring may be off",
+                median_off,
+                tol_m,
+                median_grad,
+                off_min,
+                off_max,
+                n,
+            );
+        } else {
+            tracing::info!(
+                "✓ Ymir coastline at {:.3} m from the metric zero (≤ relief-aware tol {:.2} m; \
+                 median |grad| {:.1} m/cell, range [{:.2}..{:.2}] m, n={}) — metric zero aligned, \
+                 no re-anchoring",
+                median_off,
+                tol_m,
+                median_grad,
+                off_min,
+                off_max,
+                n,
+            );
+        }
     }
 }
 
@@ -438,10 +531,20 @@ impl YmirMap {
             .map(|c| u16::from_le_bytes([c[0], c[1]]))
             .collect();
 
-        // ── metric range from the continent block (no min_m/max_m on the layer) ──
+        // ── metric range ──
+        // Modern (true-metres) containers ship the exact u16 decode endpoints on
+        // the height LAYER (`min_m`/`max_m`) with `0 m == the coastline` by
+        // construction. Prefer those. Legacy containers lack them → fall back to
+        // the continent block, and get sea-level re-anchoring below (their
+        // manifest `sea_level_norm` did not match the u16 encoding).
+        let (min_m, max_m, legacy) = match (hl.min_m, hl.max_m) {
+            (Some(lo), Some(hi)) => (lo, hi, false),
+            _ => {
+                let c = &manifest.continent;
+                (c.sea_level_m - c.max_depth_m, c.sea_level_m + c.max_elevation_m, true)
+            }
+        };
         let c = &manifest.continent;
-        let min_m = c.sea_level_m - c.max_depth_m;
-        let max_m = c.sea_level_m + c.max_elevation_m;
         let mut field = HeightField {
             width,
             height,
@@ -453,12 +556,13 @@ impl YmirMap {
         };
 
         tracing::info!(
-            "✓ Ymir '{}' loaded: {}x{} height, metric [{:.0}..{:.0}] m, sea_level_norm {:.3}, {:.1} m/cell, {:.4} m/u16-step",
+            "✓ Ymir '{}' loaded: {}x{} height, metric [{:.0}..{:.0}] m ({}), sea_level_norm {:.3}, {:.1} m/cell, {:.4} m/u16-step",
             c.name,
             field.width,
             field.height,
             field.min_m,
             field.max_m,
+            if legacy { "continent block (legacy)" } else { "layer min_m/max_m" },
             field.sea_level_norm,
             field.metres_per_cell(),
             field.metres_per_height_unit(),
@@ -472,10 +576,11 @@ impl YmirMap {
             coastline.iter().map(|l| l.len()).sum::<usize>()
         );
 
-        // Calibrate sea level to the actual coastline contour (the manifest's
-        // sea_level_norm does not match this map's u16 encoding). Must run after
-        // both the height field and the coastline are loaded.
-        field.calibrate_sea_level_from_coastline(&coastline);
+        // Audit the metric zero against the coastline. TELEMETRY for modern
+        // containers (0 m == coast by construction → offset ≈ 0, just logged);
+        // only LEGACY containers are actually re-anchored. Must run after both
+        // the height field and the coastline are loaded.
+        field.audit_sea_level_from_coastline(&coastline, legacy);
 
         // ── biome.u8 + temperature.i16 (LL-C) ──
         let biome = load_biome_u8(&dir, &manifest, width, height);

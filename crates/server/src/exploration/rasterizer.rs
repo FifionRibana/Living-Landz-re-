@@ -1,8 +1,30 @@
 use crate::exploration::{ExplorationSeed, EXPLORATION_SEED_SPACING};
 use std::collections::HashSet;
 
-/// Resolution multiplier: 32 texels per chunk.
+/// Resolution multiplier: 32 texels per chunk (the *requested* resolution; the
+/// applied one is clamped by [`effective_exploration_resolution`] on huge worlds).
 pub const EXPLORATION_RESOLUTION: i32 = 32;
+
+/// GPU 2-D texture side limit (wgpu default `max_texture_dimension_2d`). The
+/// exploration/fog texture is `n_chunk × texels-per-chunk` on each axis; past
+/// this the GPU refuses to create it (crash seen at a large domain:
+/// `Dimension Y value 34688 exceeds the limit of 32768`).
+const MAX_TEXTURE_DIM: i32 = 32768;
+
+/// Texels-per-chunk actually used for the exploration/fog texture. Equals
+/// [`EXPLORATION_RESOLUTION`] normally, but is reduced (never below 1) so that
+/// `max(n_chunk_x, n_chunk_y) × resolution ≤ MAX_TEXTURE_DIM` — a degraded fog
+/// resolution is fine, a texture-creation panic is not. Pure and deterministic
+/// in `(n_chunk_x, n_chunk_y)` so every caller that sizes or indexes the texture
+/// agrees; the downscale is logged once at [`rasterize_exploration`].
+///
+/// The binding axis is the larger chunk count. Since `CHUNK_SIZE.y (756) <
+/// CHUNK_SIZE.x (900)`, the y axis has more chunks per km and hits the limit
+/// first — at ~774 km domain (1 world unit == 1 m on the Ymir path).
+pub fn effective_exploration_resolution(n_chunk_x: i32, n_chunk_y: i32) -> i32 {
+    let max_chunks = n_chunk_x.max(n_chunk_y).max(1);
+    (MAX_TEXTURE_DIM / max_chunks).min(EXPLORATION_RESOLUTION).max(1)
+}
 
 /// Spatial hash for fast nearest-seed lookups during rasterization.
 /// Only built from seeds near the area of interest.
@@ -77,8 +99,29 @@ pub fn rasterize_exploration(
     chunk_w: f32,
     chunk_h: f32,
 ) -> (i32, i32, Vec<u8>) {
-    let tex_w = n_chunk_x * EXPLORATION_RESOLUTION;
-    let tex_h = n_chunk_y * EXPLORATION_RESOLUTION;
+    let resolution = effective_exploration_resolution(n_chunk_x, n_chunk_y);
+    if resolution < EXPLORATION_RESOLUTION {
+        // Fog texture would exceed the GPU limit at full resolution — downscale.
+        let hex_pitch = 1.5 * shared::constants::HEX_SIZE; // flat-top hex pitch (u)
+        tracing::warn!(
+            "Exploration/fog texture downscaled to fit the {}px GPU limit: requested {}×{} \
+             ({}×{} chunks × {} texels/chunk) → applied {}×{} ({} texels/chunk, {:.1} m/texel, \
+             {:.2} texels/hex). Fog resolution degraded but valid.",
+            MAX_TEXTURE_DIM,
+            n_chunk_x * EXPLORATION_RESOLUTION,
+            n_chunk_y * EXPLORATION_RESOLUTION,
+            n_chunk_x,
+            n_chunk_y,
+            EXPLORATION_RESOLUTION,
+            n_chunk_x * resolution,
+            n_chunk_y * resolution,
+            resolution,
+            chunk_w / resolution as f32,
+            resolution as f32 * hex_pitch / chunk_w,
+        );
+    }
+    let tex_w = n_chunk_x * resolution;
+    let tex_h = n_chunk_y * resolution;
     let world_w = n_chunk_x as f32 * chunk_w;
     let world_h = n_chunk_y as f32 * chunk_h;
     let texel_w = world_w / tex_w as f32;
@@ -194,8 +237,9 @@ pub fn rasterize_patch(
     patch_w: i32,
     patch_h: i32,
 ) -> Vec<u8> {
-    let full_tex_w = n_chunk_x * EXPLORATION_RESOLUTION;
-    let full_tex_h = n_chunk_y * EXPLORATION_RESOLUTION;
+    let resolution = effective_exploration_resolution(n_chunk_x, n_chunk_y);
+    let full_tex_w = n_chunk_x * resolution;
+    let full_tex_h = n_chunk_y * resolution;
     let world_w = n_chunk_x as f32 * chunk_w;
     let world_h = n_chunk_y as f32 * chunk_h;
     let texel_w = world_w / full_tex_w as f32;
@@ -248,8 +292,9 @@ pub fn compute_patch_bounds(
     chunk_h: f32,
     margin_texels: i32,
 ) -> (i32, i32, i32, i32) {
-    let tex_w = n_chunk_x * EXPLORATION_RESOLUTION;
-    let tex_h = n_chunk_y * EXPLORATION_RESOLUTION;
+    let resolution = effective_exploration_resolution(n_chunk_x, n_chunk_y);
+    let tex_w = n_chunk_x * resolution;
+    let tex_h = n_chunk_y * resolution;
     let world_w = n_chunk_x as f32 * chunk_w;
     let world_h = n_chunk_y as f32 * chunk_h;
     let texel_w = world_w / tex_w as f32;

@@ -48,6 +48,29 @@ pub struct TerrainGlobalData {
     pub generated_at: u64,
 }
 
+impl TerrainGlobalData {
+    /// Decode a stored R16 `heightmap_values` code to absolute metres — **THE**
+    /// client-side metric conversion. Mirrors the producer/reader
+    /// `HeightField::metres_of_u16` exactly (`height_min_m == min_m`,
+    /// `metres_per_height_unit == (max_m − min_m) / 65535`), so any UI showing an
+    /// elevation and the sea-level audit agree by construction — there is no
+    /// second convention to drift.
+    ///
+    /// `metres = height_min_m + code · metres_per_height_unit`
+    ///
+    /// Returns `None` when the map ships no metric scale
+    /// (`metres_per_height_unit == 0` — legacy Azgaar), where callers keep their
+    /// own normalized display.
+    #[inline]
+    pub fn metres_of_height_code(&self, code: u16) -> Option<f32> {
+        if self.metres_per_height_unit > 0.0 {
+            Some(self.height_min_m + code as f32 * self.metres_per_height_unit)
+        } else {
+            None
+        }
+    }
+}
+
 impl Default for TerrainGlobalData {
     fn default() -> Self {
         Self {

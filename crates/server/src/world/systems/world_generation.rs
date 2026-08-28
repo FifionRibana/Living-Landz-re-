@@ -409,7 +409,8 @@ pub async fn generate_world_globals(
 /// `metres > sea_level_m` (temporary; coastline is LL-B, real biomes are LL-C).
 ///
 /// River channel radius in cells by Strahler order (LL-E), for the per-cell
-/// River biome / Riverbank shore. 1 cell ≈ `metres_per_cell` (~500 m) — kept
+/// River biome / Riverbank shore. 1 cell ≈ `metres_per_cell` (~40 m for the
+/// cropped production window; 1 world unit == 1 metre on the Ymir path) — kept
 /// narrow and aligned to (slightly wider than) the client's rendered channel
 /// width so the Riverbank forms a contiguous ring hugging the visible water,
 /// rather than a wide zone leaving inner river cells with no bank.
@@ -625,9 +626,26 @@ fn build_ymir_globals(
         image::ImageBuffer::<Luma<u8>, Vec<u8>>::new(hf.width, hf.height)
     };
 
-    // Chunk grid — same convention as Azgaar (source px × scale ÷ CHUNK_SIZE).
-    // NOTE: world units are not yet calibrated to metres; metres_per_cell is
-    // stored in TerrainGlobalData for later (LL-B/C) calibration.
+    // ── World-unit ↔ metre convention (Ymir path). THE definition, one place: ──
+    // 1 world unit == 1 metre. One source cell spans `metres_per_cell` world units,
+    // read from the manifest (`km_per_cell·1000`) — NOT a fixed number: it tracks
+    // the domain (e.g. 48.8 m/cell on a 400 km / 8192² map). The whole tectonic
+    // domain is exported (no crop; `window_offset_in_torus` is only a framing ROLL
+    // and is not consumed here). We DERIVE the chunk-grid scale from this instead
+    // of reusing the inherited Azgaar `scale` constant (100 u/cell, arbitrary);
+    // `world_units_per_cell` (below) is `scale.x`, so it follows automatically.
+    // Cell-vs-hex: a hex pitch is ~54 u, so the crossover is at domain ≈ 442 km at
+    // 8192² (crossover_km ≈ 0.054 × grid); below it a cell is finer than a hex,
+    // above it a hex can sit inside one cell (the biome vote handles both). Legacy
+    // / non-metric containers (`metres_per_cell == 0`) keep the inherited scale.
+    let scale = if hf.metres_per_cell() > 0.0 {
+        Vec2::splat(hf.metres_per_cell())
+    } else {
+        scale
+    };
+
+    // Chunk grid — same convention as Azgaar (source px × scale ÷ CHUNK_SIZE),
+    // now expressed in metres (see the scale definition above).
     let scaled_width = hf.width as f32 * scale.x;
     let scaled_height = hf.height as f32 * scale.y;
     let n_chunk_x = (scaled_width / constants::CHUNK_SIZE.x).ceil() as i32;

@@ -387,7 +387,12 @@ fn sample_altitude_at(
         (data[idx] as f32 / 255.0, data[idx] as u32)
     };
 
-    let altitude_m = (height_norm * 2500.0).round() as i32;
+    // Vertical scale for the slope rise: metric (metres-per-u16 × full u16 span)
+    // on the Ymir path, else the legacy 2500-unit display range. Uses the SAME
+    // `metres_per_height_unit` the shared `metres_of_height_code` helper uses, so
+    // there is no second scale.
+    let is_metric = global.metres_per_height_unit > 0.0;
+    let span_m = if is_metric { global.metres_per_height_unit * 65535.0 } else { 2500.0 };
 
     // Compute local slope from 4 neighbors
     let sample = |sx: usize, sy: usize| -> f32 {
@@ -413,7 +418,7 @@ fn sample_altitude_at(
     let h_u = sample(px, y1);
 
     let texel_world = global.world_width / hm_w as f32;
-    let rise = (h_r - h_l).abs() * 2500.0;
+    let rise = (h_r - h_l).abs() * span_m;
     let run = (x1 - x0) as f32 * texel_world;
     let slope_deg = if run > 0.0 {
         (rise / run).atan().to_degrees()
@@ -421,9 +426,14 @@ fn sample_altitude_at(
         0.0
     };
 
+    // Elevation via the ONE shared metric conversion (same as the sea-level
+    // audit): sea level reads ≈ 0 m, the abyssal floor ≈ min_m, peaks ≈ max_m.
+    // `None` = legacy Azgaar (no metric scale) → keep the normalized display.
+    if let Some(m) = global.metres_of_height_code(raw_val as u16) {
+        return format!("Alt: {} m | Slope: {:.0}°", m.round() as i32, slope_deg);
+    }
     if height_norm <= constants::WATER_HEIGHT_THRESHOLD {
         return format!("Alt: sea level | Slope: {:.0}°", slope_deg);
     }
-
-    format!("Alt: {}m | Slope: {:.0}°", altitude_m, slope_deg)
+    format!("Alt: {}m | Slope: {:.0}°", (height_norm * 2500.0).round() as i32, slope_deg)
 }
