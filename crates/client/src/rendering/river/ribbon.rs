@@ -13,7 +13,8 @@ use shared::rivers::RiverNetwork;
 const BANK_M: f32 = 12.0;
 /// Cross-sections inserted between two Ymir points.
 const SUBDIVISIONS: usize = 4;
-/// Smoothing passes on the axis (removes the staircase of the erosion grid).
+/// Smoothing passes on the axis (removes the staircase of the erosion grid). Rivers
+/// wider than an Ymir cell get more: see [`axis_passes`].
 const AXIS_PASSES: usize = 4;
 /// Smoothing passes on width, slope and tint: they must change slowly.
 const PROFILE_PASSES: usize = 12;
@@ -21,6 +22,9 @@ const PROFILE_PASSES: usize = 12;
 /// Sideways wander of the axis, as a share of an Ymir cell. Below 0.5 the river stays
 /// inside the cells the server flags as `River`.
 const MEANDER: f32 = 0.35;
+
+/// Narrowest river drawn, in world units: below, it would vanish when zoomed out.
+const MIN_WIDTH: f32 = 8.0;
 
 /// What the caller knows about the ground under a river point.
 #[derive(Clone, Copy, Default)]
@@ -36,7 +40,7 @@ pub struct Ground {
 pub struct Section {
     /// Axis position, in world units.
     pub pos: Vec2,
-    /// Half-width of the water, in metres.
+    /// Half-width of the water, in world units.
     pub half_width: f32,
     pub rapid: f32,
     pub tint: f32,
@@ -51,19 +55,6 @@ pub struct RibbonTile {
     /// `(half_width, bend, rapid, tint)`. Bend is positive when turning right.
     pub profiles: Vec<[f32; 4]>,
     pub indices: Vec<u32>,
-}
-
-/// Half-width of the water in metres, by Strahler order.
-fn half_width_m(order: u32) -> f32 {
-    match order {
-        0 | 1 => 1.8,
-        2 => 2.8,
-        3 => 4.5,
-        4 => 7.0,
-        5 => 10.0,
-        6 => 15.0,
-        _ => 21.0,
-    }
 }
 
 /// Splits the graph into continuous rivers, from source to mouth. At a confluence the
@@ -114,7 +105,7 @@ pub fn trace_rivers(
                 let g = ground(cell);
                 sections.push(Section {
                     pos,
-                    half_width: half_width_m(segments[i].strahler_order),
+                    half_width: 0.5 * segments[i].width_m.max(MIN_WIDTH),
                     rapid: g.rapid,
                     tint: g.tint,
                 });
@@ -129,7 +120,7 @@ pub fn trace_rivers(
             continue;
         }
         sections[0].half_width *= 0.4; // a spring, not a cut pipe
-        smooth(&mut sections);
+        smooth(&mut sections, cell_size);
         meander(&mut sections, cell_size);
 
         for (&i, &start) in chain.iter().zip(&starts) {
@@ -145,6 +136,12 @@ pub fn trace_rivers(
                     .map(|&t| (t, Some(joint))),
             );
         }
+        if mouth.is_none() {
+            // Run under the sea or the lake, so that the cut end never shows.
+            let [.., before, end] = sections[..] else { unreachable!() };
+            let ahead = (end.pos - before.pos).normalize_or_zero();
+            sections.push(Section { pos: end.pos + ahead * end.half_width, ..end });
+        }
         rivers.push(resample(&sections));
     }
     rivers.reverse();
@@ -153,19 +150,29 @@ pub fn trace_rivers(
 
 /// Averages neighbours, both ends pinned. Keeps one section per input point, so a
 /// tributary can look up where its confluence moved to.
-fn smooth(sections: &mut [Section]) {
-    for pass in 0..PROFILE_PASSES {
+fn smooth(sections: &mut [Section], cell_size: f32) {
+    let passes: Vec<usize> = sections.iter().map(|s| axis_passes(s, cell_size)).collect();
+    let most = passes.iter().copied().fold(PROFILE_PASSES, usize::max);
+    for pass in 0..most {
         let before = sections.to_vec();
-        for (w, out) in before.windows(3).zip(&mut sections[1..]) {
+        for ((w, out), passes) in before.windows(3).zip(&mut sections[1..]).zip(&passes[1..]) {
             let mean = |f: fn(&Section) -> f32| (f(&w[0]) + 2.0 * f(&w[1]) + f(&w[2])) / 4.0;
-            if pass < AXIS_PASSES {
+            if pass < *passes {
                 out.pos = (w[0].pos + 2.0 * w[1].pos + w[2].pos) / 4.0;
+            }
+            if pass >= PROFILE_PASSES {
+                continue;
             }
             out.half_width = mean(|s| s.half_width);
             out.rapid = mean(|s| s.rapid);
             out.tint = mean(|s| s.tint);
         }
     }
+}
+
+/// A river cannot turn tighter than its own width: the wider, the smoother.
+fn axis_passes(section: &Section, cell_size: f32) -> usize {
+    AXIS_PASSES + (4.0 * (section.half_width / cell_size).powi(2)) as usize
 }
 
 /// Swings the axis from side to side, both ends pinned. Deterministic: the phase only
@@ -179,7 +186,8 @@ fn meander(sections: &mut [Section], cell_size: f32) {
         let swing = 0.65 * (t * 0.95 + phase).sin() + 0.35 * (t * 2.1 + phase * 3.0).sin();
         let fade = (i.min(last - i) as f32 / 3.0).min(1.0);
         let along = (axis[i + 1] - axis[i - 1]).normalize_or_zero();
-        sections[i].pos += along.perp() * swing * fade * MEANDER * cell_size;
+        let calm = (0.3 * cell_size / sections[i].half_width).min(1.0); // wide rivers swing less
+        sections[i].pos += along.perp() * swing * fade * calm * MEANDER * cell_size;
     }
 }
 
@@ -246,7 +254,8 @@ pub fn extrude(
         // otherwise it folds over itself. Look at the neighbours too: the strip has to
         // narrow before the bend, not in it.
         let around = &bends[i.saturating_sub(SUBDIVISIONS)..=(i + SUBDIVISIONS).min(last)];
-        let reach = section.half_width + BANK_M;
+        let half_width = section.half_width * metres_per_unit;
+        let reach = half_width + BANK_M;
         let limit = |tightest: f32| reach.min(0.8 / tightest.max(1e-4));
         let on_right = limit(around.iter().copied().fold(0.0, f32::max));
         let on_left = limit(around.iter().map(|c| -c).fold(0.0, f32::max));
@@ -260,8 +269,8 @@ pub fn extrude(
             [at(on_right), at(-on_left)],
             [[s, on_right], [s, -on_left]],
             [
-                section.half_width,
-                (bends[i] * section.half_width * 4.0).clamp(-1.0, 1.0),
+                half_width,
+                (bends[i] * half_width * 4.0).clamp(-1.0, 1.0),
                 section.rapid,
                 section.tint,
             ],
@@ -297,12 +306,12 @@ mod tests {
 
     fn segment(
         points: Vec<[f32; 2]>,
-        order: u32,
+        width: f32,
         flow: f32,
         downstream: Option<u32>,
     ) -> RiverSegment {
         serde_json::from_value(serde_json::json!({
-            "points": points, "strahler_order": order, "avg_flow": flow, "downstream": downstream,
+            "points": points, "width_m": width, "avg_flow": flow, "downstream": downstream,
         }))
         .unwrap()
     }
@@ -317,9 +326,9 @@ mod tests {
         RiverNetwork {
             coordinate_space: String::new(),
             segments: vec![
-                segment(line(10.0, 40, 20), 2, 30.0, Some(2)),
-                segment(slant, 1, 5.0, Some(2)),
-                segment(line(10.0, 20, 0), 3, 40.0, None),
+                segment(line(10.0, 40, 20), 12.0, 30.0, Some(2)),
+                segment(slant, 0.0, 5.0, Some(2)),
+                segment(line(10.0, 20, 0), 20.0, 40.0, None),
             ],
         }
     }
@@ -334,7 +343,8 @@ mod tests {
         assert_eq!(rivers.len(), 2);
         let trunk = &rivers[1];
         assert_eq!(trunk[0].pos, Vec2::new(500.0, 2000.0));
-        assert_eq!(trunk.last().unwrap().pos, Vec2::new(500.0, 0.0));
+        // Ends a half-width past the shore, under the water it flows into.
+        assert!(trunk.last().unwrap().pos.distance(Vec2::new(500.0, -10.0)) < 1.0);
         assert!(trunk[0].half_width < trunk.last().unwrap().half_width);
     }
 
@@ -374,7 +384,7 @@ mod tests {
 
     #[test]
     fn tight_bends_do_not_fold() {
-        // The tightest U-turns the erosion grid can write, on the widest river.
+        // The tightest U-turns the erosion grid can write.
         let points = [
             [0, 0],
             [0, 1],
@@ -391,7 +401,7 @@ mod tests {
         .to_vec();
         let net = RiverNetwork {
             coordinate_space: String::new(),
-            segments: vec![segment(points, 7, 1.0, None)],
+            segments: vec![segment(points, 42.0, 1.0, None)],
         };
         let mut tiles = HashMap::default();
         extrude(&trace(&net)[0], 1.0, 1.0e9, &mut tiles);
@@ -415,5 +425,25 @@ mod tests {
         assert!(tiles.len() > 1);
         let quads: usize = tiles.values().map(|t| t.indices.len() / 6).sum();
         assert_eq!(quads, trace(&network())[1].len() - 1);
+    }
+
+    /// Ymir's widest rivers cover several cells: the staircase of the erosion grid
+    /// must not pinch the water.
+    #[test]
+    fn wide_rivers_keep_their_width() {
+        let (mut p, mut points) = ([0, 0], vec![[0.0, 0.0]]);
+        for i in 0..60 {
+            p = if i < 30 { [p[0] + 1, p[1] + i % 2] } else { [p[0] + i % 2, p[1] + 1] };
+            points.push(p.map(|v| v as f32));
+        }
+        let net = RiverNetwork {
+            coordinate_space: String::new(),
+            segments: vec![segment(points, 540.0, 1.0, None)],
+        };
+        let mut tiles = HashMap::default();
+        extrude(&trace(&net)[0], 1.0, 1.0e9, &mut tiles);
+        let tile = tiles.values().next().unwrap();
+        let pinched = tile.uvs.iter().zip(&tile.profiles).filter(|(uv, p)| uv[1].abs() < p[0]).count();
+        assert_eq!(pinched, 0);
     }
 }

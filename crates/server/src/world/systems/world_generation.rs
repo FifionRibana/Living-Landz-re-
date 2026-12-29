@@ -396,43 +396,28 @@ pub async fn generate_world_globals(
     global_state
 }
 
-/// Build world globals from a Ymir metric height field (LL-A).
-///
-/// Consumes the metric u16 `height` layer directly. The enriched heightmap
-/// pipeline (`generate_enriched_heightmap`, steps 1–8 — in particular step 4
-/// coastal-SDF and step 6 FBM detail) is **not** run: `heightmap_values` is the
-/// Ymir u16 copied verbatim (row 0 = south = world y 0), preserving full range and
-/// bathymetry with no u8 requantise. Land/sea is derived from
-/// `metres > sea_level_m` (temporary; coastline is LL-B, real biomes are LL-C).
-///
-/// River channel radius in cells by Strahler order (LL-E), for the per-cell
-/// River biome / Riverbank shore. 1 cell ≈ `metres_per_cell` (~40 m for the
-/// cropped production window; 1 world unit == 1 metre on the Ymir path) — kept
-/// narrow and aligned to (slightly wider than) the client's rendered channel
-/// width so the Riverbank forms a contiguous ring hugging the visible water,
-/// rather than a wide zone leaving inner river cells with no bank.
-fn strahler_radius_cells(order: u32) -> i32 {
-    match order {
-        0..=5 => 0,
-        _ => 1,
-    }
-}
-
 /// Stamp river segment polylines into the per-cell biome `grid` as `River`,
-/// widening with Strahler order. Points and grid both have row 0 = south. Skips
-/// ocean cells so a river never overwrites the sea near its mouth.
-fn rasterize_rivers(rivers: &shared::rivers::RiverNetwork, grid: &mut [u8], w: usize, h: usize) {
+/// as wide as the water the client draws. Points and grid both have row 0 = south.
+/// Skips seas and lakes so a river never overwrites them near its mouth.
+fn rasterize_rivers(
+    rivers: &shared::rivers::RiverNetwork,
+    metres_per_cell: f32,
+    grid: &mut [u8],
+    w: usize,
+    h: usize,
+) {
     let river_id = BiomeTypeEnum::River.to_id() as u8;
-    let ocean = BiomeTypeEnum::Ocean.to_id() as u8;
-    let deep = BiomeTypeEnum::DeepOcean.to_id() as u8;
+    let water = [BiomeTypeEnum::Ocean, BiomeTypeEnum::DeepOcean, BiomeTypeEnum::Lake]
+        .map(|b| b.to_id() as u8);
     for seg in &rivers.segments {
-        let r = strahler_radius_cells(seg.strahler_order);
+        let radius = 0.5 * seg.width_m / metres_per_cell;
+        let r = radius as i32;
         for p in &seg.points {
             let cx = p[0].round() as i32;
             let cy = p[1].round() as i32;
             for dy in -r..=r {
                 for dx in -r..=r {
-                    if dx * dx + dy * dy > r * r {
+                    if (dx * dx + dy * dy) as f32 > radius * radius && (dx, dy) != (0, 0) {
                         continue;
                     }
                     let x = cx + dx;
@@ -441,7 +426,7 @@ fn rasterize_rivers(rivers: &shared::rivers::RiverNetwork, grid: &mut [u8], w: u
                         continue;
                     }
                     let idx = (y as usize) * w + (x as usize);
-                    if grid[idx] != ocean && grid[idx] != deep {
+                    if !water.contains(&grid[idx]) {
                         grid[idx] = river_id;
                     }
                 }
@@ -450,6 +435,14 @@ fn rasterize_rivers(rivers: &shared::rivers::RiverNetwork, grid: &mut [u8], w: u
     }
 }
 
+/// Build world globals from a Ymir metric height field (LL-A).
+///
+/// Consumes the metric u16 `height` layer directly. The enriched heightmap
+/// pipeline (`generate_enriched_heightmap`, steps 1–8 — in particular step 4
+/// coastal-SDF and step 6 FBM detail) is **not** run: `heightmap_values` is the
+/// Ymir u16 copied verbatim (row 0 = south = world y 0), preserving full range and
+/// bathymetry with no u8 requantise. Land/sea is derived from
+/// `metres > sea_level_m` (temporary; coastline is LL-B, real biomes are LL-C).
 pub fn build_ymir_globals(
     map_name: &str,
     ymir: &YmirMap,
@@ -580,12 +573,12 @@ pub fn build_ymir_globals(
     }
 
     // LL-E: stamp Ymir river channels into the per-cell biome grid (River = 16),
-    // width by Strahler order. Per-cell only (never the id*17 biome texture, which
+    // as wide as `width_m`. Per-cell only (never the id*17 biome texture, which
     // caps at 15); drives hover ("River") + the Riverbank shore-type. Rivers are
     // painted by the dedicated river shader. Overrides land/lake cells, not ocean.
     let has_rivers = !ymir.rivers.segments.is_empty() && !biome_ids.is_empty();
     if has_rivers {
-        rasterize_rivers(&ymir.rivers, &mut biome_ids, w, h);
+        rasterize_rivers(&ymir.rivers, hf.metres_per_cell().max(1.0), &mut biome_ids, w, h);
     }
 
     if has_biome {

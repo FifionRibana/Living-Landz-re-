@@ -33,7 +33,7 @@ impl RiverNavigability {
 pub struct RiverSegment {
     /// Polyline in Ymir cell space (`[x, y]`, y=0 = south).
     pub points: Vec<[f32; 2]>,
-    /// Strahler order (1 = headwater; grows at confluences). Drives render width.
+    /// Strahler order (1 = headwater; grows at confluences).
     #[serde(default)]
     pub strahler_order: u32,
     #[serde(default)]
@@ -50,6 +50,9 @@ pub struct RiverSegment {
     pub downstream: Option<u32>,
     #[serde(default)]
     pub drainage_km2: f32,
+    /// Water width in metres, from Ymir's discharge.
+    #[serde(default)]
+    pub width_m: f32,
     /// Ymir-authored navigability class (authoritative — consumed, not recomputed).
     #[serde(default)]
     pub navigability: RiverNavigability,

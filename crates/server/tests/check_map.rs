@@ -74,7 +74,7 @@ fn intact_extract_passes() {
     let report = map.check();
     assert_eq!(report.errors, Vec::<String>::new());
     let written = fs::read_to_string(map.0.join("check/rapport.md")).unwrap();
-    assert!(written.contains("`segments.width_m`"), "{written}");
+    assert!(written.contains("`segments.discharge_m3s`"), "{written}");
     assert!(map.0.join("check/4-cote-et-rivieres.png").exists());
 }
 
