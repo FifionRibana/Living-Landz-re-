@@ -6,5 +6,9 @@ pub mod minimap;
 mod plugin;
 pub mod resources;
 pub mod systems;
+#[allow(dead_code)] // until every screen of the new interface exists
+pub mod text;
+#[allow(dead_code)] // until every screen of the new interface exists
+pub mod theme;
 
 pub use plugin::UiPlugin;
