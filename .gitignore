@@ -7,3 +7,4 @@ assets/maps
 *.onetoc2
 
 *.one
+docs/direction/**/captures

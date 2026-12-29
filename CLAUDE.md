@@ -1,0 +1,46 @@
+# Living Landz
+
+MMO de stratégie sur carte hexagonale, en Rust et **Bevy 0.18.1** (le `Cargo.toml` fait foi).
+
+- `crates/client` : rendu, caméra, interface.
+- `crates/server` : monde, actions, base PostgreSQL, HTTP.
+- `crates/shared` : types, messages, grille.
+
+La direction du rendu et de l'interface est dans `docs/direction/`. Commence par `PROMPT.md`. `interface/charte.md` l'emporte sur les captures.
+
+## Commandes
+
+| Commande | Rôle |
+|---|---|
+| `cargo check-ymir` | Contrôle la carte Ymir, sans base ni client |
+| `cargo clear-ymir` | Vide le monde en base |
+| `cargo globals-ymir` | Génère terrain, mer et lacs |
+| `cargo server-ymir` | Lance le serveur |
+| `cargo client-ymir` | Lance le client |
+
+`clear` efface les cases, les arbres et l'exploration de **toutes** les cartes.
+
+Tests, paquet par paquet, car le binaire `territory` ne compile plus :
+
+```
+cargo test --release -p client --bin client
+cargo test --release -p server
+cargo test --release -p shared
+```
+
+Sous Linux, ajoute `--features bevy/x11`.
+
+## Repères
+
+- 1 unité du monde = 1 mètre sur une carte Ymir. Une case en fait 62 d'un centre à l'autre. Les dessins gardent leur propre échelle, une case de 43 m.
+- Monde : x vers l'est, y vers le nord. La ligne 0 de tout tampon est le **sud**, comme chez Ymir. Seuls les PNG d'Azgaar se retournent. L'interface de Bevy a y vers le bas.
+- Un point Ymir est le centre d'une cellule : `TerrainGlobalData::cell_to_world`.
+- Le terrain, la mer et les lacs passent par HTTP, le reste par lightyear.
+- `GameView` et `Overlay` (`states.rs`) pilotent les écrans.
+
+## Conventions
+
+- KISS : du code court, sans abstraction pour plus tard. Noms et commentaires en anglais, textes affichés en français.
+- Commits `FEAT: …` ou `FIX: …`, un sujet chacun. Rendu et interface séparés. Compile et teste avant.
+- Pas de storage buffer dans les shaders. Aucune entité ni matériau par case quand un lot suffit.
+- `assets/maps` et les dossiers `captures/` restent hors de Git.
