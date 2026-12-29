@@ -9,3 +9,7 @@ clear-ymir = "run --release --bin server -- --clear --map=seed23_8192"
 globals-ymir = "run --release --bin server -- --generate-globals --world-source=ymir --map=seed23_8192"
 client-ymir = ["run", "--release", "--bin", "client", "--config", "env.WORLD_NAME='seed23_8192'"]
 client = "run --release --bin client"
+
+# LLVM's linker, shipped with Rust: faster than the MSVC one.
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld.exe"
