@@ -14,3 +14,9 @@ vitrine = "run --release --bin client --features client/showcase"
 # LLVM's linker, shipped with Rust: faster than the MSVC one.
 [target.x86_64-pc-windows-msvc]
 linker = "rust-lld.exe"
+
+# Wins over the user's own ~/.cargo/config.toml: one codegen unit with full LTO makes the
+# client take 18 minutes to build and 5 GB of memory.
+[profile.release]
+lto = false
+codegen-units = 16
