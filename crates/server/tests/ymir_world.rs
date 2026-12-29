@@ -7,6 +7,7 @@ use bevy::math::Vec2;
 use server::world::components::BiomeMeshData;
 use server::world::resources::{WorldGlobalState, YmirMap};
 use server::world::systems::{build_ymir_globals, setup_grid_config};
+use shared::river_course::{Ground, trace_rivers};
 use shared::{BiomeTypeEnum, TerrainChunkId, TerrainGlobalData, constants::CHUNK_SIZE};
 
 const POINT: f32 = 48.828125; // world units between two map points
@@ -116,4 +117,33 @@ fn chunk_shore_matches_the_map() {
     assert!(checked > 50_000, "{checked}");
     // Only rounding on the very edge between two points may differ.
     assert!(wrong * 500 < checked, "{wrong} wrong out of {checked}");
+}
+
+/// Cells flagged `River` lie under the water the client draws, and nowhere else.
+#[test]
+fn river_cells_lie_under_the_drawn_water() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/extract_64.ymir");
+    let mut map = YmirMap::load_dir(&dir).unwrap();
+    map.rivers.segments.iter_mut().for_each(|s| s.width_m = 300.0);
+    let (state, terrain) = build_ymir_globals("extract", &map, setup_grid_config(), Vec2::ONE);
+    let terrain = terrain.unwrap();
+    let to_world = |p: [f32; 2]| terrain.cell_to_world(&p);
+    let water = trace_rivers(&map.rivers, to_world, |_| Ground::default()).concat();
+
+    let river = BiomeTypeEnum::River.to_id() as u8;
+    let standing = [BiomeTypeEnum::Ocean, BiomeTypeEnum::DeepOcean, BiomeTypeEnum::Lake]
+        .map(|b| b.to_id() as u8);
+    let mut found = 0;
+    for (i, &biome) in state.ymir_biome_ids.as_ref().unwrap().iter().enumerate() {
+        let world = to_world([(i % 64) as f32, (i / 64) as f32]);
+        // Positive inside the water. The very edge depends on where sections fall.
+        let depth = water
+            .iter()
+            .map(|s| s.half_width - s.pos.distance(world))
+            .fold(f32::MIN, f32::max);
+        found += (biome == river) as usize;
+        assert!(biome != river || depth > -1.0, "dry river at point {i}: {depth}");
+        assert!(biome == river || standing.contains(&biome) || depth < 1.0, "river missing at point {i}: {depth}, biome {biome}");
+    }
+    assert!(found > 50, "{found}");
 }

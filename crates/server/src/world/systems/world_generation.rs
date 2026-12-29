@@ -16,6 +16,7 @@ use crate::world::components::{biome_blend_rgba_from_ids, resolve_biome};
 use image::{DynamicImage, Rgba};
 use shared::BiomeTypeEnum;
 use shared::get_biome_color;
+use shared::river_course::{Ground, trace_rivers};
 use shared::BuildingData;
 use shared::GameState;
 use shared::TerrainChunkId;
@@ -396,12 +397,11 @@ pub async fn generate_world_globals(
     global_state
 }
 
-/// Stamp river segment polylines into the per-cell biome `grid` as `River`,
-/// as wide as the water the client draws. Points and grid both have row 0 = south.
+/// Stamp the rivers into the per-cell biome `grid`, under the water the client draws.
 /// Skips seas and lakes so a river never overwrites them near its mouth.
 fn rasterize_rivers(
     rivers: &shared::rivers::RiverNetwork,
-    metres_per_cell: f32,
+    cell_size: f32,
     grid: &mut [u8],
     w: usize,
     h: usize,
@@ -409,26 +409,19 @@ fn rasterize_rivers(
     let river_id = BiomeTypeEnum::River.to_id() as u8;
     let water = [BiomeTypeEnum::Ocean, BiomeTypeEnum::DeepOcean, BiomeTypeEnum::Lake]
         .map(|b| b.to_id() as u8);
-    for seg in &rivers.segments {
-        let radius = 0.5 * seg.width_m / metres_per_cell;
-        let r = radius as i32;
-        for p in &seg.points {
-            let cx = p[0].round() as i32;
-            let cy = p[1].round() as i32;
-            for dy in -r..=r {
-                for dx in -r..=r {
-                    if (dx * dx + dy * dy) as f32 > radius * radius && (dx, dy) != (0, 0) {
-                        continue;
-                    }
-                    let x = cx + dx;
-                    let y = cy + dy;
-                    if x < 0 || y < 0 || x >= w as i32 || y >= h as i32 {
-                        continue;
-                    }
-                    let idx = (y as usize) * w + (x as usize);
-                    if !water.contains(&grid[idx]) {
-                        grid[idx] = river_id;
-                    }
+    let to_world = |p: [f32; 2]| (Vec2::from(p) + 0.5) * cell_size;
+    for section in trace_rivers(rivers, to_world, |_| Ground::default()).iter().flatten() {
+        // Back to cells, whole numbers being cell centres.
+        let centre = section.pos / cell_size - 0.5;
+        let radius = (section.half_width / cell_size).max(0.5);
+        let (low, high) = ((centre - radius).ceil(), (centre + radius).floor());
+        for y in low.y.max(0.0) as usize..(high.y + 1.0).clamp(0.0, h as f32) as usize {
+            for x in low.x.max(0.0) as usize..(high.x + 1.0).clamp(0.0, w as f32) as usize {
+                let idx = y * w + x;
+                if centre.distance(Vec2::new(x as f32, y as f32)) <= radius
+                    && !water.contains(&grid[idx])
+                {
+                    grid[idx] = river_id;
                 }
             }
         }

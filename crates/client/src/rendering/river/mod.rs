@@ -14,12 +14,13 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
 use bevy::sprite_render::{AlphaMode2d, Material2d, Material2dPlugin, MeshMaterial2d};
+use shared::river_course::{Ground, trace_rivers};
 use shared::rivers::RiverNetwork;
 use shared::{BiomeTypeEnum, TerrainGlobalData};
 
 use crate::state::resources::WorldCache;
 use crate::states::AppState;
-use ribbon::{Ground, RibbonTile, extrude, trace_rivers};
+use ribbon::{RibbonTile, extrude};
 
 /// In front of the terrain (−1000) but behind the ocean (−500) and the lakes (−100),
 /// so standing water hides the river mouth.
