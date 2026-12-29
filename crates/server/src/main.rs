@@ -79,6 +79,32 @@ fn main() {
         // ── CLI args ──
         let args: Vec<String> = std::env::args().collect();
 
+        // ── Map check (before the seed and the database: it needs neither) ──
+        if args.iter().any(|arg| arg == "--check-map") {
+            let Some(name) = args.iter().find_map(|arg| arg.strip_prefix("--map=")) else {
+                tracing::error!("--check-map attend le nom de la carte : --map=<nom>");
+                std::process::exit(1);
+            };
+            let dir = world::resources::YmirMap::dir_for(name);
+            let out = dir.with_extension("check");
+            match world::check_map::check_map(&dir, &out) {
+                Ok(report) => {
+                    report.warnings.iter().for_each(|w| tracing::warn!("{w}"));
+                    report.errors.iter().for_each(|e| tracing::error!("{e}"));
+                    tracing::info!(
+                        "Contrôle de {name} : {} erreur(s), rapport et images dans {}",
+                        report.errors.len(),
+                        out.display()
+                    );
+                    std::process::exit(!report.errors.is_empty() as i32);
+                }
+                Err(e) => {
+                    tracing::error!("Contrôle de {name} impossible : {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
+
         // ── Game seed ──
         let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         let seed_dir = manifest_dir.join("../../tools/game_seed");
