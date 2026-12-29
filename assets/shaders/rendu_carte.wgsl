@@ -64,25 +64,27 @@ fn riviere_berge(p: vec2<f32>, v: Riviere) -> vec4<f32> {
     return sur(c, couche(lin(78.0, 64.0, 48.0), talus * 0.75));
 }
 
-/// Filets étirés le long du courant. Deux phases fondues : le motif avance sans jamais s'étirer.
-fn filets(s: f32, d: f32, temps: f32, vitesse: f32) -> f32 {
-    let q = vec2(s / 4.6, d * 1.7);
-    let a = fract(temps * 0.25);
-    let b = fract(temps * 0.25 + 0.5);
-    let pas = vitesse * 4.0 / 4.6;
-    let na = noise2d(q - vec2(a * pas, 0.0)) + 0.5 * noise2d(q * 2.1 - vec2(a * pas * 2.1, 9.0));
-    let nb = noise2d(q + 43.0 - vec2(b * pas, 0.0)) + 0.5 * noise2d(q * 2.1 + 71.0 - vec2(b * pas * 2.1, 9.0));
-    return (mix(na, nb, abs(2.0 * a - 1.0)) - 0.75) * 4.2;
+/// Filets étirés le long du courant. Deux tailles, à deux vitesses : le dessin change sans battre.
+fn filets(s: f32, d: f32, temps: f32) -> f32 {
+    let q = vec2(s / 14.0, d * 0.6);
+    let n = noise2d(q - vec2(temps * 0.09, 0.0)) + 0.5 * noise2d(q * 2.1 - vec2(temps * 0.24, 9.0));
+    return (n - 0.75) * 4.2;
+}
+
+/// Profondeur, 0 au bord, plus forte vers la rive creusée. Au confluent, l'eau la plus profonde l'emporte.
+fn riviere_profondeur(p: vec2<f32>, v: Riviere) -> f32 {
+    let t = trace(p, v);
+    return clamp((1.0 - t.r * t.r) * (1.0 + 0.8 * t.ext * abs(t.r)), 0.0, 1.3);
 }
 
 /// Passe 2, par-dessus : plus profonde vers la rive creusée, filets, écume seulement si ça descend vite.
 fn riviere_eau(p: vec2<f32>, v: Riviere, temps: f32, claire: vec3<f32>, profonde: vec3<f32>) -> vec4<f32> {
     let t = trace(p, v);
-    let prof = clamp((1.0 - t.r * t.r) * (1.0 + 0.8 * t.ext * abs(t.r)), 0.0, 1.3);
-    let f = filets(v.s, v.d, temps, mix(0.8, 2.6, v.rapide));
+    let prof = riviere_profondeur(p, v);
+    let f = filets(v.s, v.d, temps);
     var c = mix(claire, profonde, saturate(pow(prof, 0.7)));
     c *= 1.0 + f * saturate(prof * 1.4) * 0.07;
-    let crete = saturate(f * 1.1 - 1.5) * saturate(prof * 1.6);
+    let crete = saturate(f * 1.1 - 2.0) * saturate(prof * 1.6);
     c = mix(c, lin(170.0, 190.0, 196.0), crete * (0.4 + 0.5 * v.rapide));
     return couche(c, 0.4 - t.hors * 0.8);
 }

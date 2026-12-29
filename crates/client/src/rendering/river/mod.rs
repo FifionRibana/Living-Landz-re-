@@ -2,18 +2,21 @@
 //!
 //! Reads `rivers.json` client-side and draws each river as a ribbon that follows its
 //! channel (see [`ribbon`]). The same meshes are drawn twice: every bank first, then
-//! every water surface, so confluences blend by themselves. The terrain shader does
+//! every water surface. Water writes its depth, so where two arms meet the deepest one
+//! shows and they blend by themselves. The terrain shader does
 //! not need to know there is a river. No-op for maps without a `.ymir` (Azgaar).
 
 mod ribbon;
 
 use bevy::asset::RenderAssetUsages;
-use bevy::mesh::{Indices, PrimitiveTopology};
+use bevy::mesh::{Indices, MeshVertexBufferLayoutRef, PrimitiveTopology};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use bevy::render::render_resource::{AsBindGroup, ShaderType};
+use bevy::render::render_resource::{
+    AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
+};
 use bevy::shader::ShaderRef;
-use bevy::sprite_render::{AlphaMode2d, Material2d, Material2dPlugin, MeshMaterial2d};
+use bevy::sprite_render::{AlphaMode2d, Material2d, Material2dKey, Material2dPlugin, MeshMaterial2d};
 use shared::river_course::{Ground, trace_rivers};
 use shared::rivers::RiverNetwork;
 use shared::{BiomeTypeEnum, TerrainGlobalData};
@@ -66,6 +69,17 @@ impl Material2d for RiverMaterial {
     }
     fn alpha_mode(&self) -> AlphaMode2d {
         AlphaMode2d::Blend
+    }
+    fn specialize(
+        descriptor: &mut RenderPipelineDescriptor,
+        _layout: &MeshVertexBufferLayoutRef,
+        _key: Material2dKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        // Two arms that meet: the shader puts the deepest water in front.
+        if let Some(depth) = &mut descriptor.depth_stencil {
+            depth.depth_write_enabled = true;
+        }
+        Ok(())
     }
 }
 
