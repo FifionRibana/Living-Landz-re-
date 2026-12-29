@@ -13,6 +13,12 @@ mod state;
 pub mod states;
 mod ui;
 
+#[cfg(feature = "showcase")]
+fn main() {
+    ui::showcase::run();
+}
+
+#[cfg(not(feature = "showcase"))]
 fn main() {
     // Load .env (walks up parent dirs) so AUTH_HTTP_URL / AUTH_HTTP_HOST are picked up
     dotenv::dotenv().ok();

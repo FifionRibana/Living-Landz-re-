@@ -17,10 +17,12 @@ La direction du rendu et de l'interface est dans `docs/direction/`. Commence par
 | `cargo globals-ymir` | Génère terrain, mer et lacs |
 | `cargo server-ymir` | Lance le serveur |
 | `cargo client-ymir` | Lance le client |
+| `cargo vitrine` | Montre l'interface sans serveur, flèches pour changer d'écran |
+| `cargo vitrine -- --images` | Enregistre chaque écran dans `target/vitrine` |
 
 `clear` efface les cases, les arbres et l'exploration de **toutes** les cartes.
 
-Tests, paquet par paquet, car le binaire `territory` ne compile plus :
+Tests, paquet par paquet :
 
 ```
 cargo test --release -p client --bin client
