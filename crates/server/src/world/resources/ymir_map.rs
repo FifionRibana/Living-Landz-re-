@@ -6,13 +6,13 @@
 //! [`HeightField`] whose values are a *normalized* encoding of metric altitude
 //! (see [`HeightField::metres_of_u16`]).
 //!
-//! Only the `height` layer is consumed in LL-A. Coastline/cliffs (LL-B) and the
-//! `biome.u8` layer (LL-C) are read later; their manifest entries are parsed but
-//! their payloads are ignored here (see the TODOs in [`YmirMap::load`]).
+//! Reading is strict: a layer announced as present but unreadable is an error that
+//! names the file and the reason. Only a layer the manifest does not announce may
+//! be missing; it is reported once and left empty.
 
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// Supported `format_version` major. Loading errors on any other major.
 const SUPPORTED_FORMAT_MAJOR: u64 = 1;
@@ -21,7 +21,7 @@ const SUPPORTED_FORMAT_MAJOR: u64 = 1;
 // manifest.json schema (mirrors Ymir 1.x; unknown fields are ignored)
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct YmirManifest {
     pub format_version: String,
     #[serde(default)]
@@ -31,7 +31,7 @@ pub struct YmirManifest {
     pub layers: Vec<Layer>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Continent {
     pub name: String,
     #[serde(default)]
@@ -49,13 +49,13 @@ pub struct Continent {
     pub max_depth_m: f32,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Grid {
     pub width: u32,
     pub height: u32,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct VerticalScale {
     /// Normalized position of sea level in the u16 range (0.0..1.0). 0.5 means
     /// sea level sits at u16 ≈ 32768.
@@ -66,7 +66,7 @@ pub struct VerticalScale {
     pub depth_scale_m: f32,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Layer {
     pub id: String,
     #[serde(default)]
@@ -94,8 +94,8 @@ pub struct Layer {
 // lakes.json schema (Ymir C1Lake) + the mirror we keep
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Deserialize)]
-struct RawLake {
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct RawLake {
     base: RawLakeBase,
     #[serde(default)]
     level_m: f32,
@@ -107,8 +107,8 @@ struct RawLake {
     lake_type: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-struct RawLakeBase {
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct RawLakeBase {
     id: u32,
     #[serde(default)]
     outlet: Option<[i64; 2]>,
@@ -449,13 +449,14 @@ impl YmirMap {
         Self::dir_for(map_name).join("manifest.json").is_file()
     }
 
-    /// Load the manifest and the metric `height` layer.
-    ///
-    /// Errors on: missing/invalid manifest, unsupported `format_version` major,
-    /// missing/absent/non-u16 height layer, or a height file whose byte length
-    /// does not match `width * height * 2`.
+    /// Load `assets/maps/<name>.ymir`.
     pub fn load(map_name: &str) -> Result<Self, Box<dyn std::error::Error>> {
-        let dir = Self::dir_for(map_name);
+        Self::load_dir(&Self::dir_for(map_name))
+    }
+
+    /// Load a `.ymir` directory. Errors on an invalid manifest, a missing height
+    /// layer, or any announced layer that cannot be read in full.
+    pub fn load_dir(dir: &Path) -> Result<Self, Box<dyn std::error::Error>> {
         tracing::info!("Loading Ymir map from {}", dir.display());
 
         // ── manifest.json ──
@@ -481,55 +482,11 @@ impl YmirMap {
             .into());
         }
 
-        // ── locate + validate the height layer ──
-        let hl = manifest
-            .layers
-            .iter()
-            .find(|l| l.id == "height")
-            .ok_or("Ymir: manifest has no 'height' layer")?;
-        if !hl.present {
-            return Err("Ymir: 'height' layer is marked not present".into());
-        }
-        if let Some(dtype) = hl.dtype.as_deref() {
-            if dtype != "u16" {
-                return Err(
-                    format!("Ymir: height layer dtype '{dtype}' unsupported (expected u16)").into(),
-                );
-            }
-        }
-        if let Some(endian) = hl.endianness.as_deref() {
-            if endian != "le" {
-                return Err(
-                    format!("Ymir: height layer endianness '{endian}' unsupported (expected le)")
-                        .into(),
-                );
-            }
-        }
-
-        let width = hl.width.unwrap_or(manifest.continent.grid.width);
-        let height = hl.height.unwrap_or(manifest.continent.grid.height);
-        let file = hl.file.clone().unwrap_or_else(|| "height.u16".to_string());
-
-        // ── read + decode u16 LE ──
-        let path = dir.join(&file);
-        let bytes = std::fs::read(&path)
-            .map_err(|e| format!("Ymir: cannot read height layer {}: {e}", path.display()))?;
-        let expected = (width as usize) * (height as usize) * 2;
-        if bytes.len() != expected {
-            return Err(format!(
-                "Ymir: {} is {} bytes, expected {} ({}x{}x2)",
-                path.display(),
-                bytes.len(),
-                expected,
-                width,
-                height
-            )
-            .into());
-        }
-        let data: Vec<u16> = bytes
-            .chunks_exact(2)
-            .map(|c| u16::from_le_bytes([c[0], c[1]]))
-            .collect();
+        // ── height layer (the only mandatory one) ──
+        let hl = present_layer(&manifest, "height").ok_or("Ymir: no 'height' layer")?;
+        let width = manifest.continent.grid.width;
+        let height = manifest.continent.grid.height;
+        let data: Vec<u16> = read_raster(dir, &manifest, "height", "u16", u16::from_le_bytes)?;
 
         // ── metric range ──
         // Modern (true-metres) containers ship the exact u16 decode endpoints on
@@ -569,7 +526,11 @@ impl YmirMap {
         );
 
         // ── coastline.geojson (LL-B): sea-level MultiLineString in cell space ──
-        let coastline = load_coastline(&dir, &manifest);
+        let coastline = match read_text(dir, &manifest, "coastline")? {
+            Some((path, raw)) => shared::geojson::try_parse_multilinestring_geojson(&raw)
+                .map_err(|e| format!("Ymir: {}: {e}", path.display()))?,
+            None => Vec::new(),
+        };
         tracing::info!(
             "✓ Ymir coastline: {} polylines ({} points)",
             coastline.len(),
@@ -583,8 +544,9 @@ impl YmirMap {
         field.audit_sea_level_from_coastline(&coastline, legacy);
 
         // ── biome.u8 + temperature.i16 (LL-C) ──
-        let biome = load_biome_u8(&dir, &manifest, width, height);
-        let temperature = load_temperature_i16(&dir, &manifest, width, height);
+        let biome = read_raster(dir, &manifest, "biome", "u8", u8::from_le_bytes)?;
+        let temperature =
+            read_raster(dir, &manifest, "temperature", "i16", i16::from_le_bytes)?;
         tracing::info!(
             "✓ Ymir biome layer: {} cells, temperature layer: {} cells",
             biome.len(),
@@ -592,12 +554,21 @@ impl YmirMap {
         );
 
         // ── hydro layers (LL-D): water_class, lake_mask, flow_accumulation, lakes ──
-        let water_class = load_water_class(&dir, &manifest, width, height);
-        let lake_mask = load_lake_mask(&dir, &manifest, width, height);
-        let flow_accumulation = load_flow_accumulation(&dir, &manifest, width, height);
-        let lakes = load_lakes(&dir, &manifest);
+        let water_class = read_raster(dir, &manifest, "water_class", "u8", u8::from_le_bytes)?;
+        let lake_mask = read_raster(dir, &manifest, "lake_mask", "u32", u32::from_le_bytes)?;
+        let flow_accumulation =
+            read_raster(dir, &manifest, "flow_accumulation", "f32", f32::from_le_bytes)?;
+        let lakes = match read_text(dir, &manifest, "lakes")? {
+            Some((path, raw)) => parse_lakes(&raw)
+                .map_err(|e| format!("Ymir: {}: {e}", path.display()))?,
+            None => Vec::new(),
+        };
         let lakes_by_id = lakes.iter().enumerate().map(|(i, l)| (l.id, i)).collect();
-        let rivers = load_rivers(&dir, &manifest);
+        let rivers = match read_text(dir, &manifest, "rivers")? {
+            Some((path, raw)) => shared::rivers::RiverNetwork::try_parse(&raw)
+                .map_err(|e| format!("Ymir: {}: {e}", path.display()))?,
+            None => shared::rivers::RiverNetwork::default(),
+        };
         tracing::info!(
             "✓ Ymir hydro: water_class {} cells, lake_mask {} cells, flow_accumulation {} cells, {} lakes, {} river segments",
             water_class.len(),
@@ -626,247 +597,85 @@ impl YmirMap {
     }
 }
 
-/// Parse `rivers.json` (Ymir river graph) via the shared reader. Empty network if
-/// the layer is absent/not present or unreadable.
-fn load_rivers(dir: &Path, manifest: &YmirManifest) -> shared::rivers::RiverNetwork {
-    let Some(layer) = manifest.layers.iter().find(|l| l.id == "rivers") else {
-        return shared::rivers::RiverNetwork::default();
-    };
-    if !layer.present {
-        return shared::rivers::RiverNetwork::default();
-    }
-    let file = layer.file.clone().unwrap_or_else(|| "rivers.json".to_string());
-    let path = dir.join(&file);
-    match std::fs::read_to_string(&path) {
-        Ok(raw) => shared::rivers::RiverNetwork::parse(&raw),
-        Err(e) => {
-            tracing::warn!("Ymir: cannot read rivers {}: {e}", path.display());
-            shared::rivers::RiverNetwork::default()
-        }
-    }
+/// The manifest entry of a layer announced as present.
+fn present_layer<'a>(manifest: &'a YmirManifest, id: &str) -> Option<&'a Layer> {
+    manifest.layers.iter().find(|l| l.id == id && l.present)
 }
 
-/// Load `coastline.geojson` into polylines in cell space, via the shared GeoJSON
-/// reader (`shared::geojson::parse_multilinestring_geojson`, also used by the
-/// client cliff overlay). Returns empty if the layer is absent/not present or
-/// unreadable (callers fall back to the metric-height threshold).
-fn load_coastline(dir: &Path, manifest: &YmirManifest) -> Vec<Vec<[f32; 2]>> {
-    let Some(layer) = manifest.layers.iter().find(|l| l.id == "coastline") else {
-        return Vec::new();
+/// Full path of an announced layer, or `None` (reported once) if the manifest
+/// does not announce it.
+fn layer_path(
+    dir: &Path,
+    manifest: &YmirManifest,
+    id: &str,
+) -> Result<Option<PathBuf>, String> {
+    let Some(layer) = present_layer(manifest, id) else {
+        tracing::warn!("Ymir: layer '{id}' is absent from this map");
+        return Ok(None);
     };
-    if !layer.present {
-        return Vec::new();
-    }
-    let file = layer.file.clone().unwrap_or_else(|| "coastline.geojson".to_string());
-    let path = dir.join(&file);
-    match std::fs::read_to_string(&path) {
-        Ok(raw) => shared::geojson::parse_multilinestring_geojson(&raw),
-        Err(e) => {
-            tracing::warn!("Ymir: cannot read coastline {}: {e}", path.display());
-            Vec::new()
-        }
-    }
-}
-
-/// Load the `biome.u8` layer (one Whittaker id per cell, row-major, y=0 south).
-/// Empty if absent/not present or size mismatch (caller falls back to a
-/// height-derived placeholder biome).
-fn load_biome_u8(dir: &Path, manifest: &YmirManifest, w: u32, h: u32) -> Vec<u8> {
-    let Some(layer) = manifest.layers.iter().find(|l| l.id == "biome") else {
-        return Vec::new();
-    };
-    if !layer.present {
-        return Vec::new();
-    }
-    let file = layer.file.clone().unwrap_or_else(|| "biome.u8".to_string());
-    let path = dir.join(&file);
-    let bytes = match std::fs::read(&path) {
-        Ok(b) => b,
-        Err(e) => {
-            tracing::warn!("Ymir: cannot read biome {}: {e}", path.display());
-            return Vec::new();
-        }
-    };
-    let expected = (w as usize) * (h as usize);
-    if bytes.len() != expected {
-        tracing::warn!(
-            "Ymir: biome.u8 is {} bytes, expected {} ({}x{}) — ignoring",
-            bytes.len(),
-            expected,
-            w,
-            h
-        );
-        return Vec::new();
-    }
-    bytes
-}
-
-/// Load the `temperature.i16` layer (°C × 100, LE, row-major, y=0 south).
-/// Empty if absent/not present or size mismatch.
-fn load_temperature_i16(dir: &Path, manifest: &YmirManifest, w: u32, h: u32) -> Vec<i16> {
-    let Some(layer) = manifest.layers.iter().find(|l| l.id == "temperature") else {
-        return Vec::new();
-    };
-    if !layer.present {
-        return Vec::new();
-    }
-    let file = layer.file.clone().unwrap_or_else(|| "temperature.i16".to_string());
-    let path = dir.join(&file);
-    let bytes = match std::fs::read(&path) {
-        Ok(b) => b,
-        Err(e) => {
-            tracing::warn!("Ymir: cannot read temperature {}: {e}", path.display());
-            return Vec::new();
-        }
-    };
-    let expected = (w as usize) * (h as usize) * 2;
-    if bytes.len() != expected {
-        tracing::warn!(
-            "Ymir: temperature.i16 is {} bytes, expected {} ({}x{}x2) — ignoring",
-            bytes.len(),
-            expected,
-            w,
-            h
-        );
-        return Vec::new();
-    }
-    bytes
-        .chunks_exact(2)
-        .map(|c| i16::from_le_bytes([c[0], c[1]]))
-        .collect()
-}
-
-/// Load the `water_class.u8` layer (0 land / 1 ocean / 2 inland, row-major,
-/// y=0 south). Empty if absent/not present or size mismatch.
-fn load_water_class(dir: &Path, manifest: &YmirManifest, w: u32, h: u32) -> Vec<u8> {
-    let Some(layer) = manifest.layers.iter().find(|l| l.id == "water_class") else {
-        return Vec::new();
-    };
-    if !layer.present {
-        return Vec::new();
-    }
-    let file = layer.file.clone().unwrap_or_else(|| "water_class.u8".to_string());
-    let path = dir.join(&file);
-    let bytes = match std::fs::read(&path) {
-        Ok(b) => b,
-        Err(e) => {
-            tracing::warn!("Ymir: cannot read water_class {}: {e}", path.display());
-            return Vec::new();
-        }
-    };
-    let expected = (w as usize) * (h as usize);
-    if bytes.len() != expected {
-        tracing::warn!(
-            "Ymir: water_class.u8 is {} bytes, expected {} ({}x{}) — ignoring",
-            bytes.len(),
-            expected,
-            w,
-            h
-        );
-        return Vec::new();
-    }
-    bytes
-}
-
-/// Load the `lake_mask.u32` layer (per-cell lake id, LE, row-major, y=0 south).
-/// Empty if absent/not present or size mismatch.
-fn load_lake_mask(dir: &Path, manifest: &YmirManifest, w: u32, h: u32) -> Vec<u32> {
-    let Some(layer) = manifest.layers.iter().find(|l| l.id == "lake_mask") else {
-        return Vec::new();
-    };
-    if !layer.present {
-        return Vec::new();
-    }
-    let file = layer.file.clone().unwrap_or_else(|| "lake_mask.u32".to_string());
-    let path = dir.join(&file);
-    let bytes = match std::fs::read(&path) {
-        Ok(b) => b,
-        Err(e) => {
-            tracing::warn!("Ymir: cannot read lake_mask {}: {e}", path.display());
-            return Vec::new();
-        }
-    };
-    let expected = (w as usize) * (h as usize) * 4;
-    if bytes.len() != expected {
-        tracing::warn!(
-            "Ymir: lake_mask.u32 is {} bytes, expected {} ({}x{}x4) — ignoring",
-            bytes.len(),
-            expected,
-            w,
-            h
-        );
-        return Vec::new();
-    }
-    bytes
-        .chunks_exact(4)
-        .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-        .collect()
-}
-
-/// Load the `flow_accumulation.f32` layer (LE, row-major, y=0 south).
-/// Empty if absent/not present or size mismatch.
-fn load_flow_accumulation(dir: &Path, manifest: &YmirManifest, w: u32, h: u32) -> Vec<f32> {
-    let Some(layer) = manifest.layers.iter().find(|l| l.id == "flow_accumulation") else {
-        return Vec::new();
-    };
-    if !layer.present {
-        return Vec::new();
-    }
     let file = layer
         .file
-        .clone()
-        .unwrap_or_else(|| "flow_accumulation.f32".to_string());
-    let path = dir.join(&file);
-    let bytes = match std::fs::read(&path) {
-        Ok(b) => b,
-        Err(e) => {
-            tracing::warn!("Ymir: cannot read flow_accumulation {}: {e}", path.display());
-            return Vec::new();
-        }
-    };
-    let expected = (w as usize) * (h as usize) * 4;
-    if bytes.len() != expected {
-        tracing::warn!(
-            "Ymir: flow_accumulation.f32 is {} bytes, expected {} ({}x{}x4) — ignoring",
-            bytes.len(),
-            expected,
-            w,
-            h
-        );
-        return Vec::new();
-    }
-    bytes
-        .chunks_exact(4)
-        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-        .collect()
+        .as_ref()
+        .ok_or_else(|| format!("Ymir: layer '{id}' is announced without a file name"))?;
+    Ok(Some(dir.join(file)))
 }
 
-/// Parse `lakes.json` (Ymir C1Lake array) into a [`LakeInfo`] mirror. Empty if
-/// absent/not present or unparseable.
-fn load_lakes(dir: &Path, manifest: &YmirManifest) -> Vec<LakeInfo> {
-    let Some(layer) = manifest.layers.iter().find(|l| l.id == "lakes") else {
-        return Vec::new();
+/// Read a little-endian raster on the map grid (row-major, y=0 south). Empty if
+/// the layer is not announced.
+fn read_raster<T, const N: usize>(
+    dir: &Path,
+    manifest: &YmirManifest,
+    id: &str,
+    dtype: &str,
+    decode: fn([u8; N]) -> T,
+) -> Result<Vec<T>, String> {
+    let Some(path) = layer_path(dir, manifest, id)? else {
+        return Ok(Vec::new());
     };
-    if !layer.present {
-        return Vec::new();
+    let fail = |reason: String| format!("Ymir: {}: {reason}", path.display());
+
+    let layer = present_layer(manifest, id).expect("announced layer");
+    let grid = &manifest.continent.grid;
+    if layer.dtype.as_deref().is_some_and(|d| d != dtype) {
+        return Err(fail(format!("dtype {:?}, expected {dtype}", layer.dtype)));
     }
-    let file = layer.file.clone().unwrap_or_else(|| "lakes.json".to_string());
-    let path = dir.join(&file);
-    let raw = match std::fs::read_to_string(&path) {
-        Ok(s) => s,
-        Err(e) => {
-            tracing::warn!("Ymir: cannot read lakes {}: {e}", path.display());
-            return Vec::new();
-        }
+    if layer.endianness.as_deref().is_some_and(|e| e != "le") {
+        return Err(fail(format!("endianness {:?}, expected le", layer.endianness)));
+    }
+    let size = (layer.width.unwrap_or(grid.width), layer.height.unwrap_or(grid.height));
+    if size != (grid.width, grid.height) {
+        return Err(fail(format!(
+            "{}x{} cells, the map grid is {}x{}",
+            size.0, size.1, grid.width, grid.height
+        )));
+    }
+    let bytes = std::fs::read(&path).map_err(|e| fail(e.to_string()))?;
+    let expected = grid.width as usize * grid.height as usize * N;
+    if bytes.len() != expected {
+        return Err(fail(format!("{} bytes, expected {expected}", bytes.len())));
+    }
+    Ok(bytes.chunks_exact(N).map(|c| decode(c.try_into().unwrap())).collect())
+}
+
+/// Read a JSON/GeoJSON layer as text, with its path for error messages.
+fn read_text(
+    dir: &Path,
+    manifest: &YmirManifest,
+    id: &str,
+) -> Result<Option<(PathBuf, String)>, String> {
+    let Some(path) = layer_path(dir, manifest, id)? else {
+        return Ok(None);
     };
-    let parsed: Vec<RawLake> = match serde_json::from_str(&raw) {
-        Ok(v) => v,
-        Err(e) => {
-            tracing::warn!("Ymir: invalid lakes.json: {e}");
-            return Vec::new();
-        }
-    };
-    parsed
+    match std::fs::read_to_string(&path) {
+        Ok(raw) => Ok(Some((path, raw))),
+        Err(e) => Err(format!("Ymir: {}: {e}", path.display())),
+    }
+}
+
+/// Parse `lakes.json` (Ymir C1Lake array) into a [`LakeInfo`] mirror.
+fn parse_lakes(raw: &str) -> Result<Vec<LakeInfo>, serde_json::Error> {
+    let parsed: Vec<RawLake> = serde_json::from_str(raw)?;
+    Ok(parsed
         .into_iter()
         .map(|r| LakeInfo {
             id: r.base.id,
@@ -881,5 +690,5 @@ fn load_lakes(dir: &Path, manifest: &YmirManifest) -> Vec<LakeInfo> {
             },
             outlet: r.base.outlet,
         })
-        .collect()
+        .collect())
 }

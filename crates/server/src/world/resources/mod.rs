@@ -10,4 +10,4 @@ pub use world_config::WorldConfig;
 pub use world_global_state::WorldGlobalState;
 pub use world_maps::WorldMaps;
 pub use world_source::{WorldSource, WorldSourceKind};
-pub use ymir_map::{HeightField, YmirMap};
+pub use ymir_map::{HeightField, RawLake, YmirManifest, YmirMap};

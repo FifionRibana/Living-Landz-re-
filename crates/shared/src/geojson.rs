@@ -6,70 +6,48 @@
 //! can reuse it. Coordinates are returned verbatim in the source's own space
 //! (for Ymir: cell space, y=0 = south); the caller applies any transform/flip.
 
+use serde::Deserialize;
+use serde_json::Value;
+
 /// Parse every `MultiLineString`/`LineString` geometry in a GeoJSON document
-/// into polylines (`[x, y]` points). Accepts a `FeatureCollection`, a single
-/// `Feature`, or a bare geometry. Polylines with fewer than 2 points are
-/// dropped. Returns an empty vec on malformed input (callers treat empty as
-/// "no data" rather than an error).
+/// into polylines. Returns an empty vec on malformed input (callers treat empty as
+/// "no data" rather than an error); see [`try_parse_multilinestring_geojson`].
 pub fn parse_multilinestring_geojson(raw: &str) -> Vec<Vec<[f32; 2]>> {
-    let Ok(json) = serde_json::from_str::<serde_json::Value>(raw) else {
-        return Vec::new();
-    };
+    try_parse_multilinestring_geojson(raw).unwrap_or_default()
+}
 
-    let mut polylines: Vec<Vec<[f32; 2]>> = Vec::new();
-    let mut push_geometry = |geom: &serde_json::Value, out: &mut Vec<Vec<[f32; 2]>>| {
-        let Some(kind) = geom.get("type").and_then(|t| t.as_str()) else {
-            return;
-        };
-        let Some(coords) = geom.get("coordinates") else {
-            return;
-        };
-        let parse_line = |line: &serde_json::Value| -> Vec<[f32; 2]> {
-            line.as_array()
-                .map(|pts| {
-                    pts.iter()
-                        .filter_map(|p| {
-                            let a = p.as_array()?;
-                            Some([a.first()?.as_f64()? as f32, a.get(1)?.as_f64()? as f32])
-                        })
-                        .collect()
-                })
-                .unwrap_or_default()
-        };
-        match kind {
-            "MultiLineString" => {
-                if let Some(lines) = coords.as_array() {
-                    for line in lines {
-                        let pl = parse_line(line);
-                        if pl.len() >= 2 {
-                            out.push(pl);
-                        }
-                    }
-                }
-            }
-            "LineString" => {
-                let pl = parse_line(coords);
-                if pl.len() >= 2 {
-                    out.push(pl);
-                }
-            }
-            _ => {}
-        }
-    };
+/// Same, keeping the reason when the document is malformed. Accepts a
+/// `FeatureCollection`, a single `Feature`, or a bare geometry. Polylines with
+/// fewer than 2 points are dropped.
+pub fn try_parse_multilinestring_geojson(raw: &str) -> Result<Vec<Vec<[f32; 2]>>, String> {
+    let json: Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
 
-    if let Some(features) = json.get("features").and_then(|f| f.as_array()) {
-        for feat in features {
-            if let Some(geom) = feat.get("geometry") {
-                push_geometry(geom, &mut polylines);
-            }
-        }
-    } else if let Some(geom) = json.get("geometry") {
-        push_geometry(geom, &mut polylines);
+    let geometries: Vec<&Value> = if let Some(features) = json.get("features") {
+        let features = features.as_array().ok_or("'features' is not a list")?;
+        features.iter().filter_map(|f| f.get("geometry")).collect()
     } else {
-        push_geometry(&json, &mut polylines);
-    }
+        vec![json.get("geometry").unwrap_or(&json)]
+    };
 
-    polylines
+    let mut polylines = Vec::new();
+    for geometry in geometries {
+        let coordinates = geometry.get("coordinates").ok_or("geometry without coordinates")?;
+        let lines: Vec<Vec<Vec<f64>>> = match geometry.get("type").and_then(Value::as_str) {
+            Some("MultiLineString") => Vec::deserialize(coordinates),
+            Some("LineString") => Vec::deserialize(coordinates).map(|line| vec![line]),
+            other => return Err(format!("unsupported geometry {other:?}")),
+        }
+        .map_err(|e| e.to_string())?;
+        for line in lines {
+            if line.iter().any(|p| p.len() < 2) {
+                return Err("point with fewer than 2 coordinates".to_string());
+            }
+            if line.len() >= 2 {
+                polylines.push(line.iter().map(|p| [p[0] as f32, p[1] as f32]).collect());
+            }
+        }
+    }
+    Ok(polylines)
 }
 
 #[cfg(test)]
