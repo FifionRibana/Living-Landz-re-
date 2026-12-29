@@ -737,7 +737,6 @@ fn send_pending_move_actions(
                 "📤 Sent ActionMoveUnit via lightyear for unit {}",
                 event.unit_id
             );
-            break;
         }
     }
 }
@@ -754,7 +753,6 @@ fn send_pending_build_building_actions(
                 building_type: event.building_type,
             });
             info!("📤 Sent ActionBuildBuilding via lightyear");
-            break;
         }
     }
 }
@@ -770,7 +768,6 @@ fn send_pending_build_road_actions(
                 end_cell: event.end_cell,
             });
             info!("📤 Sent ActionBuildRoad via lightyear");
-            break;
         }
     }
 }
@@ -788,7 +785,6 @@ fn send_pending_harvest_resource_actions(
                 unit_ids: event.unit_ids.clone(),
             });
             info!("📤 Sent ActionHarvestResource via lightyear");
-            break;
         }
     }
 }
@@ -810,7 +806,6 @@ fn send_pending_craft_resource_actions(
                 "📤 Sent ActionCraftResource via lightyear: recipe '{}'",
                 event.recipe_id
             );
-            break;
         }
     }
 }
@@ -831,7 +826,6 @@ fn send_pending_train_unit_actions(
                 "📤 Sent ActionTrainUnit via lightyear for unit {}",
                 event.unit_id
             );
-            break;
         }
     }
 }
@@ -847,7 +841,6 @@ fn send_pending_explore_actions(
                 radius: event.radius,
             });
             info!("📤 Sent ActionExplore via lightyear");
-            break;
         }
     }
 }
@@ -1205,7 +1198,6 @@ fn send_inventory_requests(
             sender.send::<ReliableGameChannel>(RequestInventoryMsg {
                 unit_id: event.unit_id,
             });
-            break;
         }
     }
 }
@@ -1217,7 +1209,6 @@ fn send_organization_at_cell_requests(
     for event in events.read() {
         if let Some(mut sender) = senders.iter_mut().next() {
             sender.send::<ReliableGameChannel>(RequestOrganizationAtCellMsg { cell: event.cell });
-            break;
         }
     }
 }
@@ -1235,7 +1226,6 @@ fn send_create_lord(
                 gender: event.gender.clone(),
                 portrait_layers: event.portrait_layers.clone(),
             });
-            break;
         }
     }
 }
@@ -1247,7 +1237,6 @@ fn send_found_hamlet(
     for _event in events.read() {
         if let Some(mut sender) = senders.iter_mut().next() {
             sender.send::<ReliableGameChannel>(FoundHamletMsg);
-            break;
         }
     }
 }
@@ -1264,7 +1253,6 @@ fn send_move_unit_to_slot(
                 from_slot: event.from_slot,
                 to_slot: event.to_slot,
             });
-            break;
         }
     }
 }
@@ -1280,7 +1268,6 @@ fn send_assign_unit_to_slot(
                 cell: event.cell,
                 slot: event.slot,
             });
-            break;
         }
     }
 }
@@ -1297,7 +1284,6 @@ fn send_debug_create_organization(
                 cell: event.cell,
                 parent_organization_id: event.parent_organization_id,
             });
-            break;
         }
     }
 }
@@ -1311,7 +1297,6 @@ fn send_debug_delete_organization(
             sender.send::<ReliableGameChannel>(DebugDeleteOrganizationMsg {
                 organization_id: event.organization_id,
             });
-            break;
         }
     }
 }
@@ -1323,7 +1308,6 @@ fn send_debug_spawn_unit(
     for event in events.read() {
         if let Some(mut sender) = senders.iter_mut().next() {
             sender.send::<ReliableGameChannel>(DebugSpawnUnitMsg { cell: event.cell });
-            break;
         }
     }
 }
@@ -1712,7 +1696,6 @@ fn send_destroy_building(
     for event in events.read() {
         if let Some(mut sender) = senders.iter_mut().next() {
             sender.send::<ReliableGameChannel>(DestroyBuildingMsg { cell: event.cell });
-            break;
         }
     }
 }
@@ -1755,7 +1738,6 @@ fn send_liquidate_organization(
     for _event in events.read() {
         if let Some(mut sender) = senders.iter_mut().next() {
             sender.send::<ReliableGameChannel>(LiquidateOrganizationMsg);
-            break;
         }
     }
 }
