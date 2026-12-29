@@ -1,0 +1,211 @@
+//! The sheet of the chosen person, just above the people.
+
+use bevy::prelude::*;
+
+use super::facts::{Facts, Person};
+use super::orders::Order;
+use super::sheet::time_left;
+use super::{Drawn, Go, Kit, Nav, Region, show};
+use crate::states::{GameView, Overlay};
+use crate::ui::resources::UnitSelectionState;
+use crate::ui::text::Key;
+use crate::ui::theme::{self, Theme};
+use crate::ui::widgets::*;
+
+#[derive(PartialEq)]
+pub struct PersonSheet {
+    pub person: Person,
+    /// Chosen along with this one.
+    pub others: usize,
+    pub moving: bool,
+    pub can_found: bool,
+}
+
+pub(super) fn update(
+    mut commands: Commands,
+    mut kit: Kit,
+    drawn: Query<(Entity, &Drawn<PersonSheet>)>,
+    facts: Facts,
+    nav: Res<Nav>,
+    view: Res<State<GameView>>,
+    overlay: Res<State<Overlay>>,
+    chosen: Res<UnitSelectionState>,
+) {
+    let shown = matches!(view.get(), GameView::Map | GameView::Cell)
+        && !matches!(overlay.get(), Overlay::Region | Overlay::Events);
+    let person = chosen.primary().filter(|_| shown);
+    let sheet = person
+        .and_then(|id| facts.person(id))
+        .map(|person| PersonSheet {
+            others: chosen.count() - 1,
+            moving: nav.moving,
+            can_found: person.lord && facts.player.organization.is_none(),
+            person,
+        });
+    show(&mut commands, &mut kit, &drawn, sheet);
+}
+
+impl Region for PersonSheet {
+    fn draw(&self, p: &mut ChildSpawnerCommands, kit: &mut Kit) {
+        let theme = kit.theme.clone();
+        let place = Node {
+            position_type: PositionType::Absolute,
+            left: px(12),
+            bottom: px(122),
+            width: px(330),
+            ..default()
+        };
+        panel(p, &kit.fabrics, place).with_children(|p| {
+            identity(p, kit, &theme, &self.person, self.others);
+            task(p, &theme, &self.person);
+            p.spawn(row(18.0)).with_children(|p| {
+                for (icon, tip) in [
+                    ("sante", Key::Health),
+                    ("energie", Key::Energy),
+                    ("stress", Key::StressLevel),
+                ] {
+                    p.spawn((
+                        row(6.0),
+                        Interaction::default(),
+                        Tooltip(tip.into()),
+                        children![
+                            theme.icon(icon, 16.0, theme::TEXT),
+                            theme.bold(Key::Unknown, 15.0, theme::TEXT)
+                        ],
+                    ));
+                }
+            });
+            p.spawn(row(14.0)).with_children(|p| {
+                wheel(p, 110.0);
+                p.spawn(Node {
+                    flex_basis: px(0),
+                    flex_grow: 1.0,
+                    ..column(4.0)
+                })
+                .with_children(|p| {
+                    p.spawn(theme.bold(Key::Skills, 15.0, theme::TEXT));
+                    p.spawn(theme.text(Key::SkillsLater, theme::MUTED));
+                });
+            });
+            if self.can_found {
+                p.spawn(row(0.0)).with_children(|p| {
+                    let word = Key::FoundHamlet.fr();
+                    button(p, &theme, ButtonLook::Quiet, Some("drapeau"), word, 1.0)
+                        .insert(Order::Found);
+                });
+            }
+            p.spawn(row(6.0)).with_children(|p| {
+                if !self.person.mine {
+                    return;
+                }
+                let look = if self.moving {
+                    ButtonLook::Active
+                } else {
+                    ButtonLook::Main
+                };
+                button(p, &theme, look, None, Key::MoveTo.fr(), 1.3).insert(Go::Move);
+                button(p, &theme, ButtonLook::Quiet, None, Key::Find.fr(), 1.0)
+                    .insert(Go::Cell(self.person.cell));
+            });
+        });
+    }
+}
+
+fn identity(
+    p: &mut ChildSpawnerCommands,
+    kit: &mut Kit,
+    theme: &Theme,
+    person: &Person,
+    others: usize,
+) {
+    p.spawn(row(11.0)).with_children(|p| {
+        let face = Token {
+            image: Some(person.face.clone()),
+            frame: person.lord.then_some((theme::ACCENT, 1.0)),
+            ..default()
+        };
+        token(p, &mut kit.tokens, face, vec2(47.0, 54.0));
+        p.spawn(Node {
+            flex_grow: 1.0,
+            flex_basis: px(0),
+            ..column(-2.0)
+        })
+        .with_children(|p| {
+            link(
+                p,
+                theme.title(person.first_name.clone(), theme::TITLE),
+                Go::Detail(person.id),
+            );
+            p.spawn(row(8.0)).with_children(|p| {
+                link(
+                    p,
+                    theme.text(person.job_name(), theme::MUTED),
+                    Go::Job(person.job),
+                );
+                if others > 0 {
+                    p.spawn(theme.bold(Key::AndOthers.with(others), 14.0, theme::ACCENT));
+                }
+            });
+        });
+        close_button(p, theme).insert(Go::ClosePeople);
+    });
+}
+
+/// A name that can be clicked, on its dotted line.
+pub fn link(p: &mut ChildSpawnerCommands, words: theme::Words, go: Go) {
+    p.spawn((
+        Button,
+        go,
+        Node {
+            align_self: AlignSelf::Start,
+            border: px(1).bottom(),
+            ..default()
+        },
+        BorderColor::all(theme::LINE_STRONG),
+        children![(words, TextLayout::new_with_no_wrap())],
+    ));
+}
+
+/// What the person does, or that they do nothing.
+pub fn task(p: &mut ChildSpawnerCommands, theme: &Theme, person: &Person) {
+    let Some(task) = &person.task else {
+        p.spawn(theme.text(Key::NoTask, theme::MUTED));
+        return;
+    };
+    p.spawn(Node {
+        justify_content: JustifyContent::SpaceBetween,
+        ..row(6.0)
+    })
+    .with_children(|p| {
+        p.spawn(theme.bold(task.name.clone(), 15.0, theme::TEXT));
+        time_left(p, theme, &task.end);
+    });
+    gauge(p, task.done as f32 / 100.0, theme::GOOD);
+}
+
+/// The place of the wheel of skills: three rings around the portrait.
+pub fn wheel<'a>(p: &'a mut ChildSpawnerCommands, size: f32) -> EntityCommands<'a> {
+    let ring = |size: f32| {
+        (
+            Node {
+                width: px(size),
+                height: px(size),
+                flex_shrink: 0.0,
+                border: px(2).all(),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                border_radius: BorderRadius::MAX,
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.2)),
+            BorderColor::all(theme::OUTLINE),
+        )
+    };
+    p.spawn((
+        ring(size),
+        children![(
+            ring(size * 0.78),
+            children![(ring(size * 0.56), children![ring(size * 0.33)])]
+        )],
+    ))
+}

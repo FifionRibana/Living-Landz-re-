@@ -1,0 +1,305 @@
+//! What the client knows, in the words of the interface.
+
+use std::collections::HashMap;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use bevy::asset::RenderAssetUsages;
+use bevy::ecs::system::SystemParam;
+use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use shared::atlas::BuildingAtlas;
+use shared::grid::GridCell;
+use shared::{ActionStatusEnum, BuildingSpecific, BuildingTypeEnum, ProfessionEnum, UnitData};
+
+use super::clock;
+use crate::state::resources::*;
+use crate::ui::text::{self, Key};
+
+/// The language of the names sent by the server.
+const FRENCH: i16 = 1;
+
+#[derive(SystemParam)]
+pub struct Facts<'w> {
+    pub player: Res<'w, PlayerInfo>,
+    pub units: Res<'w, UnitsDataCache>,
+    pub actions: Res<'w, ActionTracker>,
+    pub game: Res<'w, GameDataCache>,
+    pub world: Res<'w, WorldCache>,
+    pub stock: Res<'w, InventoryCache>,
+    atlas: Res<'w, BuildingAtlas>,
+    portraits: Res<'w, Portraits>,
+    assets: Res<'w, AssetServer>,
+}
+
+#[derive(Clone, PartialEq)]
+pub struct Person {
+    pub id: u64,
+    pub name: String,
+    pub first_name: String,
+    pub job: ProfessionEnum,
+    pub face: Handle<Image>,
+    pub task: Option<Task>,
+    pub cell: GridCell,
+    pub place: String,
+    pub level: i32,
+    pub coins: i64,
+    pub lord: bool,
+    pub mine: bool,
+}
+
+impl Person {
+    pub fn job_name(&self) -> &'static str {
+        if self.lord {
+            Key::Lord.fr()
+        } else {
+            self.job.to_name_fr()
+        }
+    }
+}
+
+/// Something under way on a cell.
+#[derive(Clone, PartialEq)]
+pub struct Task {
+    pub name: String,
+    pub icon: &'static str,
+    /// In percent, so that a sheet is not drawn again for nothing.
+    pub done: u32,
+    pub end: String,
+    pub cell: GridCell,
+    pub place: String,
+    pub people: Vec<(u64, Handle<Image>)>,
+}
+
+impl Facts<'_> {
+    fn is_mine(&self, unit: &UnitData) -> bool {
+        let me = self.player.lord.as_ref().and_then(|lord| lord.player_id);
+        // The people of the domain belong to nobody in particular.
+        unit.player_id.is_none() || unit.player_id == me
+    }
+
+    /// Ours: the lord first, then by name.
+    pub fn people(&self) -> Vec<Person> {
+        let mut people = self.everyone();
+        people.retain(|person| person.mine);
+        people.sort_by(|a, b| b.lord.cmp(&a.lord).then_with(|| a.name.cmp(&b.name)));
+        people
+    }
+
+    /// Everyone known, those of other players too.
+    pub fn everyone(&self) -> Vec<Person> {
+        self.units
+            .get_all_unit_ids()
+            .into_iter()
+            .filter_map(|id| self.person(id))
+            .collect()
+    }
+
+    pub fn person(&self, id: u64) -> Option<Person> {
+        self.units.get_unit(id).map(|unit| self.describe(unit))
+    }
+
+    fn describe(&self, unit: &UnitData) -> Person {
+        Person {
+            id: unit.id,
+            name: unit.full_name(),
+            first_name: unit.first_name.clone(),
+            job: unit.profession,
+            face: self.face(unit),
+            task: self
+                .tasks()
+                .into_iter()
+                .find(|task| task.people.iter().any(|(id, _)| *id == unit.id)),
+            cell: unit.current_cell,
+            place: self.place(&unit.current_cell),
+            level: unit.level,
+            coins: unit.money,
+            lord: unit.is_lord,
+            mine: self.is_mine(unit),
+        }
+    }
+
+    fn face(&self, unit: &UnitData) -> Handle<Image> {
+        unit.parse_portrait_layers()
+            .and_then(|layers| self.portraits.0.get(&layers).cloned())
+            .unwrap_or_else(|| {
+                let path = unit.avatar_url.as_deref();
+                self.assets
+                    .load(path.unwrap_or("ui/icons/unit_placeholder.png").to_owned())
+            })
+    }
+
+    /// Everything of ours that is waiting or under way, the first to end first.
+    pub fn tasks(&self) -> Vec<Task> {
+        let now = now();
+        let me = self.player.lord.as_ref().and_then(|lord| lord.player_id);
+        let mut actions: Vec<_> = self
+            .actions
+            .get_all_actions()
+            .filter(|a| {
+                matches!(
+                    a.status,
+                    ActionStatusEnum::Pending | ActionStatusEnum::InProgress
+                ) && Some(a.player_id) == me
+                    && a.completion_time + 5 > now
+            })
+            .collect();
+        actions.sort_by_key(|a| (a.completion_time, a.action_id));
+        actions
+            .into_iter()
+            .map(|a| Task {
+                name: a
+                    .action_name
+                    .clone()
+                    .unwrap_or_else(|| a.action_type.to_name().into()),
+                icon: match a.action_type {
+                    shared::ActionTypeEnum::BuildRoad => "route",
+                    shared::ActionTypeEnum::MoveUnit => "bottes",
+                    shared::ActionTypeEnum::HarvestResource => "pousse",
+                    shared::ActionTypeEnum::TrainUnit => "ecole",
+                    shared::ActionTypeEnum::CraftResource => "production",
+                    _ => "marteau",
+                },
+                done: (a.progress(now) * 100.0) as u32,
+                end: clock::until(now, a.completion_time),
+                cell: a.cell,
+                place: self.place(&a.cell),
+                people: a
+                    .unit_ids
+                    .iter()
+                    .filter_map(|id| self.units.get_unit(*id))
+                    .map(|unit| (unit.id, self.face(unit)))
+                    .collect(),
+            })
+            .collect()
+    }
+
+    /// The building of a cell, or its land.
+    pub fn place(&self, cell: &GridCell) -> String {
+        match self.building(cell) {
+            Some(kind) => text::building(kind).into(),
+            None => self.land(cell),
+        }
+    }
+
+    pub fn land(&self, cell: &GridCell) -> String {
+        self.world
+            .get_cell(cell)
+            .map_or(Key::CellNotSeen.fr(), |data| text::biome(data.biome))
+            .into()
+    }
+
+    /// What people built there. Trees are part of the land.
+    pub fn building(&self, cell: &GridCell) -> Option<BuildingTypeEnum> {
+        self.world
+            .get_building(cell)
+            .filter(|b| !matches!(b.specific_data, BuildingSpecific::Tree(_)))
+            .and_then(|b| b.to_building_type())
+    }
+
+    pub fn building_image(&self, kind: BuildingTypeEnum) -> Option<Handle<Image>> {
+        self.atlas.get_sprite(kind, 0).cloned()
+    }
+
+    pub fn item(&self, id: i32) -> String {
+        self.game.item_name(id, FRENCH)
+    }
+
+    pub fn recipe(&self, id: i32) -> String {
+        self.game.recipe_name(id, FRENCH)
+    }
+
+    /// How many of an item the lord carries: that is where costs are taken from.
+    pub fn carried(&self, item: i32) -> i32 {
+        let lord = self.player.lord.as_ref().map_or(0, |lord| lord.id);
+        self.stock.get_inventory(lord).map_or(0, |items| {
+            items
+                .iter()
+                .filter(|i| i.item_id == item)
+                .map(|i| i.quantity)
+                .sum()
+        })
+    }
+}
+
+pub fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |time| time.as_secs())
+}
+
+/// The lords' faces, made once from their four layers.
+#[derive(Resource, Default)]
+pub struct Portraits(HashMap<[usize; 4], Handle<Image>>);
+
+pub(super) fn paint_portraits(
+    units: Res<UnitsDataCache>,
+    assets: Res<AssetServer>,
+    mut images: ResMut<Assets<Image>>,
+    mut portraits: ResMut<Portraits>,
+    // Kept here while they load.
+    mut loading: Local<HashMap<[usize; 4], [Handle<Image>; 4]>>,
+) {
+    for id in units.get_all_unit_ids() {
+        let Some(layers) = units.get_unit(id).and_then(|u| u.parse_portrait_layers()) else {
+            continue;
+        };
+        if portraits.0.contains_key(&layers) {
+            continue;
+        }
+        let handles = loading.entry(layers).or_insert_with(|| {
+            let names = ["bust", "face", "clothes", "hair"];
+            std::array::from_fn(|i| {
+                let (name, n) = (names[i], layers[i] + 1);
+                assets.load(format!("sprites/character/layers/{name}/{name}_{n:02}.png"))
+            })
+        });
+        let loaded: Vec<_> = handles.iter().filter_map(|h| images.get(h)).collect();
+        if loaded.len() == handles.len()
+            && let Some(image) = stack(&loaded)
+        {
+            portraits.0.insert(layers, images.add(image));
+            loading.remove(&layers);
+        }
+    }
+}
+
+/// Lay square images on top of each other, reduced to the size of a portrait.
+fn stack(layers: &[&Image]) -> Option<Image> {
+    const SIDE: usize = 256;
+    let mut pixels = vec![Vec4::ZERO; SIDE * SIDE]; // premultiplied
+    for layer in layers {
+        let (width, data) = (layer.width() as usize, layer.data.as_ref()?);
+        let step = (width / SIDE).max(1);
+        for (i, under) in pixels.iter_mut().enumerate() {
+            let (left, top) = (i % SIDE * width / SIDE, i / SIDE * width / SIDE);
+            let mut over = Vec4::ZERO;
+            for at in (0..step * step).map(|k| (top + k / step) * width + left + k % step) {
+                let [r, g, b, a] = *data.get(at * 4..)?.first_chunk::<4>()?;
+                let a = a as f32 / 255.0;
+                over += vec4(r as f32 * a, g as f32 * a, b as f32 * a, a);
+            }
+            over /= (step * step) as f32;
+            *under = over + *under * (1.0 - over.w);
+        }
+    }
+    let data = pixels.iter().flat_map(|p| {
+        let color = p.truncate() / p.w.max(0.001);
+        [
+            color.x as u8,
+            color.y as u8,
+            color.z as u8,
+            (p.w * 255.0) as u8,
+        ]
+    });
+    Some(Image::new(
+        Extent3d {
+            width: SIDE as u32,
+            height: SIDE as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data.collect(),
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    ))
+}

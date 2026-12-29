@@ -1,3 +1,4 @@
+use crate::grid::input::handlers::OverUi;
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy_ui_text_input::TextInputNode;
@@ -51,7 +52,12 @@ pub fn camera_zoom(
     keys: Res<ButtonInput<KeyCode>>,
     settings: Res<CameraSettings>,
     mut camera: Query<&mut Projection, With<MainCamera>>,
+    over_ui: OverUi,
 ) {
+    // There, the wheel scrolls a list.
+    if over_ui.get() {
+        scroll.clear();
+    }
     let Ok(mut projection) = camera.single_mut() else {
         return;
     };

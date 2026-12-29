@@ -17,7 +17,7 @@ use crate::ui::widgets::WidgetsPlugin;
 use crate::ui::systems::panels::auth::AuthPlugin;
 use crate::ui::systems::panels::character_creation::resources::CharacterCreationState;
 use crate::ui::systems::panels::coat_of_arms_creation::resources::CoatOfArmsCreationState;
-use crate::{state::resources, ui::resources::ContextMenuState};
+use crate::state::resources;
 use crate::{
     states::{AppState, GameView, Overlay},
     ui::resources::ActionSelectionState,
@@ -108,7 +108,6 @@ impl Plugin for UiPlugin {
                 OnEnter(AppState::InGame),
                 (
                     systems::setup_ui,
-                    systems::setup_map_units_panel,
                     systems::action_panel::setup_action_panel,
                     systems::notifications::setup_notification_container,
                 ),
@@ -133,7 +132,6 @@ impl Plugin for UiPlugin {
                 )
                     .chain(),
             )
-            .add_systems(OnEnter(GameView::Cell), systems::setup_unit_details_panel)
             .add_systems(
                 OnEnter(GameView::Domain),
                 systems::panels::setup_management_panel,
@@ -193,7 +191,6 @@ impl Plugin for UiPlugin {
                 (
                     on_exit_cell_view,
                     systems::panels::cleanup_cell_scene_visuals,
-                    systems::action_panel::cleanup_production_panel,
                 ),
             )
             // ─── Update systems ──────────────────────────────────────────
@@ -207,7 +204,6 @@ impl Plugin for UiPlugin {
             .add_systems(
                 Update,
                 (
-                    systems::handle_cell_view_back_button,
                     systems::panels::setup_cell_layout
                         .run_if(resource_exists::<CellState>.and(resource_changed::<CellState>)),
                     systems::panels::setup_cell_slots
@@ -229,67 +225,12 @@ impl Plugin for UiPlugin {
             .add_systems(
                 Update,
                 (
-                    systems::action_panel::setup_production_panel,
-                    systems::action_panel::update_production_panel,
-                    systems::action_panel::handle_production_slot_click,
-                )
-                    .run_if(in_state(GameView::Cell)),
-            )
-            // Cell view: unit drag & drop, selection, visual feedback
-            .add_systems(
-                Update,
-                (
-                    // Unit details tab + panel
-                    systems::update_panel_visibility,
-                    systems::update_tab_badge,
-                    systems::handle_tab_click,
-                    systems::update_panel_content,
-                    systems::collapse_on_deselect,
-                )
-                    .run_if(in_state(GameView::Cell)),
-            )
-            // ─── Context menu ─────────────────────────────────────
-            .add_systems(
-                Update,
-                (
-                    systems::context_menu::update_context_menu,
-                    systems::context_menu::handle_context_menu_click,
-                    systems::context_menu::update_context_menu_hover,
-                    systems::context_menu::dismiss_context_menu,
-                )
-                    .run_if(in_state(AppState::InGame)),
-            )
-            // Map view systems — units sidebar panel
-            .add_systems(
-                Update,
-                (
-                    systems::collect_visible_units,
-                    systems::update_map_units_list.after(systems::collect_visible_units),
-                    systems::panels::compose_portrait_layers.after(systems::collect_visible_units),
-                    systems::handle_map_unit_list_click,
-                    systems::handle_map_units_panel_toggle,
-                    systems::update_map_units_panel_visibility
-                        .after(systems::collect_visible_units),
-                )
-                    .run_if(in_state(GameView::Map)),
-            )
-            .add_systems(
-                Update,
-                (
                     systems::update_action_menu_visual,
                     systems::update_action_mode_availability,
                     systems::update_action_mode_tooltips
                         .after(systems::update_action_mode_availability),
                     systems::update_chat_visibility,
                     systems::update_chat_notification_badge,
-                )
-                    .run_if(in_state(AppState::InGame)),
-            )
-            .add_systems(
-                Update,
-                (
-                    systems::update_organization_info,
-                    systems::update_organization_badge,
                 )
                     .run_if(in_state(AppState::InGame)),
             )
@@ -308,14 +249,6 @@ impl Plugin for UiPlugin {
                     systems::action_panel::handle_execute_button,
                     systems::action_panel::update_selected_card_highlight,
                     systems::action_panel::update_action_entry_hover,
-                )
-                    .run_if(in_state(AppState::InGame)),
-            )
-            .add_systems(
-                Update,
-                (
-                    systems::update_cell_action_display,
-                    systems::hide_action_panel_during_action,
                 )
                     .run_if(in_state(AppState::InGame)),
             )
@@ -361,9 +294,6 @@ fn init_view_resources(mut commands: Commands) {
     commands.insert_resource(DragState::default());
     commands.insert_resource(UIState::default());
     commands.insert_resource(super::resources::UnitSelectionState::default());
-    commands.insert_resource(super::resources::MapUnitsPanelState::default());
-    commands.insert_resource(super::resources::VisibleUnitsInRange::default());
-    commands.insert_resource(ContextMenuState::default());
 }
 
 fn cleanup_view_resources(mut commands: Commands) {
@@ -375,9 +305,6 @@ fn cleanup_view_resources(mut commands: Commands) {
     commands.remove_resource::<DragState>();
     commands.remove_resource::<UIState>();
     commands.remove_resource::<super::resources::UnitSelectionState>();
-    commands.remove_resource::<super::resources::MapUnitsPanelState>();
-    commands.remove_resource::<super::resources::VisibleUnitsInRange>();
-    commands.remove_resource::<ContextMenuState>();
 }
 
 fn init_character_creation(mut commands: Commands) {

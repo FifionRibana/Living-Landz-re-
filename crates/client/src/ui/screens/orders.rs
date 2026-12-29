@@ -1,0 +1,168 @@
+//! What a click asks of the server.
+
+use bevy::ecs::system::SystemParam;
+use bevy::prelude::*;
+use shared::constants::CHUNK_SIZE;
+use shared::grid::{GridCell, GridConfig};
+use shared::{BuildingTypeEnum, ResourceSpecificTypeEnum, TerrainChunkId};
+
+use super::sheet::Page;
+use super::{Nav, facts::Facts};
+use crate::grid::resources::SelectedHexes;
+use crate::networking::client::game_client::*;
+use crate::ui::resources::{CellState, UnitSelectionState};
+
+/// Cells seen by someone exploring around them.
+const EXPLORED_RADIUS: i32 = 3;
+
+/// Asked of the chosen people, on the cell of the sheet.
+#[derive(Component, Clone, Copy, PartialEq)]
+pub enum Order {
+    Come,
+    Found,
+    Build(BuildingTypeEnum),
+    Demolish,
+    Craft(i32),
+    Gather(ResourceSpecificTypeEnum),
+    Explore,
+}
+
+#[derive(SystemParam)]
+pub(super) struct Orders<'w> {
+    moves: MessageWriter<'w, SendActionMoveUnit>,
+    founds: MessageWriter<'w, SendFoundHamlet>,
+    builds: MessageWriter<'w, SendActionBuildBuilding>,
+    demolishes: MessageWriter<'w, SendDestroyBuilding>,
+    crafts: MessageWriter<'w, SendActionCraftResource>,
+    gathers: MessageWriter<'w, SendActionHarvestResource>,
+    explores: MessageWriter<'w, SendActionExplore>,
+}
+
+pub(super) fn send(
+    clicked: Query<(&Interaction, &Order), Changed<Interaction>>,
+    facts: Facts,
+    grid: Res<GridConfig>,
+    selected: Res<SelectedHexes>,
+    inside: Res<CellState>,
+    chosen: Res<UnitSelectionState>,
+    mut nav: ResMut<Nav>,
+    mut orders: Orders,
+) {
+    for (interaction, order) in &clicked {
+        if *interaction != Interaction::Pressed {
+            continue;
+        }
+        let Some(cell) = inside
+            .cell()
+            .or(selected.ids.last().map(GridCell::from_hex))
+        else {
+            continue;
+        };
+        let chunk_id = chunk_of(&grid, &cell);
+        let chosen = chosen.selected_ids().to_vec();
+        match *order {
+            Order::Come => orders.send_to(&facts, &grid, &chosen, cell),
+            Order::Found => {
+                orders.founds.write(SendFoundHamlet);
+            }
+            Order::Build(building_type) => {
+                orders.builds.write(SendActionBuildBuilding {
+                    chunk_id,
+                    cell,
+                    building_type,
+                });
+            }
+            Order::Demolish => {
+                orders.demolishes.write(SendDestroyBuilding { cell });
+            }
+            Order::Craft(recipe) => {
+                orders.crafts.write(SendActionCraftResource {
+                    chunk_id,
+                    cell,
+                    recipe_id: recipe.to_string(),
+                    quantity: 1,
+                    unit_ids: workers(&facts, &chosen, &cell),
+                });
+            }
+            Order::Gather(resource_specific_type) => {
+                orders.gathers.write(SendActionHarvestResource {
+                    chunk_id,
+                    cell,
+                    resource_specific_type,
+                    unit_ids: workers(&facts, &chosen, &cell),
+                });
+            }
+            Order::Explore => {
+                orders.explores.write(SendActionExplore {
+                    cell,
+                    radius: EXPLORED_RADIUS,
+                });
+            }
+        }
+        nav.page = Page::Overview;
+    }
+}
+
+/// After « Déplacer », the next cell touched is where the chosen people go. A right click on the
+/// map sends them there at once.
+pub(super) fn send_people(
+    mouse: Res<ButtonInput<MouseButton>>,
+    facts: Facts,
+    grid: Res<GridConfig>,
+    selected: Res<SelectedHexes>,
+    chosen: Res<UnitSelectionState>,
+    pointed: Res<crate::grid::input::handlers::PointedCell>,
+    mut nav: ResMut<Nav>,
+    mut orders: Orders,
+) {
+    let asked = nav.moving && selected.is_changed() && !selected.is_added();
+    let target = if asked {
+        nav.moving = false;
+        selected.ids.last().map(GridCell::from_hex)
+    } else if mouse.just_pressed(MouseButton::Right) {
+        pointed.0
+    } else {
+        None
+    };
+    if let Some(cell) = target {
+        orders.send_to(&facts, &grid, chosen.selected_ids(), cell);
+    }
+}
+
+impl Orders<'_> {
+    fn send_to(&mut self, facts: &Facts, grid: &GridConfig, people: &[u64], cell: GridCell) {
+        let away = |id: &&u64| {
+            facts
+                .units
+                .get_unit(**id)
+                .is_none_or(|u| u.current_cell != cell)
+        };
+        for unit_id in people.iter().filter(away) {
+            self.moves.write(SendActionMoveUnit {
+                unit_id: *unit_id,
+                chunk_id: chunk_of(grid, &cell),
+                cell,
+            });
+        }
+    }
+}
+
+/// The chosen people, or else everyone free on the cell.
+fn workers(facts: &Facts, chosen: &[u64], cell: &GridCell) -> Vec<u64> {
+    if !chosen.is_empty() {
+        return chosen.to_vec();
+    }
+    let people = facts.people().into_iter();
+    people
+        .filter(|person| person.cell == *cell && person.task.is_none())
+        .map(|person| person.id)
+        .collect()
+}
+
+pub fn chunk_of(grid: &GridConfig, cell: &GridCell) -> TerrainChunkId {
+    let center = grid.layout.hex_to_world_pos(cell.to_hex());
+    TerrainChunkId {
+        x: (center.x / CHUNK_SIZE.x).floor() as i32,
+        y: (center.y / CHUNK_SIZE.y).floor() as i32,
+    }
+}

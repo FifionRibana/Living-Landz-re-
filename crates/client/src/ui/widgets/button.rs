@@ -97,12 +97,13 @@ pub fn close_button<'a>(parent: &'a mut ChildSpawnerCommands, theme: &Theme) -> 
     button(parent, theme, ButtonLook::Bare, Some("fermer"), "", 0.0)
 }
 
-/// Tabs as `(icon, word)`: only the active one shows its word. Each carries `Choice`.
-pub fn tabs(
+/// Tabs as `(icon, word)`: only the active one shows its word. `mark` gives what each carries.
+pub fn tabs<B: Bundle>(
     parent: &mut ChildSpawnerCommands,
     theme: &Theme,
     items: &[(&str, &str)],
     active: usize,
+    mark: impl Fn(usize) -> B,
 ) {
     parent.spawn(row(4.0)).with_children(|p| {
         for (i, (icon, word)) in items.iter().enumerate() {
@@ -112,13 +113,19 @@ pub fn tabs(
                 (ButtonLook::Quiet, "")
             };
             button(p, theme, look, Some(icon), word_shown, 0.0)
-                .insert((Choice(i), super::Tooltip(word.to_string())));
+                .insert((mark(i), super::Tooltip(word.to_string())));
         }
     });
 }
 
-/// Joined choices sharing the width. Each carries `Choice`.
-pub fn segmented(parent: &mut ChildSpawnerCommands, theme: &Theme, items: &[&str], active: usize) {
+/// Joined choices sharing the width. `mark` gives what each carries.
+pub fn segmented<B: Bundle>(
+    parent: &mut ChildSpawnerCommands,
+    theme: &Theme,
+    items: &[&str],
+    active: usize,
+    mark: impl Fn(usize) -> B,
+) {
     parent.spawn(row(0.0)).with_children(|p| {
         for (i, word) in items.iter().enumerate() {
             let look = if i == active {
@@ -126,7 +133,7 @@ pub fn segmented(parent: &mut ChildSpawnerCommands, theme: &Theme, items: &[&str
             } else {
                 ButtonLook::Quiet
             };
-            button(p, theme, look, None, word, 1.0).insert(Choice(i));
+            button(p, theme, look, None, word, 1.0).insert(mark(i));
         }
     });
 }

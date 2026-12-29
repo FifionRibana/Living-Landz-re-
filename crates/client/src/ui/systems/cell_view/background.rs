@@ -1,17 +1,28 @@
 use bevy::prelude::*;
-use shared::{BiomeTypeEnum, BuildingCategoryEnum, BuildingData};
+use shared::{BiomeTypeEnum, BuildingCategoryEnum, BuildingData, BuildingTypeEnum};
 
 /// Get the terrain background image path based on biome
 pub fn get_terrain_background_path(biome: BiomeTypeEnum) -> String {
-    format!("ui/backgrounds/terrain_{:?}.jpg", biome)
+    let picture = match biome {
+        BiomeTypeEnum::River => "Lake",
+        BiomeTypeEnum::DeepOcean => "Ocean",
+        BiomeTypeEnum::Ice => "Icy",
+        _ => return format!("ui/backgrounds/terrain_{biome:?}.jpg"),
+    };
+    format!("ui/backgrounds/terrain_{picture}.jpg")
 }
 
 /// Get the building background image path
 pub fn get_building_background_path(building: &BuildingData) -> String {
-    if let Some(building_type) = &building.to_building_type() {
-        format!("ui/backgrounds/building_{}.jpg", building_type.to_name_lowercase())
-    } else {
-        "ui/backgrounds/building_generic.png".to_string()
+    use BuildingTypeEnum::*;
+    match building.to_building_type() {
+        // No picture of their own yet
+        None | Some(Campement | HuttePalierI | ChaumierePalierI | LieuDeCulte) => {
+            "ui/backgrounds/building_generic.png".to_string()
+        }
+        Some(building_type) => {
+            format!("ui/backgrounds/building_{}.jpg", building_type.to_name_lowercase())
+        }
     }
 }
 

@@ -55,12 +55,6 @@ pub struct ActionButtonMarker {
 }
 
 #[derive(Component)]
-pub struct ActionTitleText;
-
-#[derive(Component)]
-pub struct ActionDescriptionText;
-
-#[derive(Component)]
 pub struct ActionContentContainer;
 
 #[derive(Component)]
@@ -82,30 +76,6 @@ pub struct BuildingButton {
 pub struct ActionRunButton;
 
 // Cell details components
-#[derive(Component)]
-pub struct CellDetailsPanelMarker;
-
-#[derive(Component)]
-pub struct CellDetailsTitleText;
-
-#[derive(Component)]
-pub struct CellDetailsBiomeText;
-
-#[derive(Component)]
-pub struct CellDetailsBuildingImage;
-
-#[derive(Component)]
-pub struct CellDetailsQualityGaugeContainer;
-
-#[derive(Component)]
-pub struct CellDetailsActionStatusText;
-
-#[derive(Component)]
-pub struct CellDetailsActionTypeText;
-
-#[derive(Component)]
-pub struct CellDetailsOrganizationText;
-
 // Top bar components
 #[derive(Component)]
 pub struct ActionMenuMarker;
@@ -140,21 +110,10 @@ pub struct ChatNotificationBadgeText;
 
 // Cell view components (detailed cell view mode)
 #[derive(Component)]
-pub struct CellViewContainer;
-
-#[derive(Component)]
-pub struct CellViewBackgroundImage;
-
-#[derive(Component)]
 pub struct InteriorSlotContainer;
 
 #[derive(Component)]
 pub struct ExteriorSlotContainer;
-
-#[derive(Component)]
-pub struct SlotGridContainer {
-    pub slot_type: shared::SlotType,
-}
 
 /// Visual state of a slot
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -317,50 +276,11 @@ pub struct PendingHexMask {
     pub mask_handle: Handle<Image>,
 }
 
-#[derive(Component)]
-pub struct CellViewBackButton;
-
 // Unit details panel components
-#[derive(Component)]
-pub struct UnitDetailsPanelMarker;
-
-#[derive(Component)]
-pub struct UnitDetailsAvatar;
-
-#[derive(Component)]
-pub struct UnitDetailsNameText;
-
-#[derive(Component)]
-pub struct UnitDetailsLevelText;
-
-#[derive(Component)]
-pub struct UnitDetailsProfessionText;
-
-#[derive(Component)]
-pub struct UnitDetailsCloseButton;
-
 // Authentication components - re-export from auth module
 pub use crate::ui::systems::panels::auth::components::*;
 
 // ── Context menu ──
-
-/// Marqueur du root node du menu contextuel
-#[derive(Component)]
-pub struct ContextMenuRoot;
-
-/// Un bouton/entrée dans le menu contextuel
-#[derive(Component)]
-pub struct ContextMenuEntry {
-    pub action: crate::ui::resources::ContextMenuAction,
-}
-
-/// Marqueur du badge d'organisation (coin de l'écran)
-#[derive(Component)]
-pub struct OrganizationBadge;
-
-/// Texte du nom de l'organisation dans le badge
-#[derive(Component)]
-pub struct OrganizationBadgeText;
 
 /// Component for lord portraits: 4 layers to compose + hex mask to apply.
 /// The system `compose_portrait_layers` handles this async.

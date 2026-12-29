@@ -295,10 +295,11 @@ fn sheet_screen(p: &mut ChildSpawnerCommands, kit: &mut Kit) {
                 ("fers", "Fers"),
             ],
             0,
+            Choice,
         );
         p.spawn(theme.title("Hache", 23.0));
         rule(p);
-        segmented(p, theme, &["Une fois", "En boucle", "Garder 20"], 0);
+        segmented(p, theme, &["Une fois", "En boucle", "Garder 20"], 0, Choice);
         p.spawn(row(12.0)).with_children(|p| {
             counter(p, theme, 1);
             p.spawn(theme.icon("etoile", 16.0, theme::TEXT));
@@ -517,6 +518,7 @@ fn parts_screen(p: &mut ChildSpawnerCommands, kit: &mut Kit) {
                         ("assiette", "Besoins"),
                     ],
                     1,
+            Choice,
                 );
                 p.spawn(row(8.0)).with_children(|p| {
                     tag(p, theme, "demain");
@@ -588,14 +590,15 @@ fn table_screen(p: &mut ChildSpawnerCommands, kit: &mut Kit) {
                 ("assiette", "Besoins"),
             ],
             1,
+            Choice,
         );
         p.spawn(Node {
             flex_grow: 1.0,
             ..column(0.0)
         })
         .with_children(|p| {
-            table_header(p, theme, &COLUMNS, 0);
-            scroll_list(p).with_children(|p| {
+            table_header(p, theme, &COLUMNS, 0, Choice);
+            scroll_list(p, "gens").with_children(|p| {
                 for i in 0..24 {
                     let (name, job, work, best, health) = people[i % people.len()];
                     table_row(p).with_children(|p| {

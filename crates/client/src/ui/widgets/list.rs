@@ -1,16 +1,22 @@
+use std::collections::HashMap;
+
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 
-use super::{Choice, column, row};
+use super::{column, row};
 use crate::ui::theme::{self, Theme};
 
-/// A list the wheel scrolls. Its parent must bound its height.
+/// A list the wheel scrolls. Its parent must bound its height. Drawn again under the same name,
+/// it stays where it was.
 #[derive(Component)]
-pub struct ScrollList;
+pub struct ScrollList(String);
 
-pub fn scroll_list<'a>(parent: &'a mut ChildSpawnerCommands) -> EntityCommands<'a> {
+pub fn scroll_list<'a>(
+    parent: &'a mut ChildSpawnerCommands,
+    name: impl Into<String>,
+) -> EntityCommands<'a> {
     parent.spawn((
-        ScrollList,
+        ScrollList(name.into()),
         Node {
             overflow: Overflow::scroll_y(),
             flex_grow: 1.0,
@@ -21,12 +27,13 @@ pub fn scroll_list<'a>(parent: &'a mut ChildSpawnerCommands) -> EntityCommands<'
     ))
 }
 
-/// Column titles, each a `Choice`: click to sort. `columns` gives titles and widths.
-pub fn table_header(
+/// Column titles: click to sort. `columns` gives titles and widths, `mark` what each carries.
+pub fn table_header<B: Bundle>(
     parent: &mut ChildSpawnerCommands,
     theme: &Theme,
     columns: &[(&str, f32)],
     sorted: usize,
+    mark: impl Fn(usize) -> B,
 ) {
     let node = Node {
         border: px(1).bottom(),
@@ -44,7 +51,7 @@ pub fn table_header(
                 };
                 let mut cell = p.spawn((
                     Button,
-                    Choice(i),
+                    mark(i),
                     Node {
                         width: px(*width),
                         height: px(theme::TARGET),
@@ -83,7 +90,13 @@ pub fn cell<'a>(parent: &'a mut ChildSpawnerCommands, width: f32) -> EntityComma
 pub(super) fn scroll_lists(
     mut wheel: MessageReader<MouseWheel>,
     window: Single<&Window>,
-    mut lists: Query<(&ComputedNode, &UiGlobalTransform, &mut ScrollPosition), With<ScrollList>>,
+    mut lists: Query<(
+        Ref<ScrollList>,
+        &ComputedNode,
+        &UiGlobalTransform,
+        &mut ScrollPosition,
+    )>,
+    mut kept: Local<HashMap<String, f32>>,
 ) {
     let delta: f32 = wheel
         .read()
@@ -95,13 +108,14 @@ pub(super) fn scroll_lists(
             }
         })
         .sum();
-    let Some(cursor) = window.physical_cursor_position().filter(|_| delta != 0.0) else {
-        return;
-    };
-    for (node, transform, mut position) in &mut lists {
-        if node.contains_point(*transform, cursor) {
+    let cursor = window.physical_cursor_position().filter(|_| delta != 0.0);
+    for (list, node, transform, mut position) in &mut lists {
+        if list.is_added() {
+            position.y = kept.get(&list.0).copied().unwrap_or(0.0);
+        } else if cursor.is_some_and(|cursor| node.contains_point(*transform, cursor)) {
             let hidden = (node.content_size() - node.size()).y * node.inverse_scale_factor();
             position.y = (position.y - delta).clamp(0.0, hidden.max(0.0));
+            kept.insert(list.0.clone(), position.y);
         }
     }
 }
