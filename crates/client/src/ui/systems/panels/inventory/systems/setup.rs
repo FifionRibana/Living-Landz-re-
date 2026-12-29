@@ -59,7 +59,7 @@ pub fn setup_inventory_panel(
                 ..default()
             },
             BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.95)),
-            DespawnOnExit(GameView::Inventory),
+            DespawnOnExit(GameView::Production),
             InventoryPanel,
         ))
         .with_children(|parent| {

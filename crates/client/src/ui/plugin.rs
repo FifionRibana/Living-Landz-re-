@@ -11,6 +11,7 @@ use super::{
     systems,
 };
 use crate::ui::fabric::FabricPlugin;
+use crate::ui::screens::ScreensPlugin;
 use crate::ui::resources::{CellState, DragState};
 use crate::ui::widgets::WidgetsPlugin;
 use crate::ui::systems::panels::auth::AuthPlugin;
@@ -28,7 +29,7 @@ impl Plugin for UiPlugin {
         app.add_plugins(bevy_ui_text_input::TextInputPlugin)
             // Auth screens managed by AuthPlugin via AuthScreen state
             .add_plugins(AuthPlugin)
-            .add_plugins((FabricPlugin, WidgetsPlugin))
+            .add_plugins((FabricPlugin, WidgetsPlugin, ScreensPlugin))
             // ─── Character creation ───────────────────────────────────
             .add_systems(
                 OnEnter(AppState::CharacterCreation),
@@ -124,10 +125,6 @@ impl Plugin for UiPlugin {
             // ─── GameView panel lifecycle ─────────────────────────────────
             // Each panel spawns on OnEnter and is auto-despawned via DespawnOnExit
             .add_systems(
-                OnEnter(GameView::Calendar),
-                systems::panels::setup_calendar_panel,
-            )
-            .add_systems(
                 OnEnter(GameView::Cell),
                 (
                     systems::panels::setup_cell_panel,
@@ -138,7 +135,7 @@ impl Plugin for UiPlugin {
             )
             .add_systems(OnEnter(GameView::Cell), systems::setup_unit_details_panel)
             .add_systems(
-                OnEnter(GameView::CityManagement),
+                OnEnter(GameView::Domain),
                 systems::panels::setup_management_panel,
             )
             .add_systems(
@@ -147,31 +144,23 @@ impl Plugin for UiPlugin {
                     systems::panels::update_population_text,
                     systems::panels::handle_liquidate_button,
                 )
-                    .run_if(in_state(GameView::CityManagement)),
+                    .run_if(in_state(GameView::Domain)),
             )
             .add_systems(
                 OnEnter(GameView::Messages),
                 systems::panels::setup_messages_panel,
             )
             .add_systems(
-                OnEnter(GameView::Rankings),
-                systems::panels::setup_ranking_panel,
-            )
-            .add_systems(
-                OnEnter(GameView::Records),
-                systems::panels::setup_records_panel,
-            )
-            .add_systems(
                 OnEnter(GameView::Settings),
                 systems::panels::setup_settings_panel,
             )
             .add_systems(
-                OnEnter(GameView::Inventory),
+                OnEnter(GameView::Production),
                 systems::panels::setup_inventory_panel,
             )
             .add_systems(
                 Update,
-                systems::panels::update_inventory_panel.run_if(in_state(GameView::Inventory)),
+                systems::panels::update_inventory_panel.run_if(in_state(GameView::Production)),
             )
             // ─── Pause menu overlay ────────────────────────────────────
             .add_systems(
@@ -325,9 +314,6 @@ impl Plugin for UiPlugin {
             .add_systems(
                 Update,
                 (
-                    systems::update_clock,
-                    systems::update_moon_phase_image,
-                    systems::update_player_info,
                     systems::update_cell_action_display,
                     systems::hide_action_panel_during_action,
                 )
@@ -411,9 +397,7 @@ fn cleanup_coat_of_arms_creation(mut commands: Commands) {
 }
 
 /// Global ESC handler for in-game.
-/// - GameView::Cell → exit to Map
-/// - Overlay::PauseMenu → close overlay
-/// - Otherwise → open PauseMenu overlay
+/// Each press goes back one step; from the bare map, it opens the pause menu.
 fn handle_escape_key(
     keyboard: Res<ButtonInput<KeyCode>>,
     game_view: Option<Res<State<GameView>>>,
@@ -444,11 +428,12 @@ fn handle_escape_key(
         }
     }
 
-    // Priority 3: exit cell view
-    if let Some(ref gv) = game_view
-        && *gv.get() == GameView::Cell
-    {
-        info!("Exiting cell view via ESC");
+    // Priority 3: close what is open, then go back to the map
+    if overlay.is_some_and(|open| *open.get() != Overlay::None) {
+        next_overlay.set(Overlay::None);
+        return;
+    }
+    if game_view.is_some_and(|view| *view.get() != GameView::Map) {
         next_view.set(GameView::Map);
         return;
     }

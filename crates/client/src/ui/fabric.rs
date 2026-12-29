@@ -44,6 +44,8 @@ pub struct Fabrics {
     pub panel: Handle<FabricMaterial>,
     pub header: Handle<FabricMaterial>,
     pub alert: Handle<FabricMaterial>,
+    /// No thread: the pieces of the reduced header.
+    pub plain: Handle<FabricMaterial>,
 }
 
 pub struct FabricPlugin;
@@ -87,6 +89,7 @@ impl FromWorld for Fabrics {
             panel: cut(THREAD, 0.0, theme::RADIUS),
             header: cut(0.0, THREAD, 0.0),
             alert: cut(THREAD, 0.0, theme::RADIUS),
+            plain: cut(0.0, 0.0, theme::RADIUS),
         }
     }
 }
@@ -108,6 +111,7 @@ fn update_fabrics(
         (&fabrics.panel, theme.domain),
         (&fabrics.header, theme.domain),
         (&fabrics.alert, theme::ALERT),
+        (&fabrics.plain, theme.domain),
     ] {
         let Some(old) = materials.get(handle).map(|m| m.params) else {
             continue;

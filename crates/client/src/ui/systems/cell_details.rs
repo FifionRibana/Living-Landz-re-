@@ -18,14 +18,13 @@ use crate::{
 use super::{
     action_bar::setup_action_bar, action_panel_setup::setup_action_panel,
     cell_details_panel::setup_cell_details_panel, chat_panel_setup::setup_chat_panel,
-    top_bar::setup_top_bar,
+    top_bar::setup_action_menu,
 };
 
 pub fn setup_ui(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
     gauge_atlas: Res<GaugeAtlas>,
-    moon_atlas: Res<MoonAtlas>,
 ) {
     commands
         .spawn((
@@ -43,7 +42,7 @@ pub fn setup_ui(
         ))
         .with_children(|parent| {
             // Top bar
-            setup_top_bar(parent, &asset_server, &moon_atlas);
+            setup_action_menu(parent, &asset_server);
 
             // Cell details panel (right side)
             setup_cell_details_panel(parent, &asset_server, &gauge_atlas);

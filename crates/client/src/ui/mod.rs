@@ -7,10 +7,10 @@ pub mod frosted_glass;
 pub mod minimap;
 mod plugin;
 pub mod resources;
+pub mod screens;
 #[cfg(feature = "showcase")]
 pub mod showcase;
 pub mod systems;
-#[allow(dead_code)] // until every screen of the new interface exists
 pub mod text;
 #[allow(dead_code)] // until every screen of the new interface exists
 pub mod theme;

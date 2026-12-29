@@ -5,30 +5,6 @@ use crate::states::GameView;
 use crate::ui::resources::ActionModeEnum;
 
 #[derive(Component)]
-pub struct ClockText;
-
-#[derive(Component)]
-pub struct DateText;
-
-#[derive(Component)]
-pub struct MoonText;
-
-#[derive(Component)]
-pub struct MoonPhaseImage;
-
-#[derive(Component)]
-pub struct PlayerNameText;
-
-#[derive(Component)]
-pub struct CharacterNameText;
-
-#[derive(Component)]
-pub struct MenuButton {
-    pub button_id: usize,
-    pub view: GameView,
-}
-
-#[derive(Component)]
 pub struct ActionModeMenuButton {
     pub action_mode: ActionModeEnum,
 }
@@ -131,9 +107,6 @@ pub struct CellDetailsActionTypeText;
 pub struct CellDetailsOrganizationText;
 
 // Top bar components
-#[derive(Component)]
-pub struct TopBarMarker;
-
 #[derive(Component)]
 pub struct ActionMenuMarker;
 

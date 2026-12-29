@@ -85,8 +85,8 @@ pub fn handle_cell_view_entry(
     world_cache: Res<WorldCache>,
 ) {
     let Some(gv) = game_view else { return };
-    // Only process clicks when NOT in cell view mode
-    if *gv.get() == GameView::Cell {
+    // Only the map is behind the cursor there
+    if *gv.get() != GameView::Map {
         return;
     }
 

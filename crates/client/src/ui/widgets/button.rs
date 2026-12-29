@@ -18,7 +18,7 @@ pub enum ButtonLook {
 
 /// Background at rest and under the cursor.
 #[derive(Component)]
-pub struct Hover(Color, Color);
+pub struct Hover(pub Color, pub Color);
 
 /// Index of a button inside its group.
 #[derive(Component, Clone, Copy, PartialEq, Debug)]

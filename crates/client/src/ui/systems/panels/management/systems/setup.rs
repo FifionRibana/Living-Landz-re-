@@ -55,7 +55,7 @@ pub fn setup_management_panel(
                 ..default()
             },
             BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6)),
-            DespawnOnExit(GameView::CityManagement),
+            DespawnOnExit(GameView::Domain),
             ManagementPanel,
         ))
         .with_children(|root| {

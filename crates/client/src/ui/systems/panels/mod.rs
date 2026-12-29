@@ -1,22 +1,16 @@
 pub mod components;
 
 pub mod auth;
-mod calendar;
 mod cell;
 mod management;
 mod messages;
-mod ranking;
-mod records;
 mod settings;
 mod inventory;
 
 pub use auth::*;
-pub use calendar::*;
 pub use cell::*;
 pub use management::*;
 pub use messages::*;
-pub use ranking::*;
-pub use records::*;
 pub use settings::*;
 pub use inventory::*;
 

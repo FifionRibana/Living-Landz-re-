@@ -11,7 +11,7 @@ pub fn update_action_menu_visibility(
     mut action_menu_query: Query<&mut Visibility, With<ActionMenuMarker>>,
 ) {
     let Some(gv) = game_view else { return };
-    let in_map_or_search = matches!(gv.get(), GameView::Map | GameView::Search);
+    let in_map_or_search = *gv.get() == GameView::Map;
     let has_selection = unit_selection.has_selection();
     let should_show = in_map_or_search || has_selection;
     let new_vis = if should_show { Visibility::Visible } else { Visibility::Hidden };
