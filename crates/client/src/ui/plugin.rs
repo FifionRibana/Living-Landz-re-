@@ -12,6 +12,7 @@ use super::{
 };
 use crate::ui::fabric::FabricPlugin;
 use crate::ui::resources::{CellState, DragState};
+use crate::ui::widgets::WidgetsPlugin;
 use crate::ui::systems::panels::auth::AuthPlugin;
 use crate::ui::systems::panels::character_creation::resources::CharacterCreationState;
 use crate::ui::systems::panels::coat_of_arms_creation::resources::CoatOfArmsCreationState;
@@ -27,7 +28,7 @@ impl Plugin for UiPlugin {
         app.add_plugins(bevy_ui_text_input::TextInputPlugin)
             // Auth screens managed by AuthPlugin via AuthScreen state
             .add_plugins(AuthPlugin)
-            .add_plugins(FabricPlugin)
+            .add_plugins((FabricPlugin, WidgetsPlugin))
             // ─── Character creation ───────────────────────────────────
             .add_systems(
                 OnEnter(AppState::CharacterCreation),
