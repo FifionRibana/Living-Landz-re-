@@ -119,16 +119,16 @@ pub fn coastal_signed_distance_field(
                 }
             }
 
-            // Sign from the land mask (same row order as the output).
-            let mx = ((idx % out_w) as f32 / out_w as f32 * mask_w as f32) as u32;
-            let my = ((idx / out_w) as f32 / out_h as f32 * mask_h as f32) as u32;
+            // Sign from the land mask, at the texel centre like the distance.
+            let mx = (tx / out_w as f32 * mask_w as f32) as u32;
+            let my = (ty / out_h as f32 * mask_h as f32) as u32;
             let is_land = land_mask
                 .get_pixel(mx.min(mask_w - 1), my.min(mask_h - 1))[0]
                 > 128;
 
             let signed = if is_land { best } else { -best };
             let normalized = (signed / max_distance_texels).clamp(-1.0, 1.0);
-            ((normalized + 1.0) * 0.5 * 255.0) as u8
+            ((normalized + 1.0) * 0.5 * 255.0).round() as u8
         })
         .collect()
 }
@@ -148,4 +148,24 @@ fn sign_only(land_mask: &ImageBuffer<Luma<u8>, Vec<u8>>, out_w: usize, out_h: us
             if is_land { 255u8 } else { 0u8 }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A straight shore read back between the texels falls where Ymir put it.
+    #[test]
+    fn shore_stays_in_place_on_a_coarser_grid() {
+        for shore in 26..34u32 {
+            let land = ImageBuffer::from_fn(64, 64, |x, _| Luma([if x >= shore { 255u8 } else { 0 }]));
+            let line = vec![[shore as f32 - 0.5, -1.0], [shore as f32 - 0.5, 64.0]];
+            let sdf = coastal_signed_distance_field(&[line], 64, 64, 16, 16, 8.0, &land);
+            let row = &sdf[8 * 16..9 * 16];
+            let i = row.iter().position(|v| *v > 127).unwrap();
+            let (a, b) = (row[i - 1] as f32, row[i] as f32);
+            let found = (i as f32 - 0.5 + (127.5 - a) / (b - a)) * 4.0;
+            assert!((found - shore as f32).abs() < 0.3, "shore {shore}, found {found}");
+        }
+    }
 }
