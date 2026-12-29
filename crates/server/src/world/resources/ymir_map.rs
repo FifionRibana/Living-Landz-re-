@@ -355,9 +355,6 @@ pub struct YmirMap {
     /// `lake_mask.u32` — per-cell lake id (0 = no lake), matching [`LakeInfo::id`].
     /// Row-major, y=0 = south. Empty if absent.
     pub lake_mask: Vec<u32>,
-    /// `flow_accumulation.f32` — per-cell upstream flow. Row-major, y=0 = south.
-    /// Empty if absent. (Loaded for future river/wetland use.)
-    pub flow_accumulation: Vec<f32>,
     /// Inland lakes mirrored from `lakes.json` (empty if absent).
     pub lakes: Vec<LakeInfo>,
     /// `lake id → index into lakes` for O(1) per-cell lookup.
@@ -502,13 +499,21 @@ impl YmirMap {
             }
         };
         let c = &manifest.continent;
+        // The manifest's `sea_level_norm` describes Ymir's own altitude scale, not
+        // this layer: used as a threshold, 0.5 would drown the land below 601 m on
+        // `seed23_8192`, where 0 m is at 0.4214.
+        let sea_level_norm = if legacy {
+            c.vertical_scale.sea_level_norm
+        } else {
+            (c.sea_level_m - min_m) / (max_m - min_m)
+        };
         let mut field = HeightField {
             width,
             height,
             min_m,
             max_m,
             km_per_cell: c.km_per_cell,
-            sea_level_norm: c.vertical_scale.sea_level_norm,
+            sea_level_norm,
             data,
         };
 
@@ -553,11 +558,9 @@ impl YmirMap {
             temperature.len()
         );
 
-        // ── hydro layers (LL-D): water_class, lake_mask, flow_accumulation, lakes ──
+        // ── hydro layers (LL-D): water_class, lake_mask, lakes ──
         let water_class = read_raster(dir, &manifest, "water_class", "u8", u8::from_le_bytes)?;
         let lake_mask = read_raster(dir, &manifest, "lake_mask", "u32", u32::from_le_bytes)?;
-        let flow_accumulation =
-            read_raster(dir, &manifest, "flow_accumulation", "f32", f32::from_le_bytes)?;
         let lakes = match read_text(dir, &manifest, "lakes")? {
             Some((path, raw)) => parse_lakes(&raw)
                 .map_err(|e| format!("Ymir: {}: {e}", path.display()))?,
@@ -570,10 +573,9 @@ impl YmirMap {
             None => shared::rivers::RiverNetwork::default(),
         };
         tracing::info!(
-            "✓ Ymir hydro: water_class {} cells, lake_mask {} cells, flow_accumulation {} cells, {} lakes, {} river segments",
+            "✓ Ymir hydro: water_class {} cells, lake_mask {} cells, {} lakes, {} river segments",
             water_class.len(),
             lake_mask.len(),
-            flow_accumulation.len(),
             lakes.len(),
             rivers.segments.len(),
         );
@@ -589,7 +591,6 @@ impl YmirMap {
             temperature,
             water_class,
             lake_mask,
-            flow_accumulation,
             lakes,
             lakes_by_id,
             rivers,

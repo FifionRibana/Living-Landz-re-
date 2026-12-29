@@ -182,9 +182,8 @@ fn spawn_river(
 }
 
 /// Rasterize river coverage into a `tex_w×tex_h` R8 buffer (cell grid `gw×gh`
-/// upscaled by `COVERAGE_UPSCALE`). Ymir points are cell space (y=0 south) →
-/// Y-flipped to match the heightmap/biome textures (`gh-1-cy`) then scaled to
-/// texels, so the water sits on the valleys. Segments are stamped along
+/// upscaled by `COVERAGE_UPSCALE`). Ymir points are cell space (y=0 south), the
+/// same row order as the heightmap/biome textures. Segments are stamped along
 /// interpolated steps (so thin channels stay continuous at higher resolution);
 /// coverage is 1.0 within the core radius, falling to 0 across a 1-texel bank
 /// margin; overlapping segments max-blend.
@@ -197,11 +196,11 @@ fn build_river_coverage(net: &RiverNetwork, gw: usize, gh: usize, tex_w: usize, 
         let bank = core + 1;
         let bank2 = bank * bank;
         let span = (bank - core).max(1) as f32;
-        // Segment points in texel space (cell → texel, with the heightmap Y-flip).
+        // Segment points in texel space.
         let pts: Vec<(f32, f32)> = seg
             .points
             .iter()
-            .map(|p| (p[0] * sx, (gh as f32 - 1.0 - p[1]) * sy))
+            .map(|p| (p[0] * sx, p[1] * sy))
             .collect();
         for w in pts.windows(2) {
             let (ax, ay) = w[0];

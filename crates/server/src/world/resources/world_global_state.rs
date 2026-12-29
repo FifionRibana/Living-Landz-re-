@@ -27,6 +27,10 @@ pub struct WorldGlobalState {
     pub n_chunk_x: i32,
     pub n_chunk_y: i32,
 
+    /// World size covered by the maps. Never more than the chunk grid, whose last
+    /// chunks may reach past a Ymir map.
+    pub map_size: Vec2,
+
     /// Scale factor
     pub scale: Vec2,
 
@@ -59,7 +63,7 @@ pub struct WorldGlobalState {
 
     /// Normalized sea level in the enriched heightmap (0.0..1.0) — the land/sea
     /// threshold. `0.0` = legacy Azgaar convention (ocean is exactly `0u16`);
-    /// `0.5` = Ymir full-range encoding (sea level at u16 ≈ 32768).
+    /// on a Ymir map, where 0 m falls in the height range.
     pub water_threshold_norm: f32,
 
     /// Ymir sea-level coastline polylines in **cell space** (y=0 = south), used to
@@ -68,14 +72,14 @@ pub struct WorldGlobalState {
     pub coastline_cells: Vec<Vec<[f32; 2]>>,
 
     /// Ymir resolved per-cell biome ids (`BiomeTypeEnum::to_id() as u8`), grid =
-    /// heightmap dims, Y-flipped to match `source_biome_flipped_rgba` (LL-C).
+    /// heightmap dims, same row order as `source_biome_flipped_rgba` (LL-C).
     /// `None` on the Azgaar path or Ymir maps without a `biome.u8` layer, in which
     /// case per-chunk biome falls back to `find_closest_biome`.
     pub ymir_biome_ids: Option<Vec<u8>>,
 
     /// Ymir per-cell **effective** inland-water class (0 land / 1 ocean =
     /// edge-connected sea / 2 inland water = a `lake_mask` drainage lake or an
-    /// enclosed below-sea pocket), Y-flipped to display orientation (grid =
+    /// enclosed below-sea pocket), row 0 = south (grid =
     /// heightmap dims). On the Ymir path this is the authority for the land/sea
     /// split and the lake source: `effective_binary` marks only class 1 as ocean
     /// water, and the lake SDF is built from class-2 cells. `None` on the Azgaar
@@ -102,7 +106,7 @@ impl WorldGlobalState {
 
         // Land = normalized height strictly above sea level. For the legacy
         // Azgaar convention `water_threshold_norm == 0.0`, so this reduces to the
-        // original "> 0" test; for Ymir full-range it is sea_level_norm (~0.5).
+        // original "> 0" test; for Ymir it is where 0 m falls in the range.
         let threshold = self.water_threshold_norm;
         let mut effective = ImageBuffer::<Luma<u8>, Vec<u8>>::new(w as u32, h as u32);
         for y in 0..h {
@@ -183,8 +187,7 @@ impl WorldGlobalState {
         let res = self.sdf_resolution;
         let chunk_w = constants::CHUNK_SIZE.x;
         let chunk_h = constants::CHUNK_SIZE.y;
-        let world_w = self.n_chunk_x as f32 * chunk_w;
-        let world_h = self.n_chunk_y as f32 * chunk_h;
+        let Vec2 { x: world_w, y: world_h } = self.map_size;
 
         // Chunk world bounds
         let chunk_x = chunk_id.x as f32 * chunk_w;
@@ -256,20 +259,13 @@ impl WorldGlobalState {
             (upscaled, origin_x, origin_y)
         };
 
-        // Compute SDF on the binary crop.
-        // crop_world_w/h must be in WORLD units, not pixels.
-        // For effective_binary: pixels * pix_scale = world units.
-        // For legacy upscaled: 1 pixel = 1 world unit (resize_image applies scale).
-        let crop_world_w = if self.effective_binary.is_some() {
-            upscaled.width() as f32 * pix_scale_x
+        // World units per pixel of `upscaled` (the legacy upscale is 1 px = 1 unit).
+        let pixel_size = if self.effective_binary.is_some() {
+            Vec2::new(pix_scale_x, pix_scale_y)
         } else {
-            upscaled.width() as f32
+            Vec2::ONE
         };
-        let crop_world_h = if self.effective_binary.is_some() {
-            upscaled.height() as f32 * pix_scale_y
-        } else {
-            upscaled.height() as f32
-        };
+        let up_origin = Vec2::new(up_origin_x, up_origin_y);
 
         // Local SDF is exactly (ext_chunks_w * res) × (ext_chunks_h * res)
         let ext_chunks_w = (ext_chunk_x_max - ext_chunk_x_min) as usize;
@@ -281,8 +277,10 @@ impl WorldGlobalState {
             &upscaled,
             local_sdf_w,
             local_sdf_h,
-            crop_world_w,
-            crop_world_h,
+            // The crop starts on a whole pixel, the SDF on a chunk.
+            (Vec2::new(ext_x_min, ext_y_min) - up_origin) / pixel_size,
+            Vec2::new(chunk_w, chunk_h) / res as f32 / pixel_size,
+            pixel_size,
             self.max_distance,
         );
 
@@ -308,36 +306,11 @@ impl WorldGlobalState {
         sdf_data.values = chunk_sdf_values;
 
         // Extract chunk binary mask from crop (for contour detection).
-        let chunk_offset_x = chunk_x - (ext_chunk_x_min as f32 * chunk_w);
-        let chunk_offset_y = chunk_y - (ext_chunk_y_min as f32 * chunk_h);
-
-        let mask = if self.effective_binary_smoothed.is_some() || self.effective_binary.is_some() {
-            let pix_off_x = (chunk_offset_x / pix_scale_x).round() as u32;
-            let pix_off_y = (chunk_offset_y / pix_scale_y).round() as u32;
-            let pix_per_chunk_w = (chunk_w / pix_scale_x).ceil() as u32;
-            let pix_per_chunk_h = (chunk_h / pix_scale_y).ceil() as u32;
-            ImageBuffer::from_fn(chunk_w as u32, chunk_h as u32, |x, y| {
-                let sx = pix_off_x + (x * pix_per_chunk_w / chunk_w as u32);
-                let sy = pix_off_y + (y * pix_per_chunk_h / chunk_h as u32);
-                if sx < upscaled.width() && sy < upscaled.height() {
-                    *upscaled.get_pixel(sx, sy)
-                } else {
-                    Luma([0u8])
-                }
-            })
-        } else {
-            let mask_offset_x = chunk_offset_x.round() as u32;
-            let mask_offset_y = chunk_offset_y.round() as u32;
-            ImageBuffer::from_fn(chunk_w as u32, chunk_h as u32, |x, y| {
-                let gx = mask_offset_x + x;
-                let gy = mask_offset_y + y;
-                if gx < upscaled.width() && gy < upscaled.height() {
-                    *upscaled.get_pixel(gx, gy)
-                } else {
-                    Luma([0u8])
-                }
-            })
-        };
+        let mask = ImageBuffer::from_fn(chunk_w as u32, chunk_h as u32, |x, y| {
+            let world = Vec2::new(chunk_x + x as f32 + 0.5, chunk_y + y as f32 + 0.5);
+            let pixel = (world - up_origin) / pixel_size;
+            upscaled.get_pixel_checked(pixel.x as u32, pixel.y as u32).copied().unwrap_or(Luma([0]))
+        });
 
         (vec![sdf_data], mask)
     }
@@ -346,8 +319,7 @@ impl WorldGlobalState {
     pub fn chunk_has_land(&self, chunk_id: &TerrainChunkId) -> bool {
         let chunk_x = chunk_id.x as f32 * constants::CHUNK_SIZE.x;
         let chunk_y = chunk_id.y as f32 * constants::CHUNK_SIZE.y;
-        let world_w = self.n_chunk_x as f32 * constants::CHUNK_SIZE.x;
-        let world_h = self.n_chunk_y as f32 * constants::CHUNK_SIZE.y;
+        let Vec2 { x: world_w, y: world_h } = self.map_size;
 
         let offsets = [
             (0.5, 0.5),
@@ -391,25 +363,21 @@ impl WorldGlobalState {
 }
 
 /// Compute SDF on a local image crop. Same algorithm as generate_global_sdf
-/// but operates on a local patch.
+/// but operates on a local patch. SDF texel (0, 0) starts at image position
+/// `origin`; each texel covers `texel_size` pixels, each pixel `pixel_size` units.
 fn generate_local_sdf(
     image: &ImageBuffer<Luma<u8>, Vec<u8>>,
     sdf_width: usize,
     sdf_height: usize,
-    world_width: f32,
-    world_height: f32,
+    origin: Vec2,
+    texel_size: Vec2,
+    pixel_size: Vec2,
     max_distance: f32,
 ) -> Vec<u8> {
     use rayon::prelude::*;
 
-    let img_width = image.width() as f32;
-    let img_height = image.height() as f32;
-
-    let sdf_to_img_x = img_width / sdf_width as f32;
-    let sdf_to_img_y = img_height / sdf_height as f32;
-
-    let world_to_img_x = img_width / world_width;
-    let world_to_img_y = img_height / world_height;
+    let world_to_img_x = 1.0 / pixel_size.x;
+    let world_to_img_y = 1.0 / pixel_size.y;
 
     let search_radius = ((max_distance * world_to_img_x.max(world_to_img_y)) as i32).max(1);
 
@@ -421,8 +389,8 @@ fn generate_local_sdf(
             let sx = idx % sdf_width;
             let sy = idx / sdf_width;
 
-            let img_x = ((sx as f32 + 0.5) * sdf_to_img_x) as i32;
-            let img_y = ((sy as f32 + 0.5) * sdf_to_img_y) as i32;
+            let img_x = (origin.x + (sx as f32 + 0.5) * texel_size.x) as i32;
+            let img_y = (origin.y + (sy as f32 + 0.5) * texel_size.y) as i32;
 
             let current_is_land = if img_x >= 0
                 && img_x < image.width() as i32

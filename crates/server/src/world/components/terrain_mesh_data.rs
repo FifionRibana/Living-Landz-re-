@@ -184,6 +184,7 @@ impl TerrainMeshData {
             source_lake_flipped,
             n_chunk_x,
             n_chunk_y,
+            map_size: Vec2::new(n_chunk_x as f32, n_chunk_y as f32) * constants::CHUNK_SIZE,
             scale: *scale,
             sdf_resolution: 64,
             max_distance: 150.0,

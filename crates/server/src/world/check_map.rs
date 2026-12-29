@@ -132,9 +132,8 @@ fn inventory(dir: &Path, report: &mut Report) -> Result<(), Failure> {
             let announced = c.vertical_scale.sea_level_norm;
             if (real - announced).abs() > 0.001 {
                 report.warn(format!(
-                    "`sea_level_norm` vaut {announced}, mais 0 m est à {real:.4} dans \
-                     `height` : prise comme seuil, la valeur annoncée met la mer à {:.0} m",
-                    lo + announced * (hi - lo)
+                    "`sea_level_norm` vaut {announced} dans le manifeste, mais 0 m est à \
+                     {real:.4} dans `height` ; le jeu utilise {real:.4}"
                 ));
             }
         }

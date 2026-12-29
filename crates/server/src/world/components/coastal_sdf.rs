@@ -43,9 +43,8 @@ fn dist_point_seg(px: f32, py: f32, s: &Seg) -> f32 {
 ///   `max_distance_texels` (match the ocean SDF's `max_distance`).
 /// - Sign comes from `land_mask` (the Ymir `effective_binary`: land = height >
 ///   sea level); positive inland, negative in water.
-/// - Polyline coords are mapped cell→texel with the **same vertical flip** as the
-///   LL-A heightmap (cell y=0/south → bottom of the display-oriented texture),
-///   so the coast lines up with the land mask and heightmap.
+/// - Polylines, land mask and output all have row 0 = south. Whole coordinates are
+///   map points, whose centre is half a cell further, as in the heightmap.
 pub fn coastal_signed_distance_field(
     polylines_cell: &[Vec<[f32; 2]>],
     grid_w: u32,
@@ -57,14 +56,7 @@ pub fn coastal_signed_distance_field(
 ) -> Vec<u8> {
     let sx = out_w as f32 / grid_w as f32;
     let sy = out_h as f32 / grid_h as f32;
-    let gh = grid_h as f32;
-
-    // cell (cx, cy_south) → output texel (display-oriented, north-up)
-    let to_texel = |c: &[f32; 2]| -> (f32, f32) {
-        let tx = c[0] * sx;
-        let ty = (gh - c[1]) * sy; // vertical flip: south (y=0) → bottom
-        (tx, ty)
-    };
+    let to_texel = |c: &[f32; 2]| ((c[0] + 0.5) * sx, (c[1] + 0.5) * sy);
 
     // Flatten polylines into segments in texel space.
     let mut segs: Vec<Seg> = Vec::new();
@@ -127,7 +119,7 @@ pub fn coastal_signed_distance_field(
                 }
             }
 
-            // Sign from the land mask (display-oriented, same as output).
+            // Sign from the land mask (same row order as the output).
             let mx = ((idx % out_w) as f32 / out_w as f32 * mask_w as f32) as u32;
             let my = ((idx / out_w) as f32 / out_h as f32 * mask_h as f32) as u32;
             let is_land = land_mask

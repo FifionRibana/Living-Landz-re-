@@ -345,8 +345,8 @@ impl BiomeMeshData {
         hex_layout: &HexLayout,
         chunk_id: &TerrainChunkId,
         enriched_heightmap: Option<(&[u8], u32, u32)>, // (data, width, height) — u16 LE, flipped
-        world_dims: (f32, f32), // (world_width, world_height) from n_chunk * CHUNK_SIZE
-        water_threshold_norm: f32, // normalized sea level; land = height > threshold (0.0 legacy, ~0.5 Ymir)
+        world_dims: (f32, f32), // world size covered by the maps (WorldGlobalState::map_size)
+        water_threshold_norm: f32, // normalized sea level; land = height > threshold (0.0 legacy, where 0 m falls for Ymir)
         ymir_biome_ids: Option<&[u8]>, // LL-C: resolved biome ids per cell (Ymir path); grid == source_biome dims. None → find_closest_biome
     ) -> Vec<CellData> {
         let img_w = source_biome_flipped.width();
@@ -659,10 +659,7 @@ impl BiomeMeshData {
                         // resolved biome grid (itself derived from water_class /
                         // lake_mask) — same classification as the in-chunk branch.
                         // This replaces re-deriving water from a normalized-height
-                        // threshold + the lake map: `water_threshold_norm` is the
-                        // manifest sea-level norm (0.5), which does NOT match the
-                        // u16 height encoding (sea sits at ~0.586), so the old test
-                        // misclassified coastal ocean; water_class answers
+                        // threshold + the lake map; water_class answers
                         // ocean-vs-inland exactly, so drive sea-vs-lake from it.
                         let (world_w, world_h) = world_dims;
                         let npos = hex_layout.hex_to_world_pos(*neighbor);

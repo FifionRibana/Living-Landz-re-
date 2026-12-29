@@ -12,9 +12,13 @@ use crate::state::resources::WorldCache;
 pub struct OceanEntity;
 
 /// Crée un mesh 2D rectangulaire avec UVs correctement définis
-fn create_ocean_mesh(width: f32, height: f32) -> Mesh {
-    let _half_width = width / 2.0;
-    let _half_height = height / 2.0;
+/// Covers whole chunks: past the map edge, the uv goes over 1 and the sea of the
+/// edge goes on.
+fn create_ocean_mesh(map_width: f32, map_height: f32) -> Mesh {
+    let chunk = shared::constants::CHUNK_SIZE;
+    let width = (map_width / chunk.x).ceil() * chunk.x;
+    let height = (map_height / chunk.y).ceil() * chunk.y;
+    let (u, v) = (width / map_width, height / map_height);
 
     // Vertices du rectangle (4 coins)
     // Format: [x, y, z]
@@ -25,12 +29,12 @@ fn create_ocean_mesh(width: f32, height: f32) -> Mesh {
         [0.0, height, 0.0],   // Top-left
     ];
 
-    // UVs: (0,0) en bas à gauche, (1,1) en haut à droite
+    // UVs: (0,0) en bas à gauche, (1,1) au coin de la carte
     let uvs = vec![
         [0.0, 0.0], // Bottom-left
-        [1.0, 0.0], // Bottom-right
-        [1.0, 1.0], // Top-right
-        [0.0, 1.0], // Top-left
+        [u, 0.0],   // Bottom-right
+        [u, v],     // Top-right
+        [0.0, v],   // Top-left
     ];
 
     // Normales (toutes pointent vers +Z)
@@ -84,8 +88,7 @@ pub fn spawn_ocean(
     let world_width = ocean_data.world_width;
     let world_height = ocean_data.world_height;
 
-    // Normalized sea level from the manifest (Ymir modern: 0.5 — height decodes to
-    // true metres with 0 m at the coastline by construction; Azgaar: 0.0). Drives
+    // Normalized sea level (Ymir: where 0 m falls in the height range; Azgaar: 0.0). Drives
     // the SDF-anchored shore + metric-depth path in the ocean shader.
     let sea_level_norm = cache
         .get_terrain_global()
