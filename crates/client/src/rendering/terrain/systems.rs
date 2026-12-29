@@ -151,6 +151,11 @@ pub fn spawn_terrain(
     let Some(world_cache) = world_cache_opt else {
         return;
     };
+    // The coast texture comes one frame after its data: a chunk spawned in between
+    // would keep a placeholder and stay a beach forever.
+    if world_cache.get_ocean().is_some() && world_cache.get_ocean_sdf_handle().is_none() {
+        return;
+    }
 
     let spawned_terrains: HashSet<_> = terrains
         .iter()
