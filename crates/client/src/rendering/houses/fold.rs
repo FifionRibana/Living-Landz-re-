@@ -8,10 +8,10 @@ use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use shared::constants::METRES_PER_UNIT;
+use shared::ground::{chance, to_world};
 
 use super::atlas::{size, uv};
-use super::chance;
-use super::layout::{Rect, to_world};
+use super::layout::Rect;
 
 const BAY: f32 = 2.5;
 const GROUND_FLOOR: f32 = 3.0;

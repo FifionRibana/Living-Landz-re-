@@ -3,6 +3,7 @@ pub mod auth;
 pub mod constants;
 pub mod exploration;
 pub mod geojson;
+pub mod ground;
 pub mod protocol;
 pub mod river_course;
 pub mod rivers;
