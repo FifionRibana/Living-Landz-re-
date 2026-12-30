@@ -5,6 +5,7 @@ use shared::people::{
     forget, kept_alive, knowledge, learn, level, settings, with_basics,
 };
 use shared::{ActionTypeEnum, ProfessionEnum};
+use serde_json::json;
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
 
@@ -284,9 +285,45 @@ pub async fn start_trade(
         sqlx::query("INSERT INTO units.unit_professions (unit_id, profession_id) VALUES ($1, $2)")
             .bind(unit_id as i64)
             .bind(profession.to_id())
-            .execute(db)
+            .execute(&mut *db)
             .await?;
+        remember(db, unit_id, LifeEvent::Trade(profession)).await?;
     }
+    Ok(())
+}
+
+/// What someone will remember. Never modified afterwards.
+#[derive(Debug, Clone, Copy)]
+pub enum LifeEvent {
+    Arrival,
+    Trade(ProfessionEnum),
+    /// The first exceptional object. Quality from 0 to 100.
+    Masterpiece { item: i32, quality: f64 },
+    /// An affliction or a virtue.
+    Crisis(Trait),
+    Cured(Trait),
+}
+
+pub async fn remember(
+    db: &mut PgConnection,
+    unit_id: u64,
+    event: LifeEvent,
+) -> Result<(), sqlx::Error> {
+    let (kind, data) = match event {
+        LifeEvent::Arrival => ("arrival", json!({})),
+        LifeEvent::Trade(trade) => ("trade", json!({ "profession_id": trade.to_id() })),
+        LifeEvent::Masterpiece { item, quality } => {
+            ("masterpiece", json!({ "item_id": item, "quality": quality.round() }))
+        }
+        LifeEvent::Crisis(mark) => ("crisis", json!({ "trait": mark.slug() })),
+        LifeEvent::Cured(affliction) => ("cured", json!({ "trait": affliction.slug() })),
+    };
+    sqlx::query("INSERT INTO units.life_events (unit_id, kind, data) VALUES ($1, $2, $3::jsonb)")
+        .bind(unit_id as i64)
+        .bind(kind)
+        .bind(data.to_string())
+        .execute(db)
+        .await?;
     Ok(())
 }
 

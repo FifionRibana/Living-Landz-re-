@@ -19,7 +19,7 @@ use shared::{
 
 use crate::action_processor::{ActionInfo, ActionProcessor};
 use crate::database::tables::{
-    Worker, consume_items, create_items, feel, load_workers, practise,
+    LifeEvent, Worker, consume_items, create_items, feel, load_workers, practise, remember,
 };
 use crate::networking::server::bridge::BridgeEvent;
 use crate::units::PortraitGenerator;
@@ -525,6 +525,7 @@ impl ActionProcessor {
         // Item, and how many more or fewer.
         let mut moved: Vec<(i32, i32)> = Vec::new();
         let mut master = None;
+        let mut masterpiece = None;
         let skill = match order {
             Order::Craft { recipe, quantity } => {
                 let recipe = self.recipe(recipe)?;
@@ -553,6 +554,9 @@ impl ActionProcessor {
                 let best = best_of(&workers, skill).max(threshold);
                 let quality = work_quality(best, threshold, material, character_of(maker));
                 let quality = quality.unwrap_or_default();
+                if let Some(maker) = maker.filter(|_| quality >= settings::EXCEPTIONAL) {
+                    masterpiece = Some((maker.id, maker.name.clone(), recipe.result_item_id, quality));
+                }
                 let made = recipe.result_quantity * quantity as i32;
                 create_items(&mut tx, lord, recipe.result_item_id, made, quality / 100.0)
                     .await
@@ -598,8 +602,32 @@ impl ActionProcessor {
         for worker in &mut workers {
             practise(&mut tx, catalogue, worker, skill, hours, master).await.map_err(failed)?;
         }
+        // Only the first one is remembered.
+        if let Some((maker, _, item, quality)) = masterpiece {
+            let already: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT FROM units.life_events
+                                WHERE unit_id = $1 AND kind = 'masterpiece')",
+            )
+            .bind(maker as i64)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(failed)?;
+            if already {
+                masterpiece = None;
+            } else {
+                let event = LifeEvent::Masterpiece { item, quality };
+                remember(&mut tx, maker, event).await.map_err(failed)?;
+            }
+        }
         tx.commit().await.map_err(failed)?;
 
+        if let Some((_, name, item, quality)) = masterpiece {
+            let item = self.game_state.item_name(item, FRENCH);
+            self.bridge_sender.send(BridgeEvent::SendActionError {
+                player_id: info.player_id,
+                reason: format!("{name} signe son premier objet d'exception : {item}, qualité {quality:.0}"),
+            });
+        }
         for (item_id, quantity_delta) in moved {
             let count = self.db_tables.resources.count_item_for_unit(lord, item_id).await;
             self.bridge_sender.send(BridgeEvent::SendInventoryUpdate {

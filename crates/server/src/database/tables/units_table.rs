@@ -114,6 +114,9 @@ impl UnitsTable {
                 .await
                 .map_err(|e| format!("Failed to give traits: {}", e))?;
         }
+        super::remember(&mut tx, unit_id as u64, super::LifeEvent::Arrival)
+            .await
+            .map_err(|e| format!("Failed to remember an arrival: {}", e))?;
         super::start_trade(&mut tx, unit_id as u64, profession)
             .await
             .map_err(|e| format!("Failed to start a trade: {}", e))?;
