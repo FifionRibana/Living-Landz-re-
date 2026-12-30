@@ -214,9 +214,9 @@ fn gathers(
     use ResourceSpecificTypeEnum as Resource;
     let there: &[Resource] = match (building, biome) {
         (Some(BuildingTypeEnum::Mine), _) => &[Resource::Ore, Resource::Metal],
-        (Some(BuildingTypeEnum::Carriere | BuildingTypeEnum::SiteExtraction), _) => {
-            &[Resource::Mineral]
-        }
+        (Some(BuildingTypeEnum::Carriere), _) => &[Resource::Mineral],
+        (Some(BuildingTypeEnum::SiteExtraction), _) => &[Resource::Mineral, Resource::Clay],
+        (Some(BuildingTypeEnum::QuaiPeche), _) => &[Resource::Fish],
         (Some(_), _) => &[],
         (
             None,
@@ -225,7 +225,7 @@ fn gathers(
             | TropicalDeciduousForest
             | TemperateRainForest
             | Taiga,
-        ) => &[Resource::Wood],
+        ) => &[Resource::Wood, Resource::Game, Resource::WildFruit],
         _ => &[],
     };
     there

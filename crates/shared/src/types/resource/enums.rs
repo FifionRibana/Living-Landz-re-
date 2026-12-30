@@ -46,6 +46,12 @@ pub enum ResourceSpecificTypeEnum {
     Ore = 2,
     Metal = 3,
     Mineral = 4,
+    Fish = 5,
+    Game = 6,
+    Herbs = 7,
+    Stone = 8,
+    Clay = 9,
+    WildFruit = 10,
 }
 
 impl ResourceSpecificTypeEnum {
@@ -60,6 +66,12 @@ impl ResourceSpecificTypeEnum {
             2 => Some(Self::Ore),
             3 => Some(Self::Metal),
             4 => Some(Self::Mineral),
+            5 => Some(Self::Fish),
+            6 => Some(Self::Game),
+            7 => Some(Self::Herbs),
+            8 => Some(Self::Stone),
+            9 => Some(Self::Clay),
+            10 => Some(Self::WildFruit),
             _ => None,
         }
     }
