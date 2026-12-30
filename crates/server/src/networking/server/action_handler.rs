@@ -515,7 +515,13 @@ async fn handle_build_building(
         }
     };
 
-    // 2. Check construction costs
+    // 2. The land must be free
+    if let Err(reason) = can_build_on(db_tables, lord_unit_id, cell).await {
+        bridge_sender.send(BridgeEvent::SendActionError { player_id, reason });
+        return;
+    }
+
+    // 3. Check construction costs
     if !dev_config.skip_resource_check() {
         let bt_id = building_type.to_id() as i32;
         let costs = game_state.building_costs(bt_id);
@@ -562,7 +568,7 @@ async fn handle_build_building(
         }
     }
 
-    // 3. Schedule the action
+    // 4. Schedule the action
     let specific_data = SpecificAction::BuildBuilding(BuildBuildingAction {
         player_id,
         chunk_id,
@@ -628,6 +634,35 @@ async fn handle_build_building(
             });
         }
     }
+}
+
+/// Why a lord cannot build on a cell, if so: another domain's land, or something already there.
+/// Trees make way.
+async fn can_build_on(
+    db_tables: &DatabaseTables,
+    lord_id: u64,
+    cell: GridCell,
+) -> Result<(), String> {
+    let elsewhere: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+            SELECT 1 FROM organizations.territory_cells tc
+            JOIN organizations.organizations o ON o.id = tc.organization_id
+            WHERE tc.cell_q = $1 AND tc.cell_r = $2 AND o.leader_unit_id IS DISTINCT FROM $3
+        )",
+    )
+    .bind(cell.q)
+    .bind(cell.r)
+    .bind(lord_id as i64)
+    .fetch_one(&db_tables.pool)
+    .await
+    .map_err(|e| format!("Erreur DB: {e}"))?;
+    if elsewhere {
+        return Err("Cette terre appartient à un autre domaine".to_string());
+    }
+    if db_tables.buildings.is_built_on(cell).await? {
+        return Err("Il y a déjà un bâtiment sur cette case".to_string());
+    }
+    Ok(())
 }
 
 // ─── BuildRoad ───────────────────────────────────────────────────────
@@ -1811,6 +1846,9 @@ async fn can_found_hamlet(
     .fetch_optional(&db_tables.pool)
     .await
     .map_err(|e| format!("Erreur DB: {e}"))?;
+    if db_tables.buildings.is_built_on(cell).await? {
+        return Err("Il y a déjà un bâtiment sur cette case".to_string());
+    }
     match led {
         Some(id) => Err(format!("Vous avez déjà une organisation (ID: {id})")),
         None => Ok(()),
@@ -2453,9 +2491,10 @@ async fn handle_liquidate_organization(
     // Collect affected chunks BEFORE deleting territory
     let affected_chunks: Vec<TerrainChunkId> = sqlx::query(
         "SELECT DISTINCT b.chunk_x, b.chunk_y FROM buildings.buildings_base b \
-         INNER JOIN organizations.territory_cells tc \
-             ON b.cell_q = tc.cell_q AND b.cell_r = tc.cell_r \
-         WHERE tc.organization_id = $1",
+         WHERE (b.cell_q, b.cell_r) IN ( \
+             SELECT cell_q, cell_r FROM organizations.territory_cells WHERE organization_id = $1 \
+             UNION SELECT headquarters_cell_q, headquarters_cell_r \
+             FROM organizations.organizations WHERE id = $1)",
     )
     .bind(org_id as i64)
     .fetch_all(&db_tables.pool)
@@ -2470,14 +2509,14 @@ async fn handle_liquidate_organization(
 
     // Order matters: delete buildings first (needs territory_cells), then clean up
 
-    // 1. Delete player-built buildings in territory (keep trees)
+    // 1. Delete player-built buildings in territory (keep trees). The first camp too: domains
+    // founded before the zones were computed may have it outside their land.
     let _ = sqlx::query(
         r#"DELETE FROM buildings.buildings_base
-           WHERE id IN (
-               SELECT b.id FROM buildings.buildings_base b
-               INNER JOIN organizations.territory_cells tc
-                   ON b.cell_q = tc.cell_q AND b.cell_r = tc.cell_r
-               WHERE tc.organization_id = $1 AND b.category_id != 1
+           WHERE category_id != 1 AND (cell_q, cell_r) IN (
+               SELECT cell_q, cell_r FROM organizations.territory_cells WHERE organization_id = $1
+               UNION SELECT headquarters_cell_q, headquarters_cell_r
+               FROM organizations.organizations WHERE id = $1
            )"#,
     )
     .bind(org_id as i64)
