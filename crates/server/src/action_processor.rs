@@ -1354,8 +1354,9 @@ impl ActionProcessor {
             segments_to_merge.len()
         );
 
-        // Supprimer tous les anciens segments
-        for old_segment in &segments_to_merge {
+        // Supprimer tous les anciens segments, sauf celui dont le fusionné a repris la ligne
+        // parce qu'il a les mêmes extrémités
+        for old_segment in segments_to_merge.iter().filter(|s| s.id != merged_id) {
             if let Err(e) = self
                 .db_tables
                 .road_segments
@@ -1438,8 +1439,8 @@ impl ActionProcessor {
                 &current.clone().start_cell
             };
 
-            // Inverser le segment si nécessaire pour maintenir l'ordre
-            let ordered_segment = if current.end_cell == current_cell {
+            // The chain ends at the connection: a segment that starts there is turned around.
+            let ordered_segment = if current.start_cell == current_cell {
                 // Inverser le segment
                 RoadSegment {
                     id: current.id,
