@@ -8,8 +8,8 @@ use bevy::prelude::*;
 use hexx::{Hex, HexLayout};
 use shared::StreetData;
 use shared::constants::METRES_PER_UNIT;
+use shared::ground::{chance, to_ground, to_world};
 
-use super::chance;
 use super::fold::{Front, House, Ridge, Roof, Wall};
 
 /// By level, from 1 to 12: people in a cell, as in `BuildingTypeEnum::housing_capacity`.
@@ -20,16 +20,6 @@ const FLOORS: [u32; 13] = [0, 1, 1, 1, 2, 2, 2, 2, 3, 3, 4, 4, 5];
 const MOST_FLOORS: u32 = 5;
 /// Plots tried in each cell.
 const TRIES: i64 = 40;
-
-/// From an offset in world units to metres on the ground, and back.
-pub fn to_ground(world: Vec2) -> Vec2 {
-    let (across, down) = (world.x, -2.0 * world.y);
-    Vec2::new(down + across, down - across) / 2.0 * METRES_PER_UNIT
-}
-
-pub fn to_world(ground: Vec2) -> Vec2 {
-    Vec2::new(ground.x - ground.y, -(ground.x + ground.y) / 2.0) / METRES_PER_UNIT
-}
 
 /// A rectangle on the ground.
 #[derive(Clone, Copy, Debug, PartialEq)]

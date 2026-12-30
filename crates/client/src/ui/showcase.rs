@@ -414,6 +414,7 @@ fn cell_sheet(theme: &Theme) -> CellSheet {
         inside: false,
         page: Page::Overview,
         title: "Forêt tempérée".into(),
+        trees: Some("Chêne, hêtre et charme".into()),
         icon: None,
         picture: theme.image("ui/backgrounds/terrain_TropicalDeciduousForest.jpg"),
         shore: Key::Inland,

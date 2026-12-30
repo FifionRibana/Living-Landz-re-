@@ -20,16 +20,20 @@ use super::samples::{SCALE, twelve_houses};
 const ZOOM: f32 = 1.0 / (SCALE * METRES_PER_UNIT);
 
 /// What `--images` saves: file name, world units per pixel.
-const IMAGES: [(&str, f32); 5] = [
+const IMAGES: Images = Images(&[
     ("houses", ZOOM),
     // The closest zoom of the game, then two and four times closer.
     ("houses_zoom_0.5", 0.5),
     ("houses_zoom_0.25", 0.25),
     ("houses_zoom_0.125", 0.125),
     ("houses_zoom_1", 1.0),
-];
+]);
 
-fn asked(option: &str) -> bool {
+/// File name, world units per pixel.
+#[derive(Resource)]
+pub struct Images(pub &'static [(&'static str, f32)]);
+
+pub fn asked(option: &str) -> bool {
     std::env::args().any(|arg| arg == option)
 }
 
@@ -37,13 +41,14 @@ fn origin() -> Vec2 {
     if asked("--far") { Vec2::new(390_000.0, 390_000.0) } else { Vec2::ZERO }
 }
 
-pub fn run() {
+/// A window with the zoom, and nothing in it yet.
+pub fn app(title: &str, images: Images) -> App {
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
             .set(WindowPlugin {
                 primary_window: Some(Window {
-                    title: "Living Landz : maisons".into(),
+                    title: title.into(),
                     resolution: WindowResolution::new(1240, 820).with_scale_factor_override(1.0),
                     ..default()
                 }),
@@ -51,15 +56,22 @@ pub fn run() {
             })
             .set(AssetPlugin { file_path: "../../assets".into(), ..default() }),
     )
-    .add_plugins((
+    .insert_resource(images)
+    .insert_resource(ClearColor(Color::srgb_u8(128, 150, 118)))
+    .add_systems(Update, zoom);
+    app
+}
+
+pub fn run() {
+    let mut app = app("Living Landz : maisons", IMAGES);
+    app.add_plugins((
         Material2dPlugin::<HouseMaterial>::default(),
         Material2dPlugin::<ShadowMaterial>::default(),
     ))
-    .insert_resource(ClearColor(Color::srgb_u8(128, 150, 118)))
     .add_systems(Startup, (atlas::load, camera))
     .add_systems(
         Update,
-        (atlas::join, houses.run_if(resource_added::<HouseAtlas>), zoom),
+        (atlas::join, houses.run_if(resource_added::<HouseAtlas>)),
     );
     if asked("--images") {
         app.add_systems(Update, save_images.run_if(resource_exists::<HouseAtlas>));
@@ -112,8 +124,13 @@ fn zoom(mut wheel: MessageReader<MouseWheel>, mut camera: Single<&mut Projection
     }
 }
 
-fn save_images(
+/// The name of the image being saved.
+#[derive(Resource)]
+pub struct CurrentImage(pub &'static str);
+
+pub fn save_images(
     mut commands: Commands,
+    images: Res<Images>,
     mut camera: Single<&mut Projection, With<Camera2d>>,
     mut frame: Local<usize>,
 ) {
@@ -121,13 +138,14 @@ fn save_images(
     const WAIT: usize = 40;
     let (current, rest) = (*frame / WAIT, *frame % WAIT);
     *frame += 1;
-    let Some((name, scale)) = IMAGES.get(current) else { return };
+    let Some((name, scale)) = images.0.get(current) else { return };
     if rest == 0 && let Projection::Orthographic(view) = camera.as_mut() {
         view.scale = *scale;
+        commands.insert_resource(CurrentImage(name));
     }
     if rest == WAIT - 1 {
         std::fs::create_dir_all("target/vitrine").expect("cannot create target/vitrine");
-        let last = current + 1 == IMAGES.len();
+        let last = current + 1 == images.0.len();
         commands
             .spawn(Screenshot::primary_window())
             .observe(save_to_disk(format!("target/vitrine/{name}.png")))

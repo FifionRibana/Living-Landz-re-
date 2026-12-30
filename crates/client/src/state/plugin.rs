@@ -23,7 +23,7 @@ impl Plugin for ClientStatePlugin {
             .insert_resource(resources::StreamingConfig::default())
             .add_systems(
                 Startup,
-                (resources::setup_tree_atlas, resources::setup_building_atlas),
+                resources::setup_building_atlas,
             )
             // ─── World data — scoped to InGame ──────────────────────────
             .add_systems(OnEnter(AppState::InGame), init_world_resources)

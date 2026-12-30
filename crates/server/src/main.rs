@@ -170,6 +170,12 @@ fn main() {
             tracing::info!("=== Loading World Globals ===");
             world::systems::generate_world_globals(&map_name, &db_tables, source_kind).await;
             std::process::exit(0);
+        } else if args.contains(&"--plant".to_string()) {
+            tracing::info!("=== Planting the known cells ===");
+            let global =
+                world::systems::load_or_generate_world_globals(&map_name, &db_tables, source_kind).await;
+            world::systems::replant(&global, &db_tables, &game_state).await;
+            std::process::exit(0);
         } else if args.contains(&"--regen-territory".to_string()) {
             tracing::info!("=== Starting Territory Contours Regeneration ===");
             world::systems::regenerate_territory_contours(&db_tables).await;

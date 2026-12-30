@@ -143,13 +143,6 @@ impl SlotConfiguration {
                 exterior_layout: SlotLayout::hex_range(0, 0),  // No exterior
             },
 
-            // Natural - Trees
-            // Trees: small center (trunk/canopy) with surrounding area
-            BuildingTypeEnum::Cedar | BuildingTypeEnum::Larch | BuildingTypeEnum::Oak => Self {
-                interior_layout: SlotLayout::hex_range(0, 0), // No interior
-                exterior_layout: SlotLayout::hex_ring(19, 2), // Around the tree
-            },
-
             // Default for all other building types
             _ => Self::default(),
         }

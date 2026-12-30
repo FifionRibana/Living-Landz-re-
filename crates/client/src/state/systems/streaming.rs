@@ -9,7 +9,8 @@ use shared::{
 use crate::camera::MainCamera;
 use crate::networking::client::game_client::PendingTerrainChunks;
 use crate::networking::client::http_client::{HttpBulkClient, HttpTerrainSender};
-use crate::rendering::terrain::components::{Biome, Building, Terrain, TreeChunkMesh};
+use crate::rendering::terrain::components::{Biome, Building, Terrain};
+use crate::rendering::trees::TreeChunk;
 use crate::state::resources::streaming_config::MAX_IN_FLIGHT_CHUNKS;
 use crate::state::resources::{StreamingConfig, WorldCache};
 use crate::ui::debug::layer_state::{DebugLayerVisibility, DebugOverride};
@@ -170,7 +171,7 @@ pub fn unload_distant_chunks(
     terrain_entities: Query<(Entity, &Terrain)>,
     biome_entities: Query<(Entity, &Biome)>,
     building_entities: Query<(Entity, &Building)>,
-    tree_mesh_entities: Query<(Entity, &TreeChunkMesh)>,
+    tree_mesh_entities: Query<(Entity, &TreeChunk)>,
     world_cache_opt: Option<ResMut<WorldCache>>,
     mut streaming_config: ResMut<StreamingConfig>,
 ) {
@@ -215,7 +216,7 @@ pub fn unload_distant_chunks(
     // Despawn per-chunk tree meshes for unloaded chunks
     let removed_chunk_ids: HashSet<_> = removed_chunks.iter().map(|c| c.id).collect();
     for (entity, tree_mesh) in tree_mesh_entities.iter() {
-        if removed_chunk_ids.contains(&tree_mesh.chunk_id) {
+        if removed_chunk_ids.contains(&tree_mesh.id) {
             commands.entity(entity).despawn();
         }
     }

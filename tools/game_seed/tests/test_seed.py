@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from game_seed.loader import (
+    BiomeTreeWeight,
     RecipeDef,
     RecipeIngredient,
     load_seed_data,
@@ -48,7 +49,7 @@ class TestLoadSeedData:
         assert recipe is not None
         assert recipe.result_item_id == 30  # ironSword
         assert recipe.required_skill_id == 5  # blacksmithing
-        assert recipe.required_building_type_id == 1  # blacksmith
+        assert recipe.required_building_type_id == 240  # forge
         # Check ingredients resolved
         iron = next(
             (i for i in recipe.ingredients if i.item_id == 6), None
@@ -58,14 +59,14 @@ class TestLoadSeedData:
 
     def test_slug_resolution_buildings(self) -> None:
         data = load_seed_data(DATA_DIR)
-        blacksmith = next(
-            (b for b in data.building_types if b.slug == "blacksmith"), None
+        forge = next(
+            (b for b in data.building_types if b.slug == "forge"), None
         )
-        assert blacksmith is not None
-        assert blacksmith.category_id == 5  # manufacturingWorkshops
+        assert forge is not None
+        assert forge.category_id == 3  # metal
         # Construction costs resolved
         wood_cost = next(
-            (c for c in blacksmith.construction_costs if c.item_id == 1), None
+            (c for c in forge.construction_costs if c.item_id == 1), None
         )
         assert wood_cost is not None
         assert wood_cost.quantity == 10
@@ -129,3 +130,38 @@ class TestValidation:
         data.items.append(data.items[0])
         errors = validate_seed_data(data)
         assert any("Duplicate" in e for e in errors)
+
+    def test_detects_a_fruit_tree_growing_wild(self) -> None:
+        data = load_seed_data(DATA_DIR)
+        data.biome_tree_weights.append(BiomeTreeWeight(5, 101, 1.0))
+        errors = validate_seed_data(data)
+        assert any("id=101" in e for e in errors)
+
+
+class TestTrees:
+    def test_species(self) -> None:
+        trees = load_seed_data(DATA_DIR).tree_types
+        assert len(trees) == 58
+        # The first three are older than this file.
+        assert [(t.id, t.slug) for t in trees[:3]] == [
+            (1, "cedar"),
+            (2, "larch"),
+            (3, "oak"),
+        ]
+
+    def test_names_are_translated(self) -> None:
+        names = {
+            (t.entity_id, t.language_id): t.value
+            for t in load_seed_data(DATA_DIR).translations
+            if t.entity_type == "tree_type"
+        }
+        assert len(names) == 2 * 58
+        assert names[(1, 1)] == "Cèdre"
+        assert names[(1, 2)] == "Cedar"
+
+    def test_temperate_forest_has_its_trees(self) -> None:
+        # Ymir's temperate forest is TropicalDeciduousForest (8) in the game: each species
+        # of TemperateRainForest (9) must grow there too.
+        weights = load_seed_data(DATA_DIR).biome_tree_weights
+        grows = {b: {w.tree_type_id for w in weights if w.biome_id == b} for b in (8, 9)}
+        assert grows[9] <= grows[8]

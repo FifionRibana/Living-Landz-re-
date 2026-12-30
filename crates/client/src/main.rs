@@ -17,6 +17,8 @@ mod ui;
 fn main() {
     if std::env::args().any(|arg| arg == "--houses") {
         rendering::houses::showcase::run();
+    } else if std::env::args().any(|arg| arg == "--trees") {
+        rendering::trees::showcase::run();
     } else {
         ui::showcase::run();
     }
@@ -87,7 +89,7 @@ fn main() {
             rendering::terrain::TerrainPlugin,
             rendering::water::WaterPlugin,
             rendering::river::RiverPlugin,
-            (rendering::cliff::CliffPlugin, rendering::houses::HousesPlugin),
+            (rendering::cliff::CliffPlugin, rendering::houses::HousesPlugin, rendering::trees::TreesPlugin),
             rendering::weather::WeatherPlugin,
             rendering::territory::TerritoryBorderPlugin,
             rendering::mist::MistPlugin,

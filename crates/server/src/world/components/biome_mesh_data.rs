@@ -332,6 +332,7 @@ impl BiomeMeshData {
                         .map(|(color, _)| find_closest_biome(&color))
                         .unwrap_or(BiomeTypeEnum::DeepOcean),
                         shore_type: ShoreType::None,
+                    forest: None,
                 }
             })
             .collect()
@@ -578,6 +579,7 @@ impl BiomeMeshData {
                     chunk: *chunk_id,
                     biome,
                     shore_type: shared::ShoreType::None,
+                    forest: None,
                 }
             })
             .collect();

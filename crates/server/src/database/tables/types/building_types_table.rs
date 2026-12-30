@@ -15,9 +15,6 @@ impl BuildingTypesTable {
 
     pub async fn initialize_buildings(&self) -> Result<(), sqlx::Error> {
         let types = [
-            ("Cedar", BuildingCategoryEnum::Natural, BuildingSpecificTypeEnum::Tree, "A cedar tree"),
-            ("Larch", BuildingCategoryEnum::Natural, BuildingSpecificTypeEnum::Tree, "A larch tree"),
-            ("Oak", BuildingCategoryEnum::Natural, BuildingSpecificTypeEnum::Tree, "An oak tree"),
             ("Forge", BuildingCategoryEnum::SemiSpecialized, BuildingSpecificTypeEnum::ManufacturingWorkshop, "A blacksmith workshop"),
         ];
 

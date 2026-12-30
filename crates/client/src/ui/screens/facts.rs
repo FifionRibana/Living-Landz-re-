@@ -10,7 +10,7 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use shared::atlas::BuildingAtlas;
 use shared::grid::GridCell;
 use shared::{
-    ActionStatusEnum, BiomeTypeEnum, BuildingSpecific, BuildingTypeEnum, ProfessionEnum, UnitData,
+    ActionStatusEnum, BiomeTypeEnum, BuildingTypeEnum, ProfessionEnum, UnitData,
 };
 
 use super::clock;
@@ -202,12 +202,18 @@ impl Facts<'_> {
             .into()
     }
 
-    /// What people built there. Trees are part of the land.
+    /// The species of the forest, the main one first.
+    pub fn trees(&self, cell: &GridCell) -> Option<String> {
+        if self.world.get_building(cell).is_some() {
+            return None;
+        }
+        let forest = self.world.get_cell(cell)?.forest.filter(|forest| forest.density > 0.0)?;
+        text::list(forest.species.iter().filter_map(|id| self.game.tree_name(*id, FRENCH)))
+    }
+
+    /// What people built there.
     pub fn building(&self, cell: &GridCell) -> Option<BuildingTypeEnum> {
-        self.world
-            .get_building(cell)
-            .filter(|b| !matches!(b.specific_data, BuildingSpecific::Tree(_)))
-            .and_then(|b| b.to_building_type())
+        self.world.get_building(cell).and_then(|b| b.to_building_type())
     }
 
     /// Land seen, dry, with nothing on it.

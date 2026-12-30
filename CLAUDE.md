@@ -16,11 +16,13 @@ Les maisons sont décrites dans `docs/maisons/regles.md`.
 | `cargo check-ymir` | Contrôle la carte Ymir, sans base ni client |
 | `cargo clear-ymir` | Vide le monde en base |
 | `cargo globals-ymir` | Génère terrain, mer et lacs |
+| `cargo plant-ymir` | Replante toutes les cases connues, sans toucher aux bâtiments |
 | `cargo server-ymir` | Lance le serveur |
 | `cargo client-ymir` | Lance le client |
 | `cargo vitrine` | Montre l'interface sans serveur, flèches pour changer d'écran |
 | `cargo vitrine -- --images` | Enregistre chaque écran dans `target/vitrine` |
 | `cargo vitrine -- --houses` | Montre douze maisons du kit, la molette zoome (`--images` les enregistre) |
+| `cargo vitrine -- --trees` | Montre les arbres de neuf paysages, la molette zoome, les flèches changent la saison (`--images` les enregistre) |
 
 `clear` efface les cases, les arbres et l'exploration de **toutes** les cartes.
 

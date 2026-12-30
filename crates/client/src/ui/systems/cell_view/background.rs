@@ -43,8 +43,7 @@ pub fn get_separator_paths(building: Option<&BuildingData>) -> (String, String) 
                 | BuildingCategoryEnum::Food
                 | BuildingCategoryEnum::Wood
                 | BuildingCategoryEnum::Textile
-                | BuildingCategoryEnum::FineArtisan
-                | BuildingCategoryEnum::Natural => "ui_vertical_separator_stone_thin",
+                | BuildingCategoryEnum::FineArtisan => "ui_vertical_separator_stone_thin",
                 // Default to thin for unknown categories
                 _ => "ui_vertical_separator_stone_thin",
             }

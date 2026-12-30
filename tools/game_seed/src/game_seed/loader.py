@@ -169,6 +169,27 @@ class LookupEntry:
 
 
 @dataclass
+class TreeTypeDef:
+    id: int
+    slug: str
+    name: str
+    height_m: float
+    evergreen: bool
+    wild: bool
+    orchard: bool
+    temp_min_c: int
+    temp_max_c: int
+    water: str
+
+
+@dataclass
+class BiomeTreeWeight:
+    biome_id: int
+    tree_type_id: int
+    weight: float
+
+
+@dataclass
 class TranslationEntry:
     entity_type: str
     entity_id: int
@@ -191,7 +212,6 @@ class SeedData:
     # Enum-mirror reference tables (no slug column in DB; mirror Rust enums)
     languages: list[LookupEntry] = field(default_factory=list)
     biome_types: list[LookupEntry] = field(default_factory=list)
-    tree_types: list[LookupEntry] = field(default_factory=list)
     action_specific_types: list[LookupEntry] = field(default_factory=list)
     action_types: list[LookupEntry] = field(default_factory=list)
     action_statuses: list[LookupEntry] = field(default_factory=list)
@@ -208,6 +228,8 @@ class SeedData:
     recipes: list[RecipeDef] = field(default_factory=list)
     building_types: list[BuildingTypeDef] = field(default_factory=list)
     harvest_yields: list[HarvestYieldDef] = field(default_factory=list)
+    tree_types: list[TreeTypeDef] = field(default_factory=list)
+    biome_tree_weights: list[BiomeTreeWeight] = field(default_factory=list)
 
     translations: list[TranslationEntry] = field(default_factory=list)
 
@@ -424,6 +446,41 @@ def _parse_harvest(
     return yields
 
 
+# ── Tree parsing ─────────────────────────────────────────────
+
+
+def _parse_trees(
+    raw: dict[str, Any], resolver: SlugResolver
+) -> tuple[list[TreeTypeDef], list[BiomeTreeWeight], list[TranslationEntry]]:
+    """Parse trees.json, the only source of the species, names included.
+
+    ``uses`` and ``drawing`` have no column yet and are left out.
+    """
+    columns = TreeTypeDef.__dataclass_fields__
+    tree_types = []
+    translations = []
+    for tree in raw.get("tree_types", []):
+        parsed = TreeTypeDef(**{k: v for k, v in tree.items() if k in columns})
+        resolver.register("tree_type", parsed.slug, parsed.id)
+        tree_types.append(parsed)
+        for lang_code, name in (("fr", tree["name_fr"]), ("en", tree["name"])):
+            translations.append(
+                TranslationEntry(
+                    "tree_type", parsed.id, LANG_CODES[lang_code], "name", name
+                )
+            )
+
+    weights = [
+        BiomeTreeWeight(
+            biome_id=resolver.resolve_required("biome_type", w["biome"]),
+            tree_type_id=resolver.resolve_required("tree_type", w["tree"]),
+            weight=w["weight"],
+        )
+        for w in raw.get("biome_tree_weights", [])
+    ]
+    return tree_types, weights, translations
+
+
 # ── Translation parsing ──────────────────────────────────────
 
 
@@ -503,7 +560,8 @@ def load_seed_data(data_dir: Path) -> SeedData:
       3. buildings (reference lookup + item slugs, register building slugs)
       4. recipes (reference item + skill + building slugs)
       5. harvest (reference resource_specific_type + item + profession slugs)
-      6. translations (resolve all slugs to IDs)
+      6. trees (reference biome names)
+      7. translations (resolve all slugs to IDs)
     """
     resolver = SlugResolver()
 
@@ -538,7 +596,8 @@ def load_seed_data(data_dir: Path) -> SeedData:
     # Enum-mirror reference tables (no slug; mirror Rust enums)
     languages = _parse_enum_lookups(lookups_raw, "languages")
     biome_types = _parse_enum_lookups(lookups_raw, "biome_types")
-    tree_types = _parse_enum_lookups(lookups_raw, "tree_types")
+    for biome in biome_types:
+        resolver.register("biome_type", biome.name, biome.id)
     action_specific_types = _parse_enum_lookups(lookups_raw, "action_specific_types")
     action_types = _parse_enum_lookups(lookups_raw, "action_types")
     action_statuses = _parse_enum_lookups(lookups_raw, "action_statuses")
@@ -577,9 +636,13 @@ def load_seed_data(data_dir: Path) -> SeedData:
     harvest_raw = _load_json(data_dir / "harvest.json")
     harvest_yields = _parse_harvest(harvest_raw, resolver)
 
-    # 6. Translations (need all slugs)
+    # 6. Trees (need biome names)
+    trees_raw = _load_json(data_dir / "trees.json")
+    tree_types, biome_tree_weights, tree_names = _parse_trees(trees_raw, resolver)
+
+    # 7. Translations (need all slugs)
     translations_raw = _load_json(data_dir / "translations.json")
-    translations = _parse_translations(translations_raw, resolver)
+    translations = _parse_translations(translations_raw, resolver) + tree_names
 
     return SeedData(
         resource_categories=resource_categories,
@@ -592,7 +655,6 @@ def load_seed_data(data_dir: Path) -> SeedData:
         skills=skills,
         languages=languages,
         biome_types=biome_types,
-        tree_types=tree_types,
         action_specific_types=action_specific_types,
         action_types=action_types,
         action_statuses=action_statuses,
@@ -608,5 +670,7 @@ def load_seed_data(data_dir: Path) -> SeedData:
         recipes=recipes,
         building_types=building_types,
         harvest_yields=harvest_yields,
+        tree_types=tree_types,
+        biome_tree_weights=biome_tree_weights,
         translations=translations,
     )

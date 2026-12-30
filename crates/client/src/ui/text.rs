@@ -456,6 +456,19 @@ impl From<Key> for String {
     }
 }
 
+/// Chêne, hêtre et charme. Nothing for no name, and no name twice.
+pub fn list(names: impl Iterator<Item = String>) -> Option<String> {
+    let mut all: Vec<String> = Vec::new();
+    for name in names {
+        let name = if all.is_empty() { name } else { name.to_lowercase() };
+        if !all.iter().any(|n| n.to_lowercase() == name.to_lowercase()) {
+            all.push(name);
+        }
+    }
+    let last = all.pop()?;
+    Some(if all.is_empty() { last } else { format!("{} et {last}", all.join(", ")) })
+}
+
 /// With an unbreakable space between thousands: 2 340.
 pub fn number(n: impl Into<i64>) -> String {
     let n = n.into();
@@ -710,5 +723,16 @@ pub fn building(building: BuildingTypeEnum) -> &'static str {
         Oak => "Chênes",
         Cedar => "Cèdres",
         Larch => "Mélèzes",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn species_are_listed_once() {
+        let list = |names: &[&str]| super::list(names.iter().map(|name| name.to_string()));
+        assert_eq!(list(&[]), None);
+        assert_eq!(list(&["Chêne", "Chêne"]).unwrap(), "Chêne");
+        assert_eq!(list(&["Chêne", "Hêtre", "Charme"]).unwrap(), "Chêne, hêtre et charme");
     }
 }

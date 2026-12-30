@@ -131,11 +131,6 @@
    "name": "Unknown"
   },
   {
-   "id": 1,
-   "slug": "natural",
-   "name": "Natural"
-  },
-  {
    "id": 2,
    "slug": "semiSpecialized",
    "name": "SemiSpecialized"
@@ -206,11 +201,6 @@
    "id": 0,
    "slug": "unknown",
    "name": "Unknown"
-  },
-  {
-   "id": 1,
-   "slug": "tree",
-   "name": "Tree"
   },
   {
    "id": 2,
@@ -755,20 +745,6 @@
   {
    "id": 16,
    "name": "River"
-  }
- ],
- "tree_types": [
-  {
-   "id": 1,
-   "name": "Cedar"
-  },
-  {
-   "id": 2,
-   "name": "Larch"
-  },
-  {
-   "id": 3,
-   "name": "Oak"
   }
  ],
  "action_specific_types": [

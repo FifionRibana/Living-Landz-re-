@@ -75,6 +75,8 @@ pub struct CellSheet {
     pub inside: bool,
     pub page: Page,
     pub title: String,
+    /// The species of its forest.
+    pub trees: Option<String>,
     pub icon: Option<Handle<Image>>,
     pub picture: Handle<Image>,
     pub shore: Key,
@@ -164,6 +166,7 @@ pub(super) fn update(
             inside: *view.get() == GameView::Cell,
             page: nav.page,
             title: facts.place(&cell),
+            trees: facts.trees(&cell),
             icon: kind.and_then(|kind| facts.building_image(kind)),
             picture: kit.theme.image(&match building {
                 Some(building) => get_building_background_path(building),
@@ -354,6 +357,12 @@ impl CellSheet {
             })
             .with_children(|p| {
                 p.spawn(theme.title(self.title.clone(), theme::TITLE));
+                if let Some(trees) = &self.trees {
+                    p.spawn(row(5.0)).with_children(|p| {
+                        p.spawn(theme.icon("arbre", 15.0, theme::MUTED));
+                        p.spawn(theme.text(trees.clone(), theme::MUTED));
+                    });
+                }
                 p.spawn(row(5.0)).with_children(|p| {
                     let unknown = Key::Unknown;
                     for (icon, value, tip) in [

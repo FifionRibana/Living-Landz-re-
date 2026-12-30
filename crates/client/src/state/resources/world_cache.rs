@@ -1,6 +1,6 @@
 use bevy::prelude::*;
 use shared::{
-    BiomeChunkData, BiomeChunkId, BuildingData, LakeData, OceanData, StreetData, TerrainChunkData,
+    BiomeChunkData, BiomeChunkId, BuildingData, Forest, LakeData, OceanData, StreetData, TerrainChunkData,
     TerrainChunkId, TerrainGlobalData,
     grid::{CellData, GridCell},
 };
@@ -17,6 +17,8 @@ pub struct WorldCache {
     buildings: BuildingCache,
     /// The streets of each chunk and of two cells around it.
     streets: HashMap<TerrainChunkId, Vec<StreetData>>,
+    /// Chunks whose trees must be planted again.
+    changed_ground: HashSet<TerrainChunkId>,
     ocean: OceanCache,
     lake: LakeCache,
     terrain_global: TerrainGlobalCache,
@@ -639,6 +641,11 @@ impl WorldCache {
 
     // BUILDINGS
     pub fn insert_buildings(&mut self, buildings: &[BuildingData]) {
+        for base in buildings.iter().map(|b| b.base_data) {
+            if self.get_building(&base.cell).is_none() {
+                self.change_ground(base.chunk);
+            }
+        }
         self.buildings.insert_buildings(buildings);
     }
 
@@ -647,6 +654,7 @@ impl WorldCache {
         if self.streets_for_chunk(&chunk) != streets {
             self.streets.insert(chunk, streets);
             self.buildings.dirty = true;
+            self.change_ground(chunk);
         }
     }
 
@@ -658,13 +666,26 @@ impl WorldCache {
         self.buildings.loaded.values()
     }
 
-    /// Get all buildings that belong to a specific terrain chunk.
-    pub fn buildings_for_chunk(&self, chunk_id: &TerrainChunkId) -> Vec<&BuildingData> {
-        self.buildings
-            .loaded
-            .values()
-            .filter(|b| b.base_data.chunk == *chunk_id)
+    /// The cells of a chunk with trees, and without a building.
+    pub fn forests_for_chunk(&self, chunk: &TerrainChunkId) -> Vec<(GridCell, Forest)> {
+        let cells = self.cells.iter_cells().filter(|c| c.chunk == *chunk);
+        cells
+            .filter(|c| self.get_building(&c.cell).is_none())
+            .filter_map(|c| Some((c.cell, c.forest?)))
             .collect()
+    }
+
+    /// Something was built or removed there: the trees must be planted again.
+    pub fn change_ground(&mut self, chunk: TerrainChunkId) {
+        self.changed_ground.insert(chunk);
+    }
+
+    pub fn changed_ground(&self) -> &HashSet<TerrainChunkId> {
+        &self.changed_ground
+    }
+
+    pub fn ground_is_planted(&mut self, chunk: &TerrainChunkId) {
+        self.changed_ground.remove(chunk);
     }
 
     pub fn get_building(&self, cell: &GridCell) -> Option<&BuildingData> {
@@ -672,7 +693,9 @@ impl WorldCache {
     }
 
     pub fn remove_building(&mut self, cell: &GridCell) -> Option<BuildingData> {
-        self.buildings.remove_building(cell)
+        let removed = self.buildings.remove_building(cell)?;
+        self.change_ground(removed.base_data.chunk);
+        Some(removed)
     }
 
     pub fn unload_distant_building(
