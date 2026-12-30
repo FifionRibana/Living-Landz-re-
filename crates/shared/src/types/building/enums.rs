@@ -1,14 +1,11 @@
 use bincode::{Decode, Encode};
 use serde::{Deserialize, Serialize};
 
-use crate::BiomeTypeEnum;
-
 // ============ BUILDING CATEGORIES ============
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
 pub enum BuildingCategoryEnum {
     Unknown = 0,
-    Natural = 1,
     SemiSpecialized = 2,
     Metal = 3,
     Earth = 4,
@@ -32,7 +29,6 @@ impl BuildingCategoryEnum {
     pub fn from_id(id: i16) -> Option<Self> {
         match id {
             0 => Some(Self::Unknown),
-            1 => Some(Self::Natural),
             2 => Some(Self::SemiSpecialized),
             3 => Some(Self::Metal),
             4 => Some(Self::Earth),
@@ -56,7 +52,6 @@ impl BuildingCategoryEnum {
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq, Encode, Decode)]
 pub enum BuildingSpecificTypeEnum {
     Unknown = 0,
-    Tree = 1,
     ManufacturingWorkshop = 2,
     Agriculture = 3,
     AnimalBreeding = 4,
@@ -73,7 +68,6 @@ impl BuildingSpecificTypeEnum {
     pub fn from_id(id: i16) -> Option<Self> {
         match id {
             0 => Some(Self::Unknown),
-            1 => Some(Self::Tree),
             2 => Some(Self::ManufacturingWorkshop),
             3 => Some(Self::Agriculture),
             4 => Some(Self::AnimalBreeding),
@@ -87,7 +81,6 @@ impl BuildingSpecificTypeEnum {
     pub fn to_name(&self) -> &'static str {
         match self {
             Self::Unknown => "Unknown",
-            Self::Tree => "Tree",
             Self::ManufacturingWorkshop => "ManufacturingWorkshop",
             Self::Agriculture => "Agriculture",
             Self::AnimalBreeding => "AnimalBreeding",
@@ -100,7 +93,6 @@ impl BuildingSpecificTypeEnum {
     pub fn to_name_lowercase(&self) -> &'static str {
         match self {
             Self::Unknown => "unknown",
-            Self::Tree => "tree",
             Self::ManufacturingWorkshop => "manufacturing_workshop",
             Self::Agriculture => "agriculture",
             Self::AnimalBreeding => "animal_breeding",
@@ -112,93 +104,11 @@ impl BuildingSpecificTypeEnum {
 
     pub fn iter() -> impl Iterator<Item = BuildingSpecificTypeEnum> {
         [
-            Self::Unknown, Self::Tree, Self::ManufacturingWorkshop,
+            Self::Unknown, Self::ManufacturingWorkshop,
             Self::Agriculture, Self::AnimalBreeding, Self::Entertainment,
             Self::Cult, Self::Commerce,
         ]
         .into_iter()
-    }
-}
-
-// ============ TREE TYPE ============
-
-#[derive(Debug, Clone, Copy, Hash, PartialEq, Eq, Encode, Decode)]
-pub enum TreeTypeEnum {
-    Cedar = 1,
-    Larch = 2,
-    Oak = 3,
-}
-
-impl TreeTypeEnum {
-    pub fn to_name(&self) -> &'static str {
-        match self {
-            Self::Cedar => "Cedar",
-            Self::Larch => "Larch",
-            Self::Oak => "Oak",
-        }
-    }
-
-    pub fn to_name_lowercase(&self) -> &'static str {
-        match self {
-            Self::Cedar => "cedar",
-            Self::Larch => "larch",
-            Self::Oak => "oak",
-        }
-    }
-
-    pub fn to_id(self) -> i16 {
-        self as i16
-    }
-
-    pub fn from_id(id: i16) -> Option<Self> {
-        match id {
-            1 => Some(Self::Cedar),
-            2 => Some(Self::Larch),
-            3 => Some(Self::Oak),
-            _ => None,
-        }
-    }
-
-    pub fn from_name(name: &str) -> Option<Self> {
-        match name.to_lowercase().as_str() {
-            "cedar" => Some(Self::Cedar),
-            "larch" => Some(Self::Larch),
-            "oak" => Some(Self::Oak),
-            _ => None,
-        }
-    }
-
-    pub fn iter() -> impl Iterator<Item = TreeTypeEnum> {
-        [Self::Cedar, Self::Larch, Self::Oak].into_iter()
-    }
-
-    pub fn from_biome(biome: BiomeTypeEnum) -> Vec<TreeTypeEnum> {
-        match biome {
-            BiomeTypeEnum::Grassland
-            | BiomeTypeEnum::TropicalSeasonalForest
-            | BiomeTypeEnum::TropicalRainForest
-            | BiomeTypeEnum::TropicalDeciduousForest
-            | BiomeTypeEnum::TemperateRainForest
-            | BiomeTypeEnum::Wetland => vec![Self::Cedar, Self::Larch, Self::Oak],
-            _ => vec![],
-        }
-    }
-
-    pub fn to_building_type(&self) -> BuildingTypeEnum {
-        match self {
-            Self::Cedar => BuildingTypeEnum::Cedar,
-            Self::Larch => BuildingTypeEnum::Larch,
-            Self::Oak => BuildingTypeEnum::Oak,
-        }
-    }
-
-    pub fn from_building_type(building_type: BuildingTypeEnum) -> Option<Self> {
-        match building_type {
-            BuildingTypeEnum::Cedar => Some(Self::Cedar),
-            BuildingTypeEnum::Larch => Some(Self::Larch),
-            BuildingTypeEnum::Oak => Some(Self::Oak),
-            _ => None,
-        }
     }
 }
 
@@ -286,10 +196,6 @@ pub enum BuildingTypeEnum {
     Immeuble = 1340,
     GrandImmeuble = 1341,
     ComplexeUrbain = 1342,
-    // 2000+ Natural
-    Oak = 2000,
-    Cedar = 2001,
-    Larch = 2002,
 }
 
 impl BuildingTypeEnum {
@@ -319,8 +225,6 @@ impl BuildingTypeEnum {
             // Cult / Education
             Self::LieuDeCulte | Self::TempleHospice | Self::Hospice
             | Self::Universite | Self::BatimentAdmin => BuildingSpecificTypeEnum::Cult,
-            // Trees
-            Self::Oak | Self::Cedar | Self::Larch => BuildingSpecificTypeEnum::Tree,
             // Everything else (defense, infrastructure, residential)
             _ => BuildingSpecificTypeEnum::Unknown,
         }
@@ -398,9 +302,6 @@ impl BuildingTypeEnum {
             1340 => Some(Self::Immeuble),
             1341 => Some(Self::GrandImmeuble),
             1342 => Some(Self::ComplexeUrbain),
-            2000 => Some(Self::Oak),
-            2001 => Some(Self::Cedar),
-            2002 => Some(Self::Larch),
             _ => None,
         }
     }
@@ -473,9 +374,6 @@ impl BuildingTypeEnum {
             Self::Immeuble => "tenement",
             Self::GrandImmeuble => "large_tenement",
             Self::ComplexeUrbain => "urban_complex",
-            Self::Cedar => "cedar",
-            Self::Larch => "larch",
-            Self::Oak => "oak",
         }
     }
 
@@ -542,8 +440,6 @@ impl BuildingTypeEnum {
             Self::Immeuble => 370,
             Self::GrandImmeuble => 460,
             Self::ComplexeUrbain => 555,
-            // Nature
-            Self::Oak | Self::Cedar | Self::Larch => 0,
         }
     }
 
@@ -565,7 +461,6 @@ impl BuildingTypeEnum {
             Self::PlaceMarche => 1,
             Self::LieuDeCulte | Self::TempleHospice => 1,
             Self::TaverneComptoir | Self::Taverne => 1,
-            Self::Oak | Self::Cedar | Self::Larch => 1,
             _ => 0,
         }
     }
@@ -618,16 +513,7 @@ impl BuildingTypeEnum {
             | Self::GrandeMaison | Self::MaisonDeBourg | Self::MaisonBourgeoise
             | Self::HotelParticulier | Self::Immeuble | Self::GrandImmeuble
             | Self::ComplexeUrbain => BuildingCategoryEnum::Residential,
-            Self::Oak | Self::Cedar | Self::Larch => BuildingCategoryEnum::Natural,
         }
-    }
-
-    pub fn is_tree(&self) -> bool {
-        matches!(self, Self::Oak | Self::Cedar | Self::Larch)
-    }
-
-    pub fn is_natural(&self) -> bool {
-        self.category() == BuildingCategoryEnum::Natural
     }
 
     pub fn iter() -> impl Iterator<Item = BuildingTypeEnum> {
@@ -650,13 +536,8 @@ impl BuildingTypeEnum {
             Self::MaisonSimple, Self::Maison, Self::GrandeMaison,
             Self::MaisonDeBourg, Self::MaisonBourgeoise, Self::HotelParticulier,
             Self::Immeuble, Self::GrandImmeuble, Self::ComplexeUrbain,
-            Self::Oak, Self::Cedar, Self::Larch,
         ]
         .into_iter()
-    }
-
-    pub fn to_tree_type(&self) -> Option<TreeTypeEnum> {
-        TreeTypeEnum::from_building_type(*self)
     }
 }
 

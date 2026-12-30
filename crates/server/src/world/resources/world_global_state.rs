@@ -85,7 +85,14 @@ pub struct WorldGlobalState {
     /// water, and the lake SDF is built from class-2 cells. `None` on the Azgaar
     /// path or when both hydro layers are absent (then the height threshold is used).
     pub water_class_flipped: Option<Vec<u8>>,
+
+    /// Mean temperature over the year (°C × 100), one point of the Ymir map out of
+    /// `TEMPERATURE_STEP` each way. `None` if the map does not have it.
+    pub temperature: Option<ImageBuffer<Luma<i16>, Vec<i16>>>,
 }
+
+/// The temperature changes slowly: all its points would take 134 MB on an 8192² map.
+pub const TEMPERATURE_STEP: u32 = 8;
 
 impl WorldGlobalState {
     /// Generate the effective binary map from the enriched heightmap.
@@ -174,6 +181,14 @@ impl WorldGlobalState {
         }
 
         self.effective_binary = Some(effective);
+    }
+
+    /// In °C.
+    pub fn temperature_at(&self, pos: Vec2) -> Option<f32> {
+        let map = self.temperature.as_ref()?;
+        let size = UVec2::from(map.dimensions());
+        let p = (pos / self.map_size * size.as_vec2()).as_uvec2().min(size - 1);
+        Some(map.get_pixel(p.x, p.y)[0] as f32 / 100.0)
     }
 
     /// Distance to the sea, then to the lakes, around one chunk, in world units.

@@ -2,12 +2,12 @@ use std::collections::HashMap;
 
 use bevy::prelude::*;
 
-use crate::{TreeAge, TreeTypeEnum};
+use crate::TreeAge;
 
 #[derive(Default, Resource)]
 pub struct TreeAtlas {
-    /// tree_type → list of variant names (used by server for generation)
-    pub sprites: HashMap<TreeTypeEnum, Vec<String>>,
+    /// Names of the drawings, by age then variation
+    pub sprites: Vec<String>,
     /// variant name → image handle (individual sprites before packing)
     pub handles: HashMap<String, Handle<Image>>,
 
@@ -24,26 +24,11 @@ pub struct TreeAtlas {
 }
 
 impl TreeAtlas {
+    /// The three cedars of each age, drawn for every species until the atlas of the trees.
     pub fn load(&mut self) {
-        let tree_types = [
-            (TreeTypeEnum::Cedar, "cedar", 3),
-        ];
-
-        self.sprites
-            .extend(tree_types.iter().map(|(tree_type, name, variation)| {
-                let mut variations = Vec::new();
-                for age in TreeAge::iter() {
-                    for v in 1..=*variation {
-                        // TODO: Add variations into tree sprite (density variation)
-                        variations.push(format!("{}_{}_{:02}", name, age.to_name(), v));
-                    }
-                }
-                (*tree_type, variations)
-            }));
-    }
-
-    pub fn get_variations(&self, tree_type: TreeTypeEnum) -> Option<&[String]> {
-        self.sprites.get(&tree_type).map(|v| v.as_slice())
+        self.sprites = TreeAge::iter()
+            .flat_map(|age| (1..=3).map(move |v| format!("cedar_{}_{v:02}", age.to_name())))
+            .collect();
     }
 
     /// Get atlas UV rect for a variant (returns (u_min, v_min, u_max, v_max))

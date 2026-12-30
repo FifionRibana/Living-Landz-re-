@@ -7,6 +7,7 @@ check-ymir = "run --release --bin server -- --check-map --map=seed23_8192"
 server-ymir = "run --release --bin server -- --world-source=ymir --map=seed23_8192"
 clear-ymir = "run --release --bin server -- --clear --map=seed23_8192"
 globals-ymir = "run --release --bin server -- --generate-globals --world-source=ymir --map=seed23_8192"
+plant-ymir = "run --release --bin server -- --plant --world-source=ymir --map=seed23_8192"
 client-ymir = ["run", "--release", "--bin", "client", "--config", "env.WORLD_NAME='seed23_8192'"]
 client = "run --release --bin client"
 vitrine = "run --release --bin client --features client/showcase"

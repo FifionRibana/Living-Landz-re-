@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use crate::{
     BuildingCategory, BuildingSpecificType, BuildingType, ConstructionCost, HarvestYield,
     ItemDefinition, Recipe, RecipeIngredient, ResourceCategory, ResourceSpecificType, ResourceType,
-    TranslationKey, atlas::TreeAtlas,
+    TranslationKey, TreeSpecies,
 };
 
 #[derive(Resource)]
@@ -22,7 +22,9 @@ pub struct GameState {
     pub building_types: Vec<BuildingType>,
     pub resource_types: Vec<ResourceType>,
 
-    pub tree_atlas: TreeAtlas,
+    pub tree_species: Vec<TreeSpecies>,
+    /// Which species grow in a biome, and how much: biome id → (species id, weight).
+    pub biome_tree_weights: HashMap<i16, Vec<(i16, f32)>>,
 
     // Economic cache
     pub item_definitions: Vec<ItemDefinition>,
@@ -34,9 +36,6 @@ pub struct GameState {
 
 impl GameState {
     pub fn new(pool: PgPool) -> Self {
-        let mut tree_atlas = TreeAtlas::default();
-        tree_atlas.load();
-
         Self {
             pool,
             building_categories: Vec::new(),
@@ -45,7 +44,8 @@ impl GameState {
             resource_specific_types: Vec::new(),
             building_types: Vec::new(),
             resource_types: Vec::new(),
-            tree_atlas,
+            tree_species: Vec::new(),
+            biome_tree_weights: HashMap::new(),
             item_definitions: Vec::new(),
             recipes: Vec::new(),
             construction_costs: HashMap::new(),
@@ -116,6 +116,24 @@ impl GameState {
         )
         .fetch_all(&self.pool)
         .await?;
+
+        // --- Tree species ---
+        self.tree_species = sqlx::query_as::<_, TreeSpecies>(
+            "SELECT id, slug, height_m, evergreen, wild, orchard, temp_min_c, temp_max_c, water
+             FROM buildings.tree_types WHERE archived = FALSE ORDER BY id",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+
+        self.biome_tree_weights.clear();
+        let weights: Vec<(i16, i16, f32)> = sqlx::query_as(
+            "SELECT biome_id, tree_type_id, weight FROM buildings.biome_tree_weights ORDER BY 1, 2",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        for (biome, species, weight) in weights {
+            self.biome_tree_weights.entry(biome).or_default().push((species, weight));
+        }
 
         // --- Item definitions ---
         let item_rows = sqlx::query(

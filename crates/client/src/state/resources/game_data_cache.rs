@@ -13,6 +13,7 @@ pub struct GameDataCache {
     pub recipes: Vec<RecipeNet>,
     pub construction_costs: Vec<ConstructionCostNet>,
     pub harvest_yields: Vec<HarvestYieldNet>,
+    pub tree_species: Vec<shared::TreeSpecies>,
     /// Translations indexed by (entity_type, entity_id, language_id, field) → value
     translations: HashMap<(String, i32, i16, String), String>,
     pub loaded: bool,
@@ -28,6 +29,7 @@ impl GameDataCache {
         self.recipes = payload.recipes;
         self.construction_costs = payload.construction_costs;
         self.harvest_yields = payload.harvest_yields;
+        self.tree_species = payload.tree_species;
 
         self.translations.clear();
         for t in payload.translations {

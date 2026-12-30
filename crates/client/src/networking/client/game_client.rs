@@ -1806,10 +1806,8 @@ fn receive_organization_liquidated(
 
             // Clear buildings from WorldCache for affected chunks and despawn sprites
             if let Some(ref mut cache) = world_cache {
-                // Remove all non-tree buildings from cache
                 let cells_to_remove: Vec<_> = cache
                     .loaded_buildings()
-                    .filter(|b| b.base_data.category != shared::BuildingCategoryEnum::Natural)
                     .map(|b| b.base_data.cell)
                     .collect();
                 for cell in &cells_to_remove {
@@ -1817,12 +1815,12 @@ fn receive_organization_liquidated(
                 }
             }
 
-            // Despawn all non-tree building sprites
+            // Despawn all building sprites
             for (entity, _building) in building_entities.iter() {
                 commands.entity(entity).despawn();
             }
 
-            // Re-fetch affected chunks to get clean state (trees remain, buildings gone)
+            // Re-fetch affected chunks to get clean state (buildings gone)
             for chunk_id in &msg.affected_chunks {
                 let sender = http_sender.clone();
                 let client = http_client.client.clone();

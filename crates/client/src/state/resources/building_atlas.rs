@@ -5,10 +5,7 @@ pub fn setup_building_atlas(mut commands: Commands, asset_server: Res<AssetServe
     let mut atlas = BuildingAtlas::default();
     atlas.load();
 
-    // Filter out trees - they use TreeAtlas, not BuildingAtlas
-    let building_types: Vec<_> = BuildingTypeEnum::iter()
-        .filter(|bt| bt.to_specific_type() != shared::BuildingSpecificTypeEnum::Tree)
-        .collect();
+    let building_types: Vec<_> = BuildingTypeEnum::iter().collect();
 
     info!("Loading building atlas with {} building types", building_types.len());
 

@@ -2514,11 +2514,11 @@ async fn handle_liquidate_organization(
 
     // Order matters: delete buildings first (needs territory_cells), then clean up
 
-    // 1. Delete player-built buildings in territory (keep trees). The first camp too: domains
+    // 1. Delete player-built buildings in territory. The first camp too: domains
     // founded before the zones were computed may have it outside their land.
     let _ = sqlx::query(
         r#"DELETE FROM buildings.buildings_base
-           WHERE category_id != 1 AND (cell_q, cell_r) IN (
+           WHERE (cell_q, cell_r) IN (
                SELECT cell_q, cell_r FROM organizations.territory_cells WHERE organization_id = $1
                UNION SELECT headquarters_cell_q, headquarters_cell_r
                FROM organizations.organizations WHERE id = $1

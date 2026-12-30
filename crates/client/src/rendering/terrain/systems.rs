@@ -9,10 +9,8 @@ use shared::atlas::{BuildingAtlas, TreeAtlas};
 use shared::constants::{CHUNK_SIZE, HEX_SIZE};
 use shared::grid::GridConfig;
 use shared::{
-    AgricultureData, AnimalBreedingData, BiomeChunkData, BiomeTypeEnum, BuildingCategoryEnum,
-    BuildingData, BuildingSpecific, BuildingSpecificTypeEnum, BuildingTypeEnum, CommerceData,
-    CultData, EntertainmentData, ManufacturingWorkshopData, TerrainChunkData, TerrainChunkId,
-    TerrainChunkSdfData, TreeAge, TreeTypeEnum, constants, get_biome_color,
+    BuildingSpecific, BuildingTypeEnum, Forest, TerrainChunkData, TerrainChunkId,
+    TerrainChunkSdfData, constants, grid::GridCell,
 };
 
 use super::components::{Biome, Building, Terrain};
@@ -442,7 +440,7 @@ pub fn spawn_trees(
             continue;
         };
         let mesh = build_tree_mesh_for_chunk(
-            &world_cache.buildings_for_chunk(&chunk.id),
+            &world_cache.forests_for_chunk(&chunk.id),
             &grid_config,
             &tree_atlas,
             |p| {
@@ -488,8 +486,6 @@ pub fn spawn_building(
         }
 
         let building_type = match &building.specific_data {
-            // Trees are drawn by build_tree_mesh_for_chunk.
-            BuildingSpecific::Tree(_) if base.category == BuildingCategoryEnum::Natural => continue,
             BuildingSpecific::ManufacturingWorkshop(data) => Some(data.workshop_type.to_building_type()),
             BuildingSpecific::Agriculture(data) => Some(data.agriculture_type.to_building_type()),
             BuildingSpecific::AnimalBreeding(data) => Some(data.animal_type.to_building_type()),
@@ -768,11 +764,7 @@ pub fn build_tree_atlas(
         return;
     }
 
-    let variant_names: Vec<String> = tree_atlas
-        .sprites
-        .values()
-        .flat_map(|v| v.iter().cloned())
-        .collect();
+    let variant_names = tree_atlas.sprites.clone();
 
     if variant_names.is_empty() {
         return;
@@ -901,52 +893,25 @@ pub fn in_water(terrain: &TerrainChunkData, pos: Vec2) -> bool {
     })
 }
 
-/// Build a tree mesh for a single chunk's buildings, where the ground lets them grow.
+/// Build a tree mesh for a single chunk's forests, where the ground lets them grow. Every
+/// species is drawn as a cedar until the atlas of the trees.
 /// Returns None if the chunk has no trees.
 /// Vertex Z tells where the foot is, see ground_depth.wgsl.
 fn build_tree_mesh_for_chunk(
-    buildings: &[&BuildingData],
+    forests: &[(GridCell, Forest)],
     grid_config: &GridConfig,
     tree_atlas: &TreeAtlas,
     ground_at: impl Fn(Vec2) -> ([f32; 3], bool),
 ) -> Option<Mesh> {
     let mut quads: Vec<TreeQuad> = Vec::new();
 
-    for building in buildings {
-        let shared::BuildingSpecific::Tree(tree_data) = &building.specific_data else {
-            continue;
-        };
-
-        let age = shared::TreeAge::get_tree_age(tree_data.age as u32);
-        let age_idx = age.to_index();
-        let variation = tree_data.variant;
-        let building_id = building.base_data.id;
-
-        let Some(uvs) = tree_atlas
-            .get_atlas_index_fast(age_idx, variation)
-            .and_then(|idx| tree_atlas.get_atlas_uvs_by_index(idx))
-        else {
-            continue;
-        };
-
-        let cell_pos = grid_config.layout.hex_to_world_pos(hexx::Hex::new(
-            building.base_data.cell.q,
-            building.base_data.cell.r,
-        ));
-
-        let tree_count = match tree_data.density {
-            d if d < 0.35 => 1,
-            d if d < 0.50 => 2,
-            d if d < 0.60 => 3,
-            d if d < 0.70 => 4,
-            d if d < 0.80 => 5,
-            d if d < 0.90 => 6,
-            d if d < 0.95 => 7,
-            _ => 8,
-        };
+    for (cell, forest) in forests {
+        let cell_pos = grid_config.layout.hex_to_world_pos(cell.to_hex());
+        let cell_seed = (cell.q as u64).wrapping_mul(0x9E3779B97F4A7C15) ^ cell.r as u64;
+        let tree_count = (forest.density * 8.0).ceil() as u64;
 
         for tree_i in 0..tree_count {
-            let sub_seed = building_id.wrapping_mul(31).wrapping_add(tree_i as u64);
+            let sub_seed = cell_seed.wrapping_mul(31).wrapping_add(tree_i);
             let mut sub_rng = rand::rngs::StdRng::seed_from_u64(sub_seed);
 
             let offset_x: f32 = sub_rng.random_range(-18.0..=18.0);
@@ -954,17 +919,13 @@ fn build_tree_mesh_for_chunk(
             let scale_var: f32 = sub_rng.random_range(0.85..=1.15);
             let flip_x: bool = sub_rng.random_bool(0.5);
 
-            let sub_uvs = if tree_i > 0 {
-                let alt_var = sub_rng.random_range(1..=3i32);
-                let alt_age_raw =
-                    (tree_data.age as i32 + sub_rng.random_range(-30..=30)).max(0) as u32;
-                let alt_age_idx = shared::TreeAge::get_tree_age(alt_age_raw).to_index();
-                tree_atlas
-                    .get_atlas_index_fast(alt_age_idx, alt_var)
-                    .and_then(|idx| tree_atlas.get_atlas_uvs_by_index(idx))
-                    .unwrap_or(uvs)
-            } else {
-                uvs
+            let variation = sub_rng.random_range(1..=3i32);
+            let age = (forest.age as i32 + sub_rng.random_range(-30..=30)).max(0) as u32;
+            let Some(uvs) = tree_atlas
+                .get_atlas_index_fast(shared::TreeAge::get_tree_age(age).to_index(), variation)
+                .and_then(|idx| tree_atlas.get_atlas_uvs_by_index(idx))
+            else {
+                continue;
             };
 
             let pos = Vec2::new(cell_pos.x + offset_x, cell_pos.y + offset_y + 8.0);
@@ -982,7 +943,7 @@ fn build_tree_mesh_for_chunk(
                 foot: pos.y + foot.y,
                 size,
                 biome,
-                uvs: sub_uvs,
+                uvs,
                 flip_x,
             });
         }

@@ -1,6 +1,6 @@
 use bevy::prelude::*;
 use shared::{
-    BiomeChunkData, BiomeChunkId, BuildingData, LakeData, OceanData, StreetData, TerrainChunkData,
+    BiomeChunkData, BiomeChunkId, BuildingData, Forest, LakeData, OceanData, StreetData, TerrainChunkData,
     TerrainChunkId, TerrainGlobalData,
     grid::{CellData, GridCell},
 };
@@ -658,12 +658,12 @@ impl WorldCache {
         self.buildings.loaded.values()
     }
 
-    /// Get all buildings that belong to a specific terrain chunk.
-    pub fn buildings_for_chunk(&self, chunk_id: &TerrainChunkId) -> Vec<&BuildingData> {
-        self.buildings
-            .loaded
-            .values()
-            .filter(|b| b.base_data.chunk == *chunk_id)
+    /// The cells of a chunk with trees, and without a building.
+    pub fn forests_for_chunk(&self, chunk: &TerrainChunkId) -> Vec<(GridCell, Forest)> {
+        let cells = self.cells.iter_cells().filter(|c| c.chunk == *chunk);
+        cells
+            .filter(|c| self.get_building(&c.cell).is_none())
+            .filter_map(|c| Some((c.cell, c.forest?)))
             .collect()
     }
 

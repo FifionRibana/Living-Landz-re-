@@ -3,11 +3,12 @@ use crate::database::tables;
 use crate::world;
 use image::{ImageBuffer, Luma};
 use crate::world::components::BiomeMeshData;
-use crate::world::components::NaturalBuildingGenerator;
+use crate::world::components::plant;
 use crate::world::components::TerrainMeshData;
 use crate::world::components::generate_global_sdf;
 use crate::world::components::generate_ocean_data;
 use crate::world::resources::{
+    TEMPERATURE_STEP,
     WorldConfig, WorldGlobalState, WorldMaps, WorldSource, WorldSourceKind, YmirMap,
 };
 use bevy::prelude::*;
@@ -684,6 +685,14 @@ pub fn build_ymir_globals(
         } else {
             None
         },
+        temperature: (!ymir.temperature.is_empty()).then(|| {
+            let step = TEMPERATURE_STEP;
+            image::ImageBuffer::from_fn(hf.width.div_ceil(step), hf.height.div_ceil(step), |x, y| {
+                let middle = |i: u32, size: u32| (i * step + step / 2).min(size - 1);
+                let (x, y) = (middle(x, hf.width), middle(y, hf.height));
+                Luma([ymir.temperature[(y * hf.width + x) as usize]])
+            })
+        }),
     };
 
     if has_inland {
@@ -865,6 +874,7 @@ pub async fn load_or_generate_world_globals(
             coastline_cells: Vec::new(),
             ymir_biome_ids: None,
             water_class_flipped: None,
+            temperature: None,
         };
 
         global_state.build_effective_binary(true);
@@ -919,7 +929,7 @@ pub async fn generate_chunk_data(
 
     // 2. Sample hex cells for this chunk
     let t2 = std::time::Instant::now();
-    let chunk_cells = if let Some(ref source_biome) = global.source_biome_flipped_rgba {
+    let mut chunk_cells = if let Some(ref source_biome) = global.source_biome_flipped_rgba {
         BiomeMeshData::sample_biome_for_chunk(
             source_biome,
             &global.source_binary_flipped,
@@ -937,12 +947,14 @@ pub async fn generate_chunk_data(
     } else {
         vec![]
     };
+    // A cell on the edge of two chunks belongs to the one of its centre: both know it only in part.
+    let layout = &grid_config.layout;
+    chunk_cells.retain(|c| TerrainChunkId::from_world_pos(layout.hex_to_world_pos(c.cell.to_hex())) == *chunk_id);
     let t2_elapsed = t2.elapsed();
 
-    // 3. Generate trees
+    // 3. Plant the trees
     let t3 = std::time::Instant::now();
-    let trees = NaturalBuildingGenerator::generate(&chunk_cells, game_state);
-    let building_data: Vec<BuildingData> = trees.buildings.values().cloned().collect();
+    plant(&mut chunk_cells, global, game_state);
     let t3_elapsed = t3.elapsed();
 
     // 4. Save to DB
@@ -989,35 +1001,11 @@ pub async fn generate_chunk_data(
         }
     }
 
-    if !building_data.is_empty() {
-        for attempt in 0..3 {
-            match db_tables.buildings.save_buildings(&building_data).await {
-                Ok(_) => break,
-                Err(e) if attempt < 2 => {
-                    tracing::warn!(
-                        "Buildings save attempt {} failed (deadlock?), retrying: {}",
-                        attempt + 1,
-                        e
-                    );
-                    tokio::time::sleep(tokio::time::Duration::from_millis(
-                        50 * (attempt as u64 + 1),
-                    ))
-                    .await;
-                }
-                Err(e) => {
-                    tracing::error!("Failed to save buildings after 3 attempts: {}", e);
-                }
-            }
-        }
-    }
-    // Read back, as people may have built there before.
-    let building_data = match db_tables.buildings.load_chunk_buildings(chunk_id).await {
-        Ok(saved) => saved,
-        Err(e) => {
-            tracing::error!("Failed to read the buildings back: {}", e);
-            building_data
-        }
-    };
+    // People may have built there before.
+    let building_data = db_tables.buildings.load_chunk_buildings(chunk_id).await.unwrap_or_else(|e| {
+        tracing::error!("Failed to read the buildings: {}", e);
+        Vec::new()
+    });
     let t4_elapsed = t4.elapsed();
 
     tracing::info!(
@@ -1029,11 +1017,20 @@ pub async fn generate_chunk_data(
         t2_elapsed,
         chunk_cells.len(),
         t3_elapsed,
-        building_data.len(),
+        chunk_cells.iter().filter(|c| c.forest.is_some()).count(),
         t4_elapsed
     );
 
     (terrain_data, chunk_cells, building_data)
+}
+
+/// Plants every known cell again, from the catalogue as it is now. Buildings do not change.
+pub async fn replant(global: &WorldGlobalState, db_tables: &DatabaseTables, game_state: &GameState) {
+    let mut cells = db_tables.cells.load_all_cells().await.expect("Failed to load the cells");
+    plant(&mut cells, global, game_state);
+    db_tables.cells.save_cells(&cells).await.expect("Failed to save the cells");
+    let planted = cells.iter().filter(|c| c.forest.is_some()).count();
+    tracing::info!("✓ {planted} cells planted out of {}", cells.len());
 }
 
 /// Generate everything in batch (convenience for dev/testing).
@@ -1106,16 +1103,15 @@ pub async fn generate_world(
 /// DELETES:
 ///   - terrain.terrains (chunk meshes)
 ///   - terrain.terrain_biomes (biome chunk data)
-///   - terrain.cells (hex cells)
+///   - terrain.cells (hex cells and their forest)
 ///   - terrain.voronoi_zones (seeds only — cell membership computed on demand)
 ///   - terrain.ocean_data
 ///   - terrain.lake_data
 ///   - terrain.road_chunk_visibility (regenerated cache, not player roads)
 ///   - terrain.terrain_global_data
-///   - buildings.trees → buildings.buildings_base WHERE category_id = 1 (Natural only)
 ///
 /// PRESERVES:
-///   - buildings.buildings_base WHERE category_id != 1 (player buildings)
+///   - buildings.buildings_base
 ///   - terrain.road_segments (player-built roads)
 ///   - organizations.* (orgs, territory, members)
 ///   - game.players, game.characters
@@ -1130,26 +1126,7 @@ pub async fn clear_world(map_name: &str, db_tables: &DatabaseTables) {
     let pool = &db_tables.pool;
     let mut tx = pool.begin().await.expect("Failed to begin transaction");
 
-    // 1. Natural buildings sub-tables (FK: trees → buildings_base)
-    let trees_deleted = sqlx::query(
-        "DELETE FROM buildings.trees WHERE building_id IN (SELECT id FROM buildings.buildings_base WHERE category_id = 1)"
-    ).execute(&mut *tx).await.expect("Failed to clear trees");
-    tracing::info!(
-        "  🗑️  buildings.trees: {} rows",
-        trees_deleted.rows_affected()
-    );
-
-    // 2. Natural buildings base
-    let natural_deleted = sqlx::query("DELETE FROM buildings.buildings_base WHERE category_id = 1")
-        .execute(&mut *tx)
-        .await
-        .expect("Failed to clear natural buildings");
-    tracing::info!(
-        "  🗑️  buildings.buildings_base (Natural): {} rows",
-        natural_deleted.rows_affected()
-    );
-
-    // 3. Voronoi seeds
+    // 1. Voronoi seeds
     let vz_deleted = sqlx::query("DELETE FROM terrain.voronoi_zones")
         .execute(&mut *tx)
         .await
@@ -1159,7 +1136,7 @@ pub async fn clear_world(map_name: &str, db_tables: &DatabaseTables) {
         vz_deleted.rows_affected()
     );
 
-    // 3b. Exploration Voronoi (only explored state — seeds are deterministic)
+    // 1b. Exploration Voronoi (only explored state — seeds are deterministic)
     let ev_deleted = sqlx::query("DELETE FROM terrain.explored_voronoi")
         .execute(&mut *tx)
         .await
@@ -1169,7 +1146,7 @@ pub async fn clear_world(map_name: &str, db_tables: &DatabaseTables) {
         ev_deleted.rows_affected()
     );
 
-    // 4. Cells
+    // 2. Cells
     let cells_deleted = sqlx::query("DELETE FROM terrain.cells")
         .execute(&mut *tx)
         .await
@@ -1179,7 +1156,7 @@ pub async fn clear_world(map_name: &str, db_tables: &DatabaseTables) {
         cells_deleted.rows_affected()
     );
 
-    // 5. Terrain chunks
+    // 3. Terrain chunks
     let terrains_deleted = sqlx::query("DELETE FROM terrain.terrains WHERE name = $1")
         .bind(map_name)
         .execute(&mut *tx)
@@ -1190,7 +1167,7 @@ pub async fn clear_world(map_name: &str, db_tables: &DatabaseTables) {
         terrains_deleted.rows_affected()
     );
 
-    // 6. Biome chunks
+    // 4. Biome chunks
     let biomes_deleted = sqlx::query("DELETE FROM terrain.terrain_biomes WHERE name = $1")
         .bind(map_name)
         .execute(&mut *tx)
@@ -1201,7 +1178,7 @@ pub async fn clear_world(map_name: &str, db_tables: &DatabaseTables) {
         biomes_deleted.rows_affected()
     );
 
-    // 7. Ocean data
+    // 5. Ocean data
     let ocean_deleted = sqlx::query("DELETE FROM terrain.ocean_data WHERE name = $1")
         .bind(map_name)
         .execute(&mut *tx)
@@ -1212,7 +1189,7 @@ pub async fn clear_world(map_name: &str, db_tables: &DatabaseTables) {
         ocean_deleted.rows_affected()
     );
 
-    // 8. Lake data (only if table exists may not exist on all DB versions)
+    // 6. Lake data (only if table exists may not exist on all DB versions)
     let lake_table_exists = sqlx::query_scalar::<_, bool>(
     "SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'terrain' AND table_name = 'lake_data')"
 )
@@ -1234,7 +1211,7 @@ pub async fn clear_world(map_name: &str, db_tables: &DatabaseTables) {
         tracing::info!("  ⏩  terrain.lake_data: table not found, skipping");
     }
 
-    // 9. Road chunk visibility cache (not the road_segments themselves)
+    // 7. Road chunk visibility cache (not the road_segments themselves)
     let road_cache_deleted = sqlx::query("DELETE FROM terrain.road_chunk_visibility")
         .execute(&mut *tx)
         .await
@@ -1244,7 +1221,7 @@ pub async fn clear_world(map_name: &str, db_tables: &DatabaseTables) {
         road_cache_deleted.rows_affected()
     );
 
-    // 10. Terrain global data
+    // 8. Terrain global data
     let global_deleted = sqlx::query("DELETE FROM terrain.terrain_global_data WHERE name = $1")
         .bind(map_name)
         .execute(&mut *tx)
@@ -1255,7 +1232,7 @@ pub async fn clear_world(map_name: &str, db_tables: &DatabaseTables) {
         global_deleted.rows_affected()
     );
 
-    // 11. Territory contours (only if table exists and regenerated from territory data)
+    // 9. Territory contours (only if table exists and regenerated from territory data)
     let table_exists = sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'terrain' AND table_name = 'territory_chunk_contours')"
     )
@@ -1280,7 +1257,7 @@ pub async fn clear_world(map_name: &str, db_tables: &DatabaseTables) {
         .await
         .expect("Failed to commit clear transaction");
 
-    // 12. Clean up .bin cache files
+    // 10. Clean up .bin cache files
     let cache_patterns = [
         format!("assets/maps/{}_binarymap.bin", map_name),
         format!("assets/maps/{}_biomemap.bin", map_name),

@@ -28,7 +28,6 @@ dotenv = { workspace = true }
 i_triangle = { workspace = true }
 image = { workspace = true }
 imageproc = { workspace = true }
-noise = { workspace = true }
 rand = { workspace = true }
 tokio = { workspace = true }
 bincode = { workspace = true }

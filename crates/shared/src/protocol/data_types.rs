@@ -73,6 +73,7 @@ pub struct GameDataPayload {
     pub recipes: Vec<RecipeNet>,
     pub construction_costs: Vec<ConstructionCostNet>,
     pub harvest_yields: Vec<HarvestYieldNet>,
+    pub tree_species: Vec<crate::TreeSpecies>,
     pub translations: Vec<TranslationEntry>,
     pub dev_mode: bool,
     /// How many times faster the actions run.

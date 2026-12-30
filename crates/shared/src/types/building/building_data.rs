@@ -1,7 +1,7 @@
 use crate::{
     AgricultureTypeEnum, AnimalBreedingTypeEnum, BuildingCategoryEnum,
     BuildingSpecificTypeEnum, CommerceTypeEnum, CultTypeEnum, EntertainmentTypeEnum,
-    ManufacturingWorkshopTypeEnum, TerrainChunkId, TreeTypeEnum, grid::GridCell,
+    ManufacturingWorkshopTypeEnum, TerrainChunkId, grid::GridCell,
 };
 use bincode::{Decode, Encode};
 
@@ -12,7 +12,6 @@ pub trait BuildingSpecificData: Clone {
 #[derive(Debug, Copy, Clone, Encode, Decode)]
 pub enum BuildingSpecific {
     Unknown(),
-    Tree(TreeData),
     ManufacturingWorkshop(ManufacturingWorkshopData),
     Agriculture(AgricultureData),
     AnimalBreeding(AnimalBreedingData),
@@ -24,7 +23,6 @@ pub enum BuildingSpecific {
 impl BuildingSpecific {
     pub fn category(&self) -> BuildingCategoryEnum {
         match self {
-            Self::Tree(t) => t.category(),
             Self::ManufacturingWorkshop(w) => w.category(),
             Self::Agriculture(a) => a.category(),
             Self::AnimalBreeding(a) => a.category(),
@@ -37,7 +35,6 @@ impl BuildingSpecific {
 
     pub fn to_specific_type_id(&self) -> i16 {
         match self {
-            Self::Tree(_) => 1,
             Self::ManufacturingWorkshop(_) => 2,
             Self::Agriculture(_) => 3,
             Self::AnimalBreeding(_) => 4,
@@ -50,20 +47,6 @@ impl BuildingSpecific {
 }
 
 // BUILDINGS
-#[derive(Debug, Copy, Clone, Encode, Decode)]
-pub struct TreeData {
-    pub density: f32,
-    pub age: i32,
-    pub tree_type: TreeTypeEnum,
-    pub variant: i32,
-}
-
-impl BuildingSpecificData for TreeData {
-    fn category(&self) -> BuildingCategoryEnum {
-        BuildingCategoryEnum::Natural
-    }
-}
-
 #[derive(Debug, Copy, Clone, Encode, Decode)]
 pub struct ManufacturingWorkshopData {
     pub workshop_type: ManufacturingWorkshopTypeEnum,
@@ -179,9 +162,6 @@ impl BuildingData {
             }
             BuildingSpecific::Commerce(data) => {
                 Some(data.commerce_type.to_building_type())
-            }
-            BuildingSpecific::Tree(data) => {
-                Some(data.tree_type.to_building_type())
             }
             BuildingSpecific::Unknown() => None,
         }

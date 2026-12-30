@@ -88,6 +88,7 @@ pub fn build_game_data_payload(game_state: &GameState, dev_config: &DevConfig) -
         recipes,
         construction_costs,
         harvest_yields,
+        tree_species: game_state.tree_species.clone(),
         translations,
         dev_mode: dev_config.dev_mode,
         speed_factor: dev_config.speed_factor(),
