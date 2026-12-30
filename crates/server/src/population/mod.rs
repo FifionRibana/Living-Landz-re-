@@ -1,3 +1,4 @@
+mod crisis;
 mod life;
 mod stores;
 mod systems;

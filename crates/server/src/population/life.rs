@@ -14,11 +14,15 @@ use crate::networking::server::bridge::BridgeEvent;
 
 /// The language of the messages.
 const FRENCH: i16 = 1;
+/// Crises and cures told one by one in a pass.
+const MOST_TOLD: usize = 4;
 
 /// What changed in a pass, for the player.
 #[derive(Default)]
 struct News {
     warnings: Vec<String>,
+    /// Crises and cures.
+    told: Vec<String>,
     /// Who left, and their name.
     gone: Vec<(u64, String)>,
     /// Items used, and how many are left.
@@ -64,7 +68,7 @@ impl PopulationSystem {
     /// Live the whole hours gone by since the last pass.
     pub(super) async fn live(&self, org_id: u64, lord: u64) -> Result<(), String> {
         let news = self.live_hours(org_id as i64, lord).await;
-        let Some(news) = news.map_err(|e| format!("Failed to live: {e}"))? else {
+        let Some(mut news) = news.map_err(|e| format!("Failed to live: {e}"))? else {
             return Ok(());
         };
         let Ok(player_id) = self.get_player_id(lord).await else {
@@ -92,7 +96,13 @@ impl PopulationSystem {
             self.bridge_sender.send(BridgeEvent::SendUnitsGone { player_id, unit_ids: gone });
         }
         let gone = news.gone.iter().map(|(_, name)| format!("{name} a quitté votre domaine"));
-        for reason in gone.chain(news.warnings) {
+        // After a long stop, there may be a lot to tell.
+        let more = news.told.len().saturating_sub(MOST_TOLD);
+        news.told.truncate(MOST_TOLD);
+        if more > 0 {
+            news.told.push(format!("Et {more} autres crises ou guérisons parmi vos gens"));
+        }
+        for reason in gone.chain(news.told).chain(news.warnings) {
             self.bridge_sender.send(BridgeEvent::SendActionError { player_id, reason });
         }
         Ok(())
@@ -208,9 +218,14 @@ impl PopulationSystem {
         // Last, for stress depends on happiness.
         let all: Vec<u64> = ids.iter().map(|&id| id as u64).collect();
         feel(&mut tx, &all, self.dev_config.speed_factor()).await?;
+        let staying = ids.iter().zip(&lived.notables).filter(|(_, one)| !one.gone);
+        let there: Vec<i64> = staying.map(|(&id, _)| id).collect();
+        let days = f64::from(hours) / 24.0;
+        let mut news = News::default();
+        news.told = self.heal(&mut tx, &there, &lived.home, days).await?;
+        news.told.extend(self.break_down(&mut tx, &there).await?);
         tx.commit().await?;
 
-        let mut news = News::default();
         let warned = |before: f64, now: f64| {
             before < settings::WARN_AFTER_DAYS && now >= settings::WARN_AFTER_DAYS
         };
