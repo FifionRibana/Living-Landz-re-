@@ -22,6 +22,7 @@ use crate::rendering::terrain::components::TreeChunkMesh;
 use crate::rendering::terrain::materials::{
     BiomeParams, ChunkInfo, HeightmapParams, MetricParams, RoadParams, ShoreParams, TreeMaterial,
 };
+use crate::rendering::river::ART_METRES_PER_UNIT;
 use crate::rendering::water::{WaterMaterial, spawn_chunk_water};
 use crate::state::resources::{ConnectionStatus, WorldCache};
 
@@ -417,13 +418,16 @@ pub fn spawn_terrain(
                     .get_or_insert_with(|| {
                         MeshMaterial2d(tree_materials.add(TreeMaterial {
                             texture: atlas_image.clone(),
+                            metres_per_unit: ART_METRES_PER_UNIT,
                         }))
                     })
                     .clone();
 
                 let chunk_buildings = world_cache.buildings_for_chunk(&terrain.id);
                 if let Some(tree_mesh) =
-                    build_tree_mesh_for_chunk(&chunk_buildings, &grid_config, &tree_atlas)
+                    build_tree_mesh_for_chunk(&chunk_buildings, &grid_config, &tree_atlas, |p| {
+                        (biome_at(&world_cache, p), !in_water(terrain, p))
+                    })
                 {
                     let quad_count = tree_mesh
                         .attribute(Mesh::ATTRIBUTE_POSITION)
@@ -977,17 +981,44 @@ pub fn build_tree_atlas(
 struct TreeQuad {
     pos: Vec2,
     size: f32,
+    /// Ground under the trunk, see [`biome_at`].
+    biome: [f32; 3],
     uvs: [f32; 4], // u_min, v_min, u_max, v_max
     flip_x: bool,
 }
 
-/// Build a tree mesh for a single chunk's buildings.
+/// Biome texel under a point: first id, second id (both over 15) and their blend.
+fn biome_at(cache: &WorldCache, pos: Vec2) -> [f32; 3] {
+    let Some(map) = cache.get_terrain_global() else {
+        return [5.0 / 15.0, 5.0 / 15.0, 0.0];
+    };
+    let texel = |p: f32, world: f32, size: u32| (p / world * size as f32).clamp(0.0, size as f32 - 1.0) as usize;
+    let x = texel(pos.x, map.world_width, map.biome_width);
+    let y = texel(pos.y, map.world_height, map.biome_height);
+    let i = (y * map.biome_width as usize + x) * 4;
+    [0, 1, 2].map(|k| map.biome_values.get(i + k).map_or(0.0, |v| *v as f32 / 255.0))
+}
+
+/// Whether a point of the chunk, or just past it, is in the sea or in a lake, or at the
+/// very edge: 7 units, half the step of the grid.
+fn in_water(terrain: &TerrainChunkData, pos: Vec2) -> bool {
+    let origin = Vec2::new(terrain.id.x as f32, terrain.id.y as f32) * CHUNK_SIZE;
+    let uv = ((pos - origin) / CHUNK_SIZE).clamp(Vec2::ZERO, Vec2::ONE);
+    terrain.sdf_data.iter().any(|sdf| {
+        let points = sdf.resolution as usize;
+        let p = (uv * (points - 1) as f32).round();
+        sdf.values[p.y as usize * points + p.x as usize] < 140
+    })
+}
+
+/// Build a tree mesh for a single chunk's buildings, on dry ground only.
 /// Returns None if the chunk has no trees.
 /// Vertex Z = -world_y * 0.0001 for depth-buffer Y-sorting (same as building sprites).
 fn build_tree_mesh_for_chunk(
     buildings: &[&BuildingData],
     grid_config: &GridConfig,
     tree_atlas: &TreeAtlas,
+    ground_at: impl Fn(Vec2) -> ([f32; 3], bool),
 ) -> Option<Mesh> {
     let mut quads: Vec<TreeQuad> = Vec::new();
 
@@ -1048,9 +1079,18 @@ fn build_tree_mesh_for_chunk(
 
             let pos = Vec2::new(cell_pos.x + offset_x, cell_pos.y + offset_y + 8.0);
 
+            let size = 2.0 * HEX_SIZE * scale_var;
+            // The 128 px drawing fills the top left quarter of its 256 px atlas cell.
+            let foot = Vec2::new(if flip_x { 0.25 } else { -0.25 }, 0.02) * size;
+            let (biome, dry) = ground_at(pos + foot);
+            if !dry {
+                continue;
+            }
+
             quads.push(TreeQuad {
                 pos,
-                size: 2.0 * HEX_SIZE * scale_var,
+                size,
+                biome,
                 uvs: sub_uvs,
                 flip_x,
             });
@@ -1067,6 +1107,7 @@ fn build_tree_mesh_for_chunk(
     let mut positions: Vec<[f32; 3]> = Vec::with_capacity(quads.len() * 4);
     let mut uvs_out: Vec<[f32; 2]> = Vec::with_capacity(quads.len() * 4);
     let mut indices: Vec<u32> = Vec::with_capacity(quads.len() * 6);
+    let mut colors: Vec<[f32; 4]> = Vec::with_capacity(quads.len() * 4);
 
     for quad in &quads {
         let base_idx = positions.len() as u32;
@@ -1080,6 +1121,10 @@ fn build_tree_mesh_for_chunk(
         positions.push([quad.pos.x + half, quad.pos.y - half, z]);
         positions.push([quad.pos.x + half, quad.pos.y + half, z]);
         positions.push([quad.pos.x - half, quad.pos.y + half, z]);
+
+        // The shader reads the biome and the height in the image.
+        let [a, b, blend] = quad.biome;
+        colors.extend([0.0, 0.0, 1.0, 1.0].map(|height| [a, b, blend, height]));
 
         let [u_min, v_min, u_max, v_max] = quad.uvs;
         let (ul, ur) = if quad.flip_x {
@@ -1110,6 +1155,7 @@ fn build_tree_mesh_for_chunk(
         )
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs_out)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
         .with_inserted_indices(Indices::U32(indices)),
     )

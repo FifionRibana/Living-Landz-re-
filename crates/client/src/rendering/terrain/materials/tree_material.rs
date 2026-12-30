@@ -8,6 +8,9 @@ pub struct TreeMaterial {
     #[texture(0)]
     #[sampler(1)]
     pub texture: Handle<Image>,
+    /// See `ART_METRES_PER_UNIT`.
+    #[uniform(2)]
+    pub metres_per_unit: f32,
 }
 
 impl Material2d for TreeMaterial {
