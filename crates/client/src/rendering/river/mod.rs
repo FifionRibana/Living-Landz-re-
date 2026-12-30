@@ -17,10 +17,11 @@ use bevy::render::render_resource::{
 };
 use bevy::shader::ShaderRef;
 use bevy::sprite_render::{AlphaMode2d, Material2d, Material2dKey, Material2dPlugin, MeshMaterial2d};
-use shared::river_course::{Ground, trace_rivers};
+use shared::river_course::{Ground, Section, trace_rivers};
 use shared::rivers::RiverNetwork;
 use shared::{BiomeTypeEnum, TerrainGlobalData};
 
+use crate::rendering::trees::near_segment;
 use crate::state::resources::WorldCache;
 use crate::states::AppState;
 use ribbon::{RibbonTile, extrude};
@@ -84,13 +85,47 @@ impl Material2d for RiverMaterial {
 }
 
 #[derive(Component)]
-struct RiverEntity;
+pub struct RiverEntity;
+
+/// Kept free of trees on each side of the water, in world units.
+const TREE_MARGIN: f32 = 5.0;
+/// Side of the squares that sort the pieces of river, in world units.
+const SQUARE: f32 = 256.0;
+
+/// Where the rivers flow, by square: from, to, reach.
+#[derive(Resource, Default)]
+pub struct RiverBeds(HashMap<IVec2, Vec<(Vec2, Vec2, f32)>>);
+
+impl RiverBeds {
+    fn new(rivers: &[Vec<Section>]) -> Self {
+        let mut squares: HashMap<IVec2, Vec<_>> = HashMap::default();
+        for w in rivers.iter().flat_map(|river| river.windows(2)) {
+            let (a, b) = (w[0].pos, w[1].pos);
+            let reach = w[0].half_width.max(w[1].half_width) + TREE_MARGIN;
+            let low = ((a.min(b) - reach) / SQUARE).floor().as_ivec2();
+            let high = ((a.max(b) + reach) / SQUARE).floor().as_ivec2();
+            for x in low.x..=high.x {
+                for y in low.y..=high.y {
+                    squares.entry(IVec2::new(x, y)).or_default().push((a, b, reach));
+                }
+            }
+        }
+        Self(squares)
+    }
+
+    /// Whether a point of the world is in a river, or just against it.
+    pub fn contains(&self, p: Vec2) -> bool {
+        let square = self.0.get(&(p / SQUARE).floor().as_ivec2());
+        square.is_some_and(|pieces| pieces.iter().any(|(a, b, reach)| near_segment(p, *a, *b, *reach)))
+    }
+}
 
 pub struct RiverPlugin;
 
 impl Plugin for RiverPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(Material2dPlugin::<RiverMaterial>::default())
+            .init_resource::<RiverBeds>()
             .add_systems(Update, spawn_rivers.run_if(in_state(AppState::InGame)));
     }
 }
@@ -103,12 +138,13 @@ fn read_rivers_file(map_name: &str) -> Option<String> {
 }
 
 /// Builds the rivers once per map.
-fn spawn_rivers(
+pub fn spawn_rivers(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<RiverMaterial>>,
     world_cache: Option<Res<WorldCache>>,
     existing: Query<Entity, With<RiverEntity>>,
+    mut beds: ResMut<RiverBeds>,
     mut loaded_for: Local<Option<String>>,
 ) {
     let Some(terrain) = world_cache.as_ref().and_then(|c| c.get_terrain_global()) else {
@@ -121,11 +157,18 @@ fn spawn_rivers(
     for entity in &existing {
         commands.entity(entity).despawn();
     }
+    *beds = RiverBeds::default();
     let Some(raw) = read_rivers_file(&terrain.name) else {
         return;
     };
 
-    let tiles = build_tiles(&RiverNetwork::parse(&raw), terrain);
+    let rivers = trace_rivers(
+        &RiverNetwork::parse(&raw),
+        |p| terrain.cell_to_world(&p),
+        |p| ground_at(terrain, p),
+    );
+    *beds = RiverBeds::new(&rivers);
+    let tiles = build_tiles(&rivers);
     let bank = materials.add(RiverMaterial::pass(0));
     let water = materials.add(RiverMaterial::pass(1));
     let (tile_count, mut vertex_count) = (tiles.len(), 0);
@@ -148,12 +191,10 @@ fn spawn_rivers(
     info!("Rivers: {vertex_count} vertices in {tile_count} tiles");
 }
 
-fn build_tiles(net: &RiverNetwork, terrain: &TerrainGlobalData) -> HashMap<IVec2, RibbonTile> {
-    let to_world = |p: [f32; 2]| terrain.cell_to_world(&p);
-
+fn build_tiles(rivers: &[Vec<Section>]) -> HashMap<IVec2, RibbonTile> {
     let mut tiles = HashMap::default();
-    for river in trace_rivers(net, to_world, |p| ground_at(terrain, p)) {
-        extrude(&river, ART_METRES_PER_UNIT, TILE_SIZE, &mut tiles);
+    for river in rivers {
+        extrude(river, ART_METRES_PER_UNIT, TILE_SIZE, &mut tiles);
     }
     tiles
 }
@@ -218,4 +259,19 @@ pub fn into_mesh(tile: RibbonTile) -> Mesh {
     .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, tile.uvs)
     .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, tile.profiles)
     .with_inserted_indices(Indices::U32(tile.indices))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_river_keeps_the_trees_away_across_the_squares() {
+        let section = |x: f32| Section { pos: Vec2::new(x, 255.0), half_width: 20.0, rapid: 0.0, tint: 0.0 };
+        let beds = RiverBeds::new(&[vec![section(0.0), section(600.0)]]);
+        for x in [1.0, 255.0, 257.0, 599.0] {
+            assert!(beds.contains(Vec2::new(x, 279.0)) && beds.contains(Vec2::new(x, 231.0)));
+            assert!(!beds.contains(Vec2::new(x, 281.0)) && !beds.contains(Vec2::new(x, 229.0)));
+        }
+    }
 }

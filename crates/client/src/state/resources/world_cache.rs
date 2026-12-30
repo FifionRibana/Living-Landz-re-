@@ -17,6 +17,8 @@ pub struct WorldCache {
     buildings: BuildingCache,
     /// The streets of each chunk and of two cells around it.
     streets: HashMap<TerrainChunkId, Vec<StreetData>>,
+    /// Chunks whose trees must be planted again.
+    changed_ground: HashSet<TerrainChunkId>,
     ocean: OceanCache,
     lake: LakeCache,
     terrain_global: TerrainGlobalCache,
@@ -639,6 +641,11 @@ impl WorldCache {
 
     // BUILDINGS
     pub fn insert_buildings(&mut self, buildings: &[BuildingData]) {
+        for base in buildings.iter().map(|b| b.base_data) {
+            if self.get_building(&base.cell).is_none() {
+                self.change_ground(base.chunk);
+            }
+        }
         self.buildings.insert_buildings(buildings);
     }
 
@@ -647,6 +654,7 @@ impl WorldCache {
         if self.streets_for_chunk(&chunk) != streets {
             self.streets.insert(chunk, streets);
             self.buildings.dirty = true;
+            self.change_ground(chunk);
         }
     }
 
@@ -667,12 +675,27 @@ impl WorldCache {
             .collect()
     }
 
+    /// Something was built or removed there: the trees must be planted again.
+    pub fn change_ground(&mut self, chunk: TerrainChunkId) {
+        self.changed_ground.insert(chunk);
+    }
+
+    pub fn changed_ground(&self) -> &HashSet<TerrainChunkId> {
+        &self.changed_ground
+    }
+
+    pub fn ground_is_planted(&mut self, chunk: &TerrainChunkId) {
+        self.changed_ground.remove(chunk);
+    }
+
     pub fn get_building(&self, cell: &GridCell) -> Option<&BuildingData> {
         self.buildings.get_building(cell)
     }
 
     pub fn remove_building(&mut self, cell: &GridCell) -> Option<BuildingData> {
-        self.buildings.remove_building(cell)
+        let removed = self.buildings.remove_building(cell)?;
+        self.change_ground(removed.base_data.chunk);
+        Some(removed)
     }
 
     pub fn unload_distant_building(

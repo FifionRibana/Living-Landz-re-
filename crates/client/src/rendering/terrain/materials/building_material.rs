@@ -3,9 +3,9 @@ use bevy::render::render_resource::AsBindGroup;
 use bevy::shader::ShaderRef;
 use bevy::sprite_render::{AlphaMode2d, Material2d};
 
-/// Images tuned to the ground under them: the trees and the buildings.
+/// The image of a building, tuned to the ground under it.
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
-pub struct TreeMaterial {
+pub struct BuildingMaterial {
     #[texture(0)]
     #[sampler(1)]
     pub texture: Handle<Image>,
@@ -15,25 +15,18 @@ pub struct TreeMaterial {
     /// Share of the ground's hue.
     #[uniform(2)]
     pub tint: f32,
-    /// Alpha under which nothing is drawn. 0 blends the edges instead.
-    #[uniform(2)]
-    pub cutoff: f32,
 }
 
-impl Material2d for TreeMaterial {
+impl Material2d for BuildingMaterial {
     fn vertex_shader() -> ShaderRef {
-        "shaders/tree_atlas.wgsl".into()
+        "shaders/building.wgsl".into()
     }
 
     fn fragment_shader() -> ShaderRef {
-        "shaders/tree_atlas.wgsl".into()
+        "shaders/building.wgsl".into()
     }
 
     fn alpha_mode(&self) -> AlphaMode2d {
-        if self.cutoff > 0.0 {
-            AlphaMode2d::Opaque // the shader discards
-        } else {
-            AlphaMode2d::Blend
-        }
+        AlphaMode2d::Blend
     }
 }

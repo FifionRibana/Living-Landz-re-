@@ -3,7 +3,7 @@
 //   color.rgb = light, linear
 //   color.a   = 0 for what keeps its colours, 0.5 for the roofs and the plain faces, 1 for
 //               the walls, whose lit windows keep theirs
-//   normal    = the biomes of the ground under the house, as in tree_atlas.wgsl
+//   normal    = the biomes of the ground under the house, as in building.wgsl
 
 #import bevy_sprite::mesh2d_vertex_output::VertexOutput
 #import "shaders/ground_depth.wgsl"::{Vertex, standing}

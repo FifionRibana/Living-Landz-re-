@@ -33,21 +33,9 @@ impl TreeAge {
             TreeAge::Adult,
             TreeAge::Mature,
             TreeAge::Ancient,
-            // TreeAge::Secular,
+            TreeAge::Secular,
         ]
         .into_iter()
-    }
-
-    pub fn to_index(&self) -> usize {
-        match self {
-            TreeAge::Sapling => 0,
-            TreeAge::Young => 1,
-            TreeAge::Adult => 2,
-            TreeAge::Mature => 3,
-            TreeAge::Ancient => 4,
-            _ => 4,
-            // TreeAge::Secular => 5,
-        }
     }
 }
 
@@ -57,9 +45,9 @@ mod tests {
 
     #[test]
     fn trees_grow_in_order() {
-        let ages: Vec<_> = [2, 10, 30, 70, 150].map(TreeAge::get_tree_age).to_vec();
+        let ages: Vec<_> = [2, 10, 30, 70, 150, 300].map(TreeAge::get_tree_age).to_vec();
         assert_eq!(ages, TreeAge::iter().collect::<Vec<_>>());
         assert_eq!(ages[2], TreeAge::Adult);
-        assert!(ages.iter().enumerate().all(|(i, age)| age.to_index() == i));
+        assert!(ages.iter().enumerate().all(|(i, age)| *age as usize == i));
     }
 }

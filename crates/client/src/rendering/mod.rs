@@ -5,5 +5,6 @@ pub mod mist;
 pub mod river;
 pub mod terrain;
 pub mod territory;
+pub mod trees;
 pub mod water;
 pub mod weather;

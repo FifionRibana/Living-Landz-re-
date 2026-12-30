@@ -5,7 +5,7 @@
 use bevy::{prelude::*, sprite_render::Material2dPlugin};
 
 use crate::rendering::debug_voronoi;
-use crate::rendering::terrain::materials::{TerrainMaterial, TreeMaterial};
+use crate::rendering::terrain::materials::{BuildingMaterial, TerrainMaterial};
 use crate::states::AppState;
 
 use super::debug;
@@ -18,7 +18,7 @@ pub struct TerrainPlugin;
 impl Plugin for TerrainPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(Material2dPlugin::<TerrainMaterial>::default())
-            .add_plugins(Material2dPlugin::<TreeMaterial>::default())
+            .add_plugins(Material2dPlugin::<BuildingMaterial>::default())
             .init_resource::<debug::ChunkDebugEnabled>()
             .init_resource::<debug_voronoi::OrgVoronoiDebug>()
             .init_resource::<debug_voronoi::MistVoronoiDebug>()
@@ -31,7 +31,6 @@ impl Plugin for TerrainPlugin {
                 Update,
                 (
                     systems::initialize_terrain,
-                    systems::build_tree_atlas,
                     systems::create_terrain_global_textures,
                     systems::spawn_terrain,
                     systems::spawn_building,
@@ -56,7 +55,6 @@ impl Plugin for TerrainPlugin {
         app.add_systems(
             Update,
             (
-                systems::spawn_trees,
                 ymir_cliffs::draw_ymir_cliffs_gizmos,
                 ymir_rivers::draw_ymir_rivers_gizmos,
             )

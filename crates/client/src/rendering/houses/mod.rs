@@ -22,8 +22,7 @@ use shared::{StreetData, TerrainChunkId};
 use crate::camera::MainCamera;
 use crate::networking::client::game_client::world_name;
 use crate::rendering::cliff::is_steep;
-use crate::rendering::terrain::components::TreeChunkMesh;
-use crate::rendering::terrain::systems::{biome_at, in_water, spawn_trees};
+use crate::rendering::terrain::systems::{biome_at, in_water};
 use crate::rendering::weather::Weather;
 use crate::state::resources::WorldCache;
 use crate::states::AppState;
@@ -32,7 +31,8 @@ use atlas::HouseAtlas;
 use fold::{Fold, House, shadows};
 use layout::{Look, Rect, Street};
 use shared::ground::{to_ground, to_world};
-use material::{HouseMaterial, ShadowMaterial};
+use material::HouseMaterial;
+pub use material::ShadowMaterial;
 
 /// Chunks built in one frame, at most: a full one takes about 10 ms.
 const PER_FRAME: usize = 1;
@@ -55,7 +55,7 @@ impl Plugin for HousesPlugin {
             Update,
             (
                 atlas::join,
-                build_chunks.run_if(resource_exists::<HouseAtlas>).before(spawn_trees),
+                build_chunks.run_if(resource_exists::<HouseAtlas>),
                 fade.after(build_chunks),
             )
                 .run_if(in_state(AppState::InGame)),
@@ -105,7 +105,7 @@ impl BuiltGround {
 
 /// Rebuilds the houses of the chunks whose dwellings or streets changed.
 #[allow(clippy::too_many_arguments)]
-fn build_chunks(
+pub fn build_chunks(
     mut commands: Commands,
     mut cache: Option<ResMut<WorldCache>>,
     atlas: Res<HouseAtlas>,
@@ -117,7 +117,6 @@ fn build_chunks(
     weather: Res<Weather>,
     mut snowed: Local<bool>,
     chunks: Query<(Entity, &HouseChunk)>,
-    trees: Query<(Entity, &TreeChunkMesh)>,
     mut materials: Local<Option<(Handle<HouseMaterial>, Handle<ShadowMaterial>)>>,
 ) {
     let Some(cache) = cache.as_mut().map(|c| c.bypass_change_detection()) else { return };
@@ -219,9 +218,9 @@ fn build_chunks(
     }
 
     // The trees around make room, or come back.
-    for (entity, tree) in &trees {
-        if changed.iter().any(|id| (id.x - tree.chunk_id.x).abs() <= 1 && (id.y - tree.chunk_id.y).abs() <= 1) {
-            commands.entity(entity).despawn();
+    for id in changed {
+        for (dx, dy) in (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (dx, dy))) {
+            cache.change_ground(TerrainChunkId { x: id.x + dx, y: id.y + dy });
         }
     }
 }
@@ -261,7 +260,7 @@ fn fade(
     mut chunks: Query<&mut Visibility, With<HouseChunk>>,
 ) {
     let Ok(Projection::Orthographic(view)) = camera.single() else { return };
-    let shown = 1.0 - smoothstep(FADE[0], FADE[1], view.scale);
+    let shown = shown(view.scale);
     if houses.iter().any(|(_, material)| material.params.shown != shown) {
         houses.iter_mut().for_each(|(_, material)| material.params.shown = shown);
         shadows.iter_mut().for_each(|(_, material)| material.color.alpha = ShadowMaterial::ALPHA * shown);
@@ -271,6 +270,11 @@ fn fade(
     for mut visibility in &mut chunks {
         visibility.set_if_neq(wanted);
     }
+}
+
+/// 1 near, 0 from far away. `scale`: world units per pixel.
+pub fn shown(scale: f32) -> f32 {
+    1.0 - smoothstep(FADE[0], FADE[1], scale)
 }
 
 fn smoothstep(from: f32, to: f32, x: f32) -> f32 {

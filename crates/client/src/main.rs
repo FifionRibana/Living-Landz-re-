@@ -87,7 +87,7 @@ fn main() {
             rendering::terrain::TerrainPlugin,
             rendering::water::WaterPlugin,
             rendering::river::RiverPlugin,
-            (rendering::cliff::CliffPlugin, rendering::houses::HousesPlugin),
+            (rendering::cliff::CliffPlugin, rendering::houses::HousesPlugin, rendering::trees::TreesPlugin),
             rendering::weather::WeatherPlugin,
             rendering::territory::TerritoryBorderPlugin,
             rendering::mist::MistPlugin,
