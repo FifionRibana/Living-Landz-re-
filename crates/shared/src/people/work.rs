@@ -15,6 +15,19 @@ pub fn work_speed(level: f64, tool: f64, condition: &Condition) -> f64 {
     ((0.6 + 0.06 * level) * tool_factor(tool) * condition.speed()).max(SLOWEST)
 }
 
+/// The speed of someone, with their traits. `team`: with others; `teaches`: has an apprentice.
+pub fn speed_at_work(
+    level: f64,
+    tool: f64,
+    condition: &Condition,
+    character: Character,
+    team: bool,
+    teaches: bool,
+) -> f64 {
+    let teaching = if teaches { TEACHING_SPEED } else { 1.0 };
+    (work_speed(level, tool, condition) * teaching * character.work_speed(team)).max(SLOWEST)
+}
+
 /// From 0 to 100, or nothing when the level is below the threshold.
 pub fn work_quality(
     level: f64,

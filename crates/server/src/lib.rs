@@ -9,6 +9,8 @@ pub mod exploration;
 pub mod game_data;
 pub mod http;
 pub mod networking;
+pub mod outlook;
+pub mod population;
 pub mod road;
 pub mod units;
 pub mod utils;

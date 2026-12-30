@@ -174,6 +174,15 @@ pub fn start_action_rpc_handler(
                     )
                     .await;
                 }
+                // Apart: these only read, and must not hold back the orders.
+                ActionRequest::ShowPeople { player_id, unit_ids } => {
+                    let processor = action_processor.clone();
+                    tokio::spawn(async move { processor.show_people(player_id, &unit_ids).await });
+                }
+                ActionRequest::Forecast { player_id, asked } => {
+                    let processor = action_processor.clone();
+                    tokio::spawn(async move { processor.show_forecast(player_id, asked).await });
+                }
                 ActionRequest::LoadInventory { player_id, unit_id } => {
                     handle_load_inventory(player_id, unit_id, &bridge_sender, &db_tables).await;
                 }

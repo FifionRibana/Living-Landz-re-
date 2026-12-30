@@ -32,6 +32,8 @@ use shared::protocol::{
     },
 };
 
+use shared::protocol::people::{RequestForecastMsg, RequestPeopleMsg};
+
 use super::bridge::{BridgeEvent, NetworkBridge};
 
 // ─── Server-only components (not replicated) ────────────────────────
@@ -94,7 +96,7 @@ impl Plugin for NetworkGamePlugin {
                     receive_craft_resource_messages,
                     receive_train_unit_messages,
                     receive_explore_messages,
-                    receive_inventory_requests,
+                    (receive_inventory_requests, receive_people_requests),
                     receive_organization_at_cell_requests,
                 ),
             )
@@ -287,6 +289,26 @@ pub fn poll_bridge_events(
                 let msg = UnitsGoneMsg { unit_ids };
                 if let Err(e) = msg_sender.send::<_, ReliableGameChannel>(&msg, srv, &target) {
                     tracing::error!("Failed to tell player {player_id} who left: {e:?}");
+                }
+            }
+
+            BridgeEvent::SendPeople { player_id, people } => {
+                let Some(srv) = srv else {
+                    continue;
+                };
+                let target = NetworkTarget::Single(PeerId::Netcode(player_id));
+                if let Err(e) = msg_sender.send::<_, ReliableGameChannel>(&people, srv, &target) {
+                    tracing::error!("Failed to send their people to player {player_id}: {e:?}");
+                }
+            }
+
+            BridgeEvent::SendForecast { player_id, forecast } => {
+                let Some(srv) = srv else {
+                    continue;
+                };
+                let target = NetworkTarget::Single(PeerId::Netcode(player_id));
+                if let Err(e) = msg_sender.send::<_, ReliableGameChannel>(&forecast, srv, &target) {
+                    tracing::error!("Failed to send a forecast to player {player_id}: {e:?}");
                 }
             }
 
@@ -1041,6 +1063,26 @@ fn receive_explore_messages(
                 cell: msg.cell,
                 radius: msg.radius,
             });
+        }
+    }
+}
+
+fn receive_people_requests(
+    mut people: Query<(&mut MessageReceiver<RequestPeopleMsg>, &RemoteId)>,
+    mut forecasts: Query<(&mut MessageReceiver<RequestForecastMsg>, &RemoteId)>,
+    bridge: Res<NetworkBridge>,
+) {
+    use super::bridge::ActionRequest;
+    for (mut receiver, remote_id) in &mut people {
+        let player_id = remote_id.0.to_bits();
+        for RequestPeopleMsg { unit_ids } in receiver.receive() {
+            bridge.send_action(ActionRequest::ShowPeople { player_id, unit_ids });
+        }
+    }
+    for (mut receiver, remote_id) in &mut forecasts {
+        let player_id = remote_id.0.to_bits();
+        for asked in receiver.receive() {
+            bridge.send_action(ActionRequest::Forecast { player_id, asked });
         }
     }
 }

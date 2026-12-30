@@ -252,6 +252,7 @@ fn hamlet(goods: &[(&str, i64)]) -> Domain {
         notables: vec![content.clone()],
         crowd: content,
         inhabitants: 29,
+        meal: Meal::default(),
     }
 }
 
@@ -475,4 +476,107 @@ fn an_affliction_needs_a_place_to_heal() {
     assert_eq!(cure_days(0.5, 0.0), Some(21.0));
     assert_eq!(cure_days(0.5, 7.5), Some(14.0));
     assert_eq!(cure_days(0.8, 20.0), Some(7.0));
+}
+
+#[test]
+fn causes_account_for_the_whole_number() {
+    let catalogue = catalogue();
+    let mut random = lottery();
+    let total = |causes: &[Cause]| causes.iter().map(|cause| cause.value).sum::<f64>();
+    for case in 0..500 {
+        let character: Character = Trait::all().filter(|_| random() < 0.2).collect();
+        let condition = Condition {
+            happiness: 100.0 * random(),
+            fatigue: 100.0 * random(),
+            stress: 100.0 * random(),
+            resting: false,
+        };
+        let stats = Stats::at_birth(&mut random);
+
+        // Happiness.
+        let mut had = Satisfaction::default();
+        for need in Need::ALL {
+            if random() < 0.9 {
+                had.set(need, random());
+            }
+        }
+        let meal = Meal { ration: random(), kinds: (random() * 5.0) as usize };
+        let (rank, settler) = ((random() * 4.0) as i16, random() < 0.5);
+        let causes = happiness_causes(&catalogue.needs, &had, rank, settler, character, meal);
+        let bonus = character.happiness(meal.kinds);
+        let aimed = happiness_aimed(&catalogue.needs, &had, rank, settler, bonus, meal.ration);
+        same((100.0 + total(&causes)).clamp(0.0, 100.0), aimed);
+
+        // Speed.
+        let (level, team, teaches) = (20.0 * random(), random() < 0.5, random() < 0.5);
+        let causes = speed_causes(level, 50.0, &condition, character, team, teaches);
+        let product: f64 = causes.iter().map(|cause| 1.0 + cause.value / 100.0).product();
+        let speed = speed_at_work(level, 50.0, &condition, character, team, teaches);
+        same(product.max(settings::SLOWEST), speed);
+
+        // Quality.
+        let made = work_quality(level, 0.0, 60.0, character).unwrap();
+        same(total(&quality_causes(level, 0.0, 60.0, character)).clamp(5.0, 100.0), made);
+
+        // Stress, far from both ends.
+        let around = Surroundings {
+            character,
+            soothed: random() < 0.5,
+            others: case % 7,
+            wrath: random() < 0.5,
+            away: random() < 0.5,
+        };
+        for works in [true, false] {
+            let mut after = Condition { stress: 50.0, ..condition };
+            after.pass(1.0, works, &stats, &around);
+            let causes = stress_causes(&condition, works, &stats, &around);
+            same(50.0 + total(&causes) / 24.0, after.stress);
+        }
+    }
+}
+
+#[test]
+fn only_what_weighs_is_told() {
+    let cause = |why, value| Cause { why, value };
+    let causes = vec![
+        cause(Why::Tool, 0.0),
+        cause(Why::Level, 12.0),
+        cause(Why::Mood, -30.0),
+        cause(Why::Fatigue, -5.0),
+        cause(Why::Stress, -15.0),
+    ];
+    let told = Explained::new(80.0, causes).causes;
+    assert_eq!(told.iter().map(|cause| cause.why).collect::<Vec<_>>(), [
+        Why::Mood,
+        Why::Stress,
+        Why::Level
+    ]);
+}
+
+/// The table « Ce que donne le simulateur » of the rules.
+#[test]
+fn a_career_takes_the_days_of_the_reference() {
+    let catalogue = catalogue();
+    let smithing = catalogue.by_slug("smithing").unwrap();
+    let blacksmith = catalogue.trades.values().find(|trade| trade.main == Some(smithing.id));
+    let good = Some(Master { presence: 14, level: 16.0, patient: false });
+    for (stat, master, expected) in [
+        (11, None, [Some(4.0), Some(58.0), Some(292.0), None]),
+        (11, good, [Some(3.0), Some(49.0), Some(272.0), None]),
+        (16, None, [Some(3.0), Some(37.0), Some(186.0), Some(595.0)]),
+        (16, good, [Some(2.0), Some(30.0), Some(171.0), Some(578.0)]),
+    ] {
+        let birth = Stats::all(stat);
+        let hours = hours_a_day(60.0, &birth, &Surroundings::default());
+        let learner = Learner {
+            birth,
+            now: birth,
+            trade: *blacksmith.unwrap(),
+            character: Character::default(),
+        };
+        let levels = [5.0, 10.0, 15.0, 20.0];
+        let known = Hours::new();
+        let days = days_to(&catalogue, &known, smithing, &learner, 18.0, hours, master, levels);
+        assert_eq!(days, expected);
+    }
 }

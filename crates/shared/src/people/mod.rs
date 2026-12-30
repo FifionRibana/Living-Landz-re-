@@ -3,6 +3,7 @@
 //! Pure functions, without the engine nor the database. Time is in real hours.
 
 mod catalogue;
+mod causes;
 mod character;
 mod condition;
 mod domain;
@@ -13,6 +14,7 @@ mod stats;
 mod work;
 
 pub use catalogue::*;
+pub use causes::*;
 pub use character::*;
 pub use condition::*;
 pub use domain::*;

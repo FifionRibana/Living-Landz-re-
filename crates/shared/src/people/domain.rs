@@ -33,6 +33,19 @@ pub struct Dweller {
     pub gone: bool,
 }
 
+/// What was on the table: the share of what people wanted, and how many kinds of food.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Meal {
+    pub ration: f64,
+    pub kinds: usize,
+}
+
+impl Default for Meal {
+    fn default() -> Self {
+        Self { ration: 1.0, kinds: 1 }
+    }
+}
+
 /// The people of a domain and what they live on.
 #[derive(Debug, Clone, Default)]
 pub struct Domain {
@@ -43,6 +56,8 @@ pub struct Domain {
     /// All the others at once, and how many they are.
     pub crowd: Dweller,
     pub inhabitants: i32,
+    /// The last one.
+    pub meal: Meal,
 }
 
 impl Domain {
@@ -53,29 +68,43 @@ impl Domain {
         }
     }
 
+    fn there(&self) -> impl Iterator<Item = &Dweller> {
+        self.notables.iter().filter(|one| !one.gone)
+    }
+
+    /// Parts that everyone together uses in a day, for the needs that use something.
+    pub fn daily(&self, need: Need) -> f64 {
+        let sum = |part: fn(Character) -> f64| {
+            f64::from(self.inhabitants) + self.there().map(|one| part(one.character)).sum::<f64>()
+        };
+        match need {
+            Need::Food => FOOD_PER_DAY * sum(Character::appetite),
+            Need::Drink => DRINKS_PER_DAY * sum(Character::thirst),
+            Need::Clothing => CLOTHES_PER_DAY * sum(|_| 1.0),
+            Need::Warmth if self.home.cold => WOOD_PER_DAY * sum(|_| 1.0),
+            _ => 0.0,
+        }
+    }
+
     fn live_an_hour(&mut self, catalogue: &Catalogue, random: &mut impl FnMut() -> f64) {
         const DAY: f64 = 1.0 / 24.0;
         let home = &self.home;
-        let here = self.notables.iter().filter(|one| !one.gone).count() as i32;
-        let people = f64::from(here + self.inhabitants);
-        let sum = |part: fn(Character) -> f64| {
-            let there = self.notables.iter().filter(|one| !one.gone);
-            f64::from(self.inhabitants) + there.map(|one| part(one.character)).sum::<f64>()
-        };
-        let (eaters, drinkers) = (sum(Character::appetite), sum(Character::thirst));
+        let wanted = |need| self.daily(need) * DAY;
+        let [food, drink, cloth, wood] =
+            [Need::Food, Need::Drink, Need::Clothing, Need::Warmth].map(wanted);
 
         // What everyone shares alike.
-        let mut take = |need, people: f64, per_day: f64| {
-            if people == 0.0 {
+        let mut take = |need, wanted: f64| {
+            if wanted == 0.0 {
                 return (1.0, 1);
             }
-            let wanted = people * per_day * DAY;
             let (got, kinds) = self.stores.take(catalogue, need, wanted);
             (got / wanted, kinds)
         };
-        let (ration, kinds) = take(Need::Food, eaters, FOOD_PER_DAY);
-        let drinks = take(Need::Drink, drinkers, DRINKS_PER_DAY).0;
-        let clothes = take(Need::Clothing, people, CLOTHES_PER_DAY).0;
+        let (ration, kinds) = take(Need::Food, food);
+        self.meal = Meal { ration, kinds };
+        let drinks = take(Need::Drink, drink).0;
+        let clothes = take(Need::Clothing, cloth).0;
         let mut shared = Satisfaction::default()
             .with(Need::Food, table(ration, kinds))
             .with(Need::Drink, WATER + (1.0 - WATER) * drinks)
@@ -84,7 +113,7 @@ impl Domain {
             .with(Need::Care, home.care)
             .with(Need::Leisure, home.leisure);
         if home.cold {
-            shared.set(Need::Warmth, take(Need::Warmth, people, WOOD_PER_DAY).0);
+            shared.set(Need::Warmth, take(Need::Warmth, wood).0);
         }
 
         // The best beds first, to the notables; the others share the rest.
@@ -101,7 +130,7 @@ impl Domain {
             }
             comfort / f64::from(count.max(1))
         };
-        let mut feel = |one: &mut Dweller, comfort: f64| {
+        let feel = |one: &mut Dweller, comfort: f64| {
             one.satisfaction = shared.with(Need::Housing, comfort);
             if one.character.thirst() == 0.0 {
                 one.satisfaction.set(Need::Drink, 1.0);

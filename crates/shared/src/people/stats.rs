@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 use super::settings::*;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Stat {
     Vigor,
     Dexterity,

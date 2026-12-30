@@ -48,25 +48,40 @@ impl StressLevel {
     }
 }
 
-/// Nothing above 50, 30 % slower at 25, 60 % slower at 0.
-fn mood_speed(happiness: f64) -> f64 {
-    if happiness >= 50.0 {
-        1.0
-    } else if happiness >= 25.0 {
-        0.7 + 0.3 * (happiness - 25.0) / 25.0
-    } else {
-        0.4 + 0.3 * happiness / 25.0
-    }
-}
-
 impl Condition {
     /// Happy and rested.
     pub const FINE: Self = Self { happiness: 100.0, fatigue: 0.0, stress: 0.0, resting: false };
 
+    /// Nothing above 50, 30 % slower at 25, 60 % slower at 0.
+    pub(super) fn mood_speed(&self) -> f64 {
+        match self.happiness {
+            h if h >= 50.0 => 1.0,
+            h if h >= 25.0 => 0.7 + 0.3 * (h - 25.0) / 25.0,
+            h => 0.4 + 0.3 * h / 25.0,
+        }
+    }
+
+    pub(super) fn tired_speed(&self) -> f64 {
+        if self.fatigue > EXHAUSTED.0 { EXHAUSTED.1 } else { 1.0 }
+    }
+
+    /// How much more the unhappy suffer from work.
+    pub(super) fn mood_stress(&self) -> f64 {
+        match self.happiness {
+            h if h < 25.0 => 1.6,
+            h if h < 50.0 => 1.25,
+            _ => 1.0,
+        }
+    }
+
     /// What is left of someone's speed at work: the worst of mood and stress, never both.
     pub fn speed(&self) -> f64 {
-        let tired = if self.fatigue > EXHAUSTED.0 { EXHAUSTED.1 } else { 1.0 };
-        mood_speed(self.happiness).min(StressLevel::of(self.stress).speed()) * tired
+        self.mood_speed().min(StressLevel::of(self.stress).speed()) * self.tired_speed()
+    }
+
+    /// Chance of refusing an order given at once.
+    pub fn refusal(&self, character: Character) -> f64 {
+        StressLevel::of(self.stress).refusal(character)
     }
 
     /// Whether they stop by themselves, or are not rested yet.
@@ -85,12 +100,7 @@ impl Condition {
         if works {
             let tiring = TIRING * around.character.tiring();
             self.fatigue += hours * tiring * (1.5 - f64::from(now.vigor) / 20.0);
-            let mood = match self.happiness {
-                h if h < 25.0 => 1.6,
-                h if h < 50.0 => 1.25,
-                _ => 1.0,
-            };
-            change = STRESSING * burden(now, around) * mood;
+            change = STRESSING * burden(now, around) * self.mood_stress();
         } else {
             self.fatigue -= hours * recovery(now, around);
             change = -calming(self.happiness, now, around);
@@ -115,6 +125,19 @@ impl Condition {
     }
 }
 
+/// Hours of work in a day of someone left alone: they stop when tired, and start again rested.
+pub fn hours_a_day(happiness: f64, now: &Stats, around: &Surroundings) -> f64 {
+    const DAYS: u32 = 60;
+    let mut one = Condition { happiness, ..Condition::FINE };
+    let mut worked = 0;
+    for _ in 0..DAYS * 24 {
+        one.resting = one.needs_rest();
+        one.pass(1.0, !one.resting, now, around);
+        worked += u32::from(!one.resting);
+    }
+    f64::from(worked) / f64::from(DAYS)
+}
+
 /// Will protects.
 fn burden(now: &Stats, around: &Surroundings) -> f64 {
     (1.5 - f64::from(now.will) / 20.0) * around.burden()
@@ -125,6 +148,9 @@ fn recovery(now: &Stats, around: &Surroundings) -> f64 {
 }
 
 fn calming(happiness: f64, now: &Stats, around: &Surroundings) -> f64 {
-    let places = if around.soothed { 1.5 } else { 1.0 };
-    CALMING * (0.75 + f64::from(now.will) / 40.0) * (0.5 + happiness / 100.0) * places * around.rest()
+    CALMING
+        * (0.75 + f64::from(now.will) / 40.0)
+        * (0.5 + happiness / 100.0)
+        * around.places()
+        * around.rest()
 }

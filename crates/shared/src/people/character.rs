@@ -1,7 +1,9 @@
+use serde::{Deserialize, Serialize};
+
 use super::settings::*;
 use super::{Need, Stats};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Trait {
     // Of birth.
     Brave,
@@ -93,8 +95,11 @@ impl Trait {
     }
 
     pub fn from_slug(slug: &str) -> Option<Self> {
-        let all = Self::OF_BIRTH.iter().chain(&Self::AFFLICTIONS).chain(&Self::VIRTUES);
-        all.copied().find(|one| one.slug() == slug)
+        Self::all().find(|one| one.slug() == slug)
+    }
+
+    pub fn all() -> impl Iterator<Item = Self> {
+        Self::OF_BIRTH.into_iter().chain(Self::AFFLICTIONS).chain(Self::VIRTUES)
     }
 
     pub fn is_affliction(self) -> bool {
@@ -116,7 +121,7 @@ impl Trait {
 }
 
 /// What the table `units.traits` says of a trait.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct TraitRule {
     pub id: i16,
     pub kind: Trait,
@@ -158,25 +163,37 @@ impl Character {
         Trait::AFFLICTIONS.iter().filter(|one| self.has(**one)).count()
     }
 
-    /// The product of the factors of the traits they have.
-    fn factor<const N: usize>(self, factors: [(Trait, f64); N]) -> f64 {
-        factors.iter().filter(|(one, _)| self.has(*one)).map(|(_, factor)| factor).product()
+    /// Among these, the traits they have.
+    fn own<const N: usize>(self, values: [(Trait, f64); N]) -> impl Iterator<Item = (Trait, f64)> {
+        values.into_iter().filter(move |(one, _)| self.has(*one))
     }
 
-    /// `team`: whether others work with them.
-    pub fn work_speed(self, team: bool) -> f64 {
-        let alone = self.factor([
+    /// The product of the factors of the traits they have.
+    fn factor<const N: usize>(self, factors: [(Trait, f64); N]) -> f64 {
+        self.own(factors).map(|(_, factor)| factor).product()
+    }
+
+    /// Factors of speed at work. `team`: whether others work with them.
+    pub(super) fn speeds(self, team: bool) -> impl Iterator<Item = (Trait, f64)> {
+        self.own([
             (Trait::Lazy, LAZY_SPEED),
             (Trait::Meticulous, METICULOUS_SPEED),
             (Trait::Drunkenness, DRUNK_SPEED),
-        ]);
-        if team { alone * self.factor([(Trait::Distrust, DISTRUST_SPEED)]) } else { alone }
+            (Trait::Distrust, if team { DISTRUST_SPEED } else { 1.0 }),
+        ])
+    }
+
+    pub fn work_speed(self, team: bool) -> f64 {
+        self.speeds(team).map(|(_, factor)| factor).product()
     }
 
     /// Points of quality more.
+    pub(super) fn qualities(self) -> impl Iterator<Item = (Trait, f64)> {
+        self.own([(Trait::Meticulous, METICULOUS_QUALITY), (Trait::Obsession, OBSESSED_QUALITY)])
+    }
+
     pub fn quality(self) -> f64 {
-        let points = [(Trait::Meticulous, METICULOUS_QUALITY), (Trait::Obsession, OBSESSED_QUALITY)];
-        points.iter().filter(|(one, _)| self.has(*one)).map(|(_, points)| points).sum()
+        self.qualities().map(|(_, points)| points).sum()
     }
 
     /// `outside`: the skill is not one of their trade.
@@ -206,10 +223,13 @@ impl Character {
     }
 
     /// Points of happiness, before what an empty belly allows. `kinds`: of food on the table.
+    pub(super) fn moods(self, kinds: usize) -> impl Iterator<Item = (Trait, f64)> {
+        let feast = if kinds >= VARIED_TABLE { FEAST } else { 0.0 };
+        self.own([(Trait::Glutton, feast), (Trait::Melancholy, -GLOOM)])
+    }
+
     pub fn happiness(self, kinds: usize) -> f64 {
-        let feast = self.has(Trait::Glutton) && kinds >= VARIED_TABLE;
-        let gloom = self.has(Trait::Melancholy);
-        (if feast { FEAST } else { 0.0 }) - (if gloom { GLOOM } else { 0.0 })
+        self.moods(kinds).map(|(_, points)| points).sum()
     }
 
     /// Whether the obsessed go on working when they should rest.
@@ -238,14 +258,22 @@ pub struct Surroundings {
 
 impl Surroundings {
     /// How much faster they recover from everything.
-    pub(super) fn rest(&self) -> f64 {
+    pub(super) fn rests(&self) -> impl Iterator<Item = (Trait, f64)> {
         let company = match self.others {
             0 => ALONE_REST,
             others if others >= CROWD => CROWDED_REST,
             _ => 1.0,
         };
-        let solitary = if self.character.has(Trait::Solitary) { company } else { 1.0 };
-        solitary * self.character.factor([(Trait::Insomnia, INSOMNIA)])
+        self.character.own([(Trait::Solitary, company), (Trait::Insomnia, INSOMNIA)])
+    }
+
+    pub(super) fn rest(&self) -> f64 {
+        self.rests().map(|(_, factor)| factor).product()
+    }
+
+    /// How much faster stress falls near a tavern, a temple or baths.
+    pub(super) fn places(&self) -> f64 {
+        if self.soothed { SOOTHING } else { 1.0 }
     }
 
     pub(super) fn recovery(&self) -> f64 {
@@ -253,10 +281,17 @@ impl Surroundings {
     }
 
     /// How much of the stress they receive.
-    pub(super) fn burden(&self) -> f64 {
+    pub(super) fn burdens(&self) -> impl Iterator<Item = (Trait, f64)> {
         let homesick = if self.away { HOMESICK } else { 1.0 };
-        self.character.factor([(Trait::Hardened, HARDENED), (Trait::Homesick, homesick)])
-            * if self.wrath { WRATH_AROUND } else { 1.0 }
+        self.character.own([(Trait::Hardened, HARDENED), (Trait::Homesick, homesick)])
+    }
+
+    pub(super) fn wrath_burden(&self) -> f64 {
+        if self.wrath { WRATH_AROUND } else { 1.0 }
+    }
+
+    pub(super) fn burden(&self) -> f64 {
+        self.burdens().map(|(_, factor)| factor).product::<f64>() * self.wrath_burden()
     }
 }
 

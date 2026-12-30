@@ -3,10 +3,11 @@
 use shared::people::{
     Causes, Home, Need, Stats, TraitRule, breaking, cure_days, mark_of_crisis, settings,
 };
+use shared::protocol::people::LifeEvent;
 use sqlx::{PgConnection, Row};
 
 use super::PopulationSystem;
-use crate::database::tables::{LifeEvent, Worker, give_traits, load_workers, remember};
+use crate::database::tables::{Worker, give_traits, load_workers, remember};
 
 /// The language of the messages.
 const FRENCH: i16 = 1;

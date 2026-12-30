@@ -111,6 +111,39 @@ pub fn learn(
     }
 }
 
+/// Real days until each of these levels, practising so many hours a day. Nothing for a level out
+/// of reach, or further than a life at work.
+pub fn days_to<const N: usize>(
+    catalogue: &Catalogue,
+    known: &Hours,
+    skill: &Skill,
+    learner: &Learner,
+    age: f64,
+    hours_a_day: f64,
+    master: Option<Master>,
+    levels: [f64; N],
+) -> [Option<f64>; N] {
+    let mut known = known.clone();
+    let reached = |known: &Hours| {
+        let now = level(known.get(&skill.id).copied().unwrap_or(0.0));
+        levels.map(|wanted| now >= wanted - 1e-9)
+    };
+    let top = cap(skill, &learner.birth);
+    let mut days = reached(&known).map(|there| there.then_some(0.0));
+    for day in 1..=(WORKING_YEARS * DAYS_PER_YEAR) as i32 {
+        if levels.iter().zip(&days).all(|(wanted, found)| found.is_some() || *wanted > top) {
+            break;
+        }
+        let day = f64::from(day);
+        let learner = Learner { now: learner.birth.at_age(age + day / DAYS_PER_YEAR), ..*learner };
+        learn(catalogue, &mut known, skill, hours_a_day, &learner, master);
+        for (found, there) in days.iter_mut().zip(reached(&known)) {
+            *found = found.or(there.then_some(day));
+        }
+    }
+    days
+}
+
 /// The skills that an hour of this one keeps from being forgotten.
 pub fn kept_alive(catalogue: &Catalogue, skill: &Skill) -> Vec<i16> {
     let strong = catalogue.links(skill.id).iter().filter(|(_, link)| *link == Link::Strong);

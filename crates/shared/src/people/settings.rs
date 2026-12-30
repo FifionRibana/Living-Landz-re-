@@ -32,6 +32,9 @@ pub const DEXTERITY_DECLINE: (f64, f64) = (40.0, 6.0);
 /// The age that gives one point of mind.
 pub const WISE_AGE: f64 = 50.0;
 
+/// Years of practice looked at for the promise of a level.
+pub const WORKING_YEARS: f64 = 40.0;
+
 /// Level of the basic gestures of any adult, then of a settler.
 pub const BASIC_LEVEL: f64 = 2.0;
 pub const SETTLER_BASIC_LEVEL: f64 = 4.0;
@@ -50,6 +53,8 @@ pub const TEACHING_SPEED: f64 = 0.8;
 
 /// Nobody works slower than this.
 pub const SLOWEST: f64 = 0.25;
+/// Causes given with a number.
+pub const CAUSES_TOLD: usize = 3;
 /// Quality of an ordinary tool or material, from 0 to 100.
 pub const ORDINARY_QUALITY: f64 = 50.0;
 
@@ -62,6 +67,8 @@ pub const TIRING: f64 = 5.0;
 pub const RECOVERY: f64 = 8.0;
 pub const STRESSING: f64 = 0.35;
 pub const CALMING: f64 = 0.60;
+/// How much faster stress falls near a tavern, a temple or baths.
+pub const SOOTHING: f64 = 1.5;
 /// People stop by themselves from this fatigue or this stress, and start again under the others.
 pub const REST_FROM: (f64, f64) = (70.0, 60.0);
 pub const REST_UNTIL: (f64, f64) = (10.0, 40.0);
@@ -138,6 +145,11 @@ pub const CATCH_UP_DAYS: f64 = 30.0;
 
 // ---------- Not in the reference: to be confirmed ----------
 
+/// Under this satisfaction, the player is told that someone lacks something.
+pub const LACKING: f64 = 0.5;
+/// The steps of a trade: apprentice from the first day, then these.
+pub const COMPANION: f64 = 10.0;
+pub const MASTER: f64 = 15.0;
 /// Drinks that someone uses in a day, and what water alone gives of the need.
 pub const DRINKS_PER_DAY: f64 = 1.0;
 pub const WATER: f64 = 0.5;

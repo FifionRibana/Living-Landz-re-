@@ -114,7 +114,7 @@ impl UnitsTable {
                 .await
                 .map_err(|e| format!("Failed to give traits: {}", e))?;
         }
-        super::remember(&mut tx, unit_id as u64, super::LifeEvent::Arrival)
+        super::remember(&mut tx, unit_id as u64, shared::protocol::people::LifeEvent::Arrival)
             .await
             .map_err(|e| format!("Failed to remember an arrival: {}", e))?;
         super::start_trade(&mut tx, unit_id as u64, profession)
@@ -683,6 +683,23 @@ impl UnitsTable {
         .fetch_one(&self.pool)
         .await;
         found.unwrap_or(false)
+    }
+
+    /// The lord of a player and the people of the domain.
+    pub async fn ids_of(&self, player_id: u64) -> Result<Vec<u64>, String> {
+        let ids: Vec<i64> = sqlx::query_scalar(
+            "SELECT id FROM units.units WHERE player_id = $1
+             UNION
+             SELECT om.unit_id FROM organizations.members om
+             JOIN organizations.organizations o ON o.id = om.organization_id
+             JOIN units.units lord ON lord.id = o.leader_unit_id
+             WHERE lord.player_id = $1 AND lord.is_lord",
+        )
+        .bind(player_id as i64)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|e| format!("Failed to load the people of a player: {e}"))?;
+        Ok(ids.into_iter().map(|id| id as u64).collect())
     }
 
     pub async fn ids_on_cell(&self, cell: &GridCell) -> Result<Vec<u64>, String> {

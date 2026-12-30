@@ -67,6 +67,7 @@ pub fn build_game_data_payload(game_state: &GameState, dev_config: &DevConfig) -
             result_item_id: hy.result_item_id,
             base_quantity: hy.base_quantity,
             required_profession_id: hy.required_profession_id,
+            skill_id: hy.skill_id,
             duration_seconds: hy.duration_seconds,
         })
         .collect();
@@ -89,6 +90,7 @@ pub fn build_game_data_payload(game_state: &GameState, dev_config: &DevConfig) -
         construction_costs,
         harvest_yields,
         tree_species: game_state.tree_species.clone(),
+        people: game_state.people.clone(),
         translations,
         dev_mode: dev_config.dev_mode,
         speed_factor: dev_config.speed_factor(),

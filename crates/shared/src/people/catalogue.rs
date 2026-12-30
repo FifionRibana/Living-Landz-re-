@@ -1,10 +1,12 @@
 use std::collections::HashMap;
 
+use serde::{Deserialize, Serialize};
+
 use super::{Good, NeedRule, Stat, Trait, TraitRule};
 use super::settings::*;
 
 /// A skill, or a basic gesture when it has no family. The table `units.skills` says which exist.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Skill {
     pub id: i16,
     pub slug: String,
@@ -15,7 +17,7 @@ pub struct Skill {
     pub base: Option<i16>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Link {
     Strong,
     Medium,
@@ -42,14 +44,14 @@ impl Link {
 }
 
 /// The skills of a trade.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Trade {
     pub main: Option<i16>,
     pub second: Option<i16>,
 }
 
 /// The skills, their links and the trades, as the database gives them.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Catalogue {
     pub skills: HashMap<i16, Skill>,
     links: HashMap<i16, Vec<(i16, Link)>>,

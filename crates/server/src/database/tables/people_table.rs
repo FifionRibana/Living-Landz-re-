@@ -4,6 +4,7 @@ use shared::people::{
     Catalogue, Condition, Hours, Learner, Master, Skill, Stats, Surroundings, Trait,
     forget, kept_alive, knowledge, learn, level, settings, with_basics,
 };
+use shared::protocol::people::{LifeEvent, Memory};
 use shared::{ActionTypeEnum, ProfessionEnum};
 use serde_json::json;
 use sqlx::postgres::PgRow;
@@ -292,18 +293,7 @@ pub async fn start_trade(
     Ok(())
 }
 
-/// What someone will remember. Never modified afterwards.
-#[derive(Debug, Clone, Copy)]
-pub enum LifeEvent {
-    Arrival,
-    Trade(ProfessionEnum),
-    /// The first exceptional object. Quality from 0 to 100.
-    Masterpiece { item: i32, quality: f64 },
-    /// An affliction or a virtue.
-    Crisis(Trait),
-    Cured(Trait),
-}
-
+/// Keep an event of someone's life. Never modified afterwards.
 pub async fn remember(
     db: &mut PgConnection,
     unit_id: u64,
@@ -325,6 +315,41 @@ pub async fn remember(
         .execute(db)
         .await?;
     Ok(())
+}
+
+/// What these people remember, the most recent first, up to `most` events each.
+pub async fn load_stories(
+    db: &mut PgConnection,
+    ids: &[u64],
+    most: i64,
+) -> Result<Vec<(u64, Memory)>, sqlx::Error> {
+    let events: Vec<(i64, i64, String, Option<i16>, Option<i32>, Option<f64>, Option<String>)> =
+        sqlx::query_as(
+            "SELECT u.id, extract(epoch FROM e.at)::bigint, e.kind,
+                    (e.data->>'profession_id')::smallint, (e.data->>'item_id')::int,
+                    (e.data->>'quality')::float8, e.data->>'trait'
+             FROM unnest($1::bigint[]) AS u(id) CROSS JOIN LATERAL (
+                 SELECT * FROM units.life_events WHERE unit_id = u.id
+                 ORDER BY at DESC, id DESC LIMIT $2) e",
+        )
+        .bind(ids.iter().map(|&id| id as i64).collect::<Vec<_>>())
+        .bind(most)
+        .fetch_all(db)
+        .await?;
+    let read = |(unit, at, kind, trade, item, quality, mark): (_, _, String, _, _, _, Option<String>)| {
+        let mark = mark.and_then(|slug| Trait::from_slug(&slug));
+        let event = match kind.as_str() {
+            "arrival" => LifeEvent::Arrival,
+            "trade" => LifeEvent::Trade(ProfessionEnum::from_id(trade?)?),
+            "masterpiece" => LifeEvent::Masterpiece { item: item?, quality: quality? },
+            "crisis" => LifeEvent::Crisis(mark?),
+            "cured" => LifeEvent::Cured(mark?),
+            _ => return None,
+        };
+        let (unit, at): (i64, i64) = (unit, at);
+        Some((unit as u64, Memory { at: at as u64, event }))
+    };
+    Ok(events.into_iter().filter_map(read).collect())
 }
 
 pub async fn give_traits(

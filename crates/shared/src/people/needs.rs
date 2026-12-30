@@ -1,9 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use serde::{Deserialize, Serialize};
+
 use super::Catalogue;
 use super::settings::*;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Need {
     Food,
     Drink,
@@ -43,7 +45,7 @@ impl Need {
 }
 
 /// What the table `units.needs` says of a need.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct NeedRule {
     pub id: i16,
     pub need: Need,
@@ -53,7 +55,7 @@ pub struct NeedRule {
 }
 
 /// What an item brings to a need.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Good {
     pub item: i32,
     pub need: Need,
@@ -156,6 +158,15 @@ pub struct Stores {
 }
 
 impl Stores {
+    /// All the parts there are for a need.
+    pub fn parts(&self, catalogue: &Catalogue, need: Need) -> f64 {
+        let whole = catalogue.goods.iter().filter(|good| good.need == need).map(|good| {
+            good.parts * self.items.get(&good.item).copied().unwrap_or(0) as f64
+        });
+        let started = self.started.iter().filter(|((of, _), _)| *of == need);
+        whole.sum::<f64>() + started.map(|(_, parts)| parts).sum::<f64>()
+    }
+
     /// Use up to `wanted` parts for a need, as evenly as possible between the groups. Gives what
     /// was there and from how many groups.
     pub fn take(&mut self, catalogue: &Catalogue, need: Need, wanted: f64) -> (f64, usize) {

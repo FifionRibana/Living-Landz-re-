@@ -6,6 +6,7 @@ use crate::protocol::{
         ExplorationChannel, ReliableGameChannel,
     },
     components::{LordPosition, OwnedByPlayer},
+    people::{ForecastMsg, PeopleMsg, RequestForecastMsg, RequestPeopleMsg},
     messages::{
         ActionBuildBuildingMsg, ActionBuildRoadMsg, ActionCompletedMsg, ActionCraftResourceMsg,
         ActionErrorMsg, OrderQuestionMsg, UnitsGoneMsg, ActionExploreMsg, ActionHarvestResourceMsg, ActionMoveUnitMsg,
@@ -97,12 +98,20 @@ impl Plugin for ProtocolPlugin {
             .add_direction(NetworkDirection::ServerToClient);
 
         // Client → Server requests (#137 Step 2)
+        app.register_message::<RequestPeopleMsg>()
+            .add_direction(NetworkDirection::ClientToServer);
+        app.register_message::<RequestForecastMsg>()
+            .add_direction(NetworkDirection::ClientToServer);
         app.register_message::<RequestInventoryMsg>()
             .add_direction(NetworkDirection::ClientToServer);
         app.register_message::<RequestOrganizationAtCellMsg>()
             .add_direction(NetworkDirection::ClientToServer);
 
         // Server → Client events (#137 Step 2)
+        app.register_message::<PeopleMsg>()
+            .add_direction(NetworkDirection::ServerToClient);
+        app.register_message::<ForecastMsg>()
+            .add_direction(NetworkDirection::ServerToClient);
         app.register_message::<InventoryDataMsg>()
             .add_direction(NetworkDirection::ServerToClient);
         app.register_message::<InventoryUpdateMsg>()

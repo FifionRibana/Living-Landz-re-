@@ -8,18 +8,20 @@ use std::collections::HashSet;
 
 use shared::grid::GridCell;
 use shared::people::{
-    Character, Master, Skill, StressLevel, Trait, settings, work_quality, work_speed,
+    Character, Master, Skill, StressLevel, Trait, settings, speed_at_work, work_quality,
 };
+use shared::protocol::people::LifeEvent;
+pub use shared::protocol::people::WorkOrder as Order;
 use shared::{
     ActionBaseData, ActionData, ActionSpecificTypeEnum, ActionStatusEnum, ActionTypeEnum,
     CraftResourceAction, HarvestResourceAction, HarvestYield, Manner, ProfessionEnum, Recipe,
-    ResourceSpecificTypeEnum, SpecificAction, TerrainChunkId, TrainUnitAction,
+    SpecificAction, TerrainChunkId, TrainUnitAction,
     trainable_professions,
 };
 
 use crate::action_processor::{ActionInfo, ActionProcessor};
 use crate::database::tables::{
-    LifeEvent, Worker, consume_items, create_items, feel, load_workers, practise, remember,
+    Worker, consume_items, create_items, feel, load_workers, practise, remember,
 };
 use crate::networking::server::bridge::BridgeEvent;
 use crate::units::PortraitGenerator;
@@ -27,13 +29,6 @@ use crate::units::PortraitGenerator;
 /// The language of the messages.
 const FRENCH: i16 = 1;
 const MS_PER_HOUR: f64 = 3_600_000.0;
-
-#[derive(Debug, Clone, Copy)]
-pub enum Order {
-    Craft { recipe: i32, quantity: u32 },
-    Harvest(ResourceSpecificTypeEnum),
-    Train(ProfessionEnum),
-}
 
 /// Where an order is carried out, and for whom.
 #[derive(Debug, Clone, Copy)]
@@ -62,7 +57,7 @@ fn best_at<'a>(workers: &'a [Worker], skill: &Skill) -> Option<&'a Worker> {
 }
 
 /// What the most skilled knows.
-fn best_of(workers: &[Worker], skill: &Skill) -> f64 {
+pub(crate) fn best_of(workers: &[Worker], skill: &Skill) -> f64 {
     best_at(workers, skill).map_or(0.0, |worker| worker.knowledge(skill))
 }
 
@@ -71,12 +66,11 @@ fn character_of(worker: Option<&Worker>) -> Character {
 }
 
 /// How fast they go together: 1 = one craftsman of level 7.
-fn speed_of(workers: &[Worker], skill: &Skill) -> f64 {
-    let speed = |worker: &Worker| {
-        let alone = work_speed(worker.knowledge(skill), settings::ORDINARY_QUALITY, &worker.condition);
-        let teaching = if worker.teaches { settings::TEACHING_SPEED } else { 1.0 };
-        let character = worker.around.character.work_speed(workers.len() > 1);
-        (alone * teaching * character).max(settings::SLOWEST)
+pub(crate) fn speed_of(workers: &[Worker], skill: &Skill) -> f64 {
+    let speed = |one: &Worker| {
+        let (level, tool) = (one.knowledge(skill), settings::ORDINARY_QUALITY);
+        let (character, team) = (one.around.character, workers.len() > 1);
+        speed_at_work(level, tool, &one.condition, character, team, one.teaches)
     };
     workers.iter().map(speed).sum()
 }
@@ -101,7 +95,7 @@ fn shown(level: f64) -> String {
     format!("{:.1}", (level * 10.0).floor() / 10.0).replace('.', ",")
 }
 
-fn failed(error: impl std::fmt::Display) -> String {
+pub(crate) fn failed(error: impl std::fmt::Display) -> String {
     tracing::error!("Work: {error}");
     "Erreur du serveur".into()
 }
@@ -140,9 +134,7 @@ impl ActionProcessor {
             }
             Manner::Ask | Manner::AfterRest => {}
             Manner::Now => {
-                let refusal = |one: &Worker| {
-                    StressLevel::of(one.condition.stress).refusal(one.around.character)
-                };
+                let refusal = |one: &Worker| one.condition.refusal(one.around.character);
                 let refusing: Vec<String> = plan
                     .workers
                     .iter()
@@ -257,7 +249,7 @@ impl ActionProcessor {
     // ---------- Rest ----------
 
     /// Count what their hours, at work or not, did to these people.
-    async fn feel(&self, unit_ids: &[u64]) -> Result<(), String> {
+    pub(crate) async fn feel(&self, unit_ids: &[u64]) -> Result<(), String> {
         let mut db = self.db_tables.pool.begin().await.map_err(failed)?;
         feel(&mut db, unit_ids, self.dev_config.speed_factor()).await.map_err(failed)?;
         db.commit().await.map_err(failed)
@@ -458,11 +450,11 @@ impl ActionProcessor {
         }
     }
 
-    fn recipe(&self, id: i32) -> Result<&Recipe, String> {
+    pub(crate) fn recipe(&self, id: i32) -> Result<&Recipe, String> {
         self.game_state.get_recipe(id).ok_or_else(|| "Recette inconnue".into())
     }
 
-    fn skill(&self, id: Option<i16>) -> Result<&Skill, String> {
+    pub(crate) fn skill(&self, id: Option<i16>) -> Result<&Skill, String> {
         id.and_then(|id| self.game_state.people.skills.get(&id))
             .ok_or_else(|| "Aucune compétence ne correspond à ce travail".into())
     }
@@ -779,7 +771,7 @@ impl ActionProcessor {
     // ---------- Learning a trade ----------
 
     /// The best person of the domain on the same cell who is far enough ahead.
-    async fn find_master(
+    pub(crate) async fn find_master(
         &self,
         post: Post,
         pupil: &Worker,
@@ -871,7 +863,7 @@ impl ActionProcessor {
 }
 
 /// What nature gives counts as the material; no level is needed to pick it. From 0 to 1.
-fn harvest_quality(found: &HarvestYield, best: f64, character: Character) -> f64 {
+pub(crate) fn harvest_quality(found: &HarvestYield, best: f64, character: Character) -> f64 {
     let material = 50.0 * f64::from(found.quality_min + found.quality_max);
     work_quality(best, 0.0, material, character).unwrap_or_default() / 100.0
 }

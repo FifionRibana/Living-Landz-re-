@@ -2,7 +2,7 @@
 //! counted by the hours gone by, so a stop of the server is made up for.
 
 use shared::people::{
-    Domain, Dweller, Home, NeedRule, Satisfaction, Trait, lacks, settings,
+    Catalogue, Domain, Dweller, Home, NeedRule, Satisfaction, Trait, lacks, settings,
 };
 use shared::{BuildingTypeEnum, OrganizationType, ProfessionEnum};
 use sqlx::{PgConnection, Row};
@@ -114,9 +114,7 @@ impl PopulationSystem {
         let catalogue = &self.game_state.people;
         let mut tx = self.db_tables.pool.begin().await?;
         let row = sqlx::query(
-            "SELECT population, organization_type_id, population_happiness,
-                    population_unhappy_days, extract(month FROM now())::int AS month,
-                    (extract(epoch FROM now() - lived_until) / 3600)::float8 AS hours
+            "SELECT (extract(epoch FROM now() - lived_until) / 3600)::float8 AS hours
              FROM organizations.organizations WHERE id = $1 FOR UPDATE",
         )
         .bind(domain)
@@ -128,72 +126,12 @@ impl PopulationSystem {
         }
         let hours = gone_by.min(settings::CATCH_UP_DAYS * 24.0) as u32;
 
-        let buildings: Vec<(i32, i64)> = sqlx::query_as(
-            "SELECT b.building_type_id, count(*) FROM buildings.buildings_base b
-             JOIN organizations.territory_cells t ON t.cell_q = b.cell_q AND t.cell_r = b.cell_r
-             WHERE t.organization_id = $1 AND b.is_built GROUP BY 1",
-        )
-        .bind(domain)
-        .fetch_all(&mut *tx)
-        .await?;
-        let buildings: Vec<_> = buildings
-            .into_iter()
-            .filter_map(|(kind, count)| Some((BuildingTypeEnum::from_id(kind as i16)?, count)))
-            .collect();
-        let rank = row.get::<i16, _>("organization_type_id") - OrganizationType::Hamlet.to_id();
-        let (home, soothed) = home(rank, row.get::<i32, _>("month") as u32, &buildings);
-
-        let people = sqlx::query(
-            "SELECT u.id, u.first_name || ' ' || u.last_name AS name, u.id = $2 AS lord,
-                    u.profession_id = $3 AS settler, d.happiness, d.unhappy_days,
-                    ARRAY(SELECT t.slug FROM units.unit_traits k
-                          JOIN units.traits t ON t.id = k.trait_id
-                          WHERE k.unit_id = u.id) AS traits,
-                    count(*) OVER (PARTITION BY u.working_on_action_id) > 1
-                        AND u.working_on_action_id IS NOT NULL AS in_company
-             FROM units.units u JOIN units.unit_derived_stats d ON d.unit_id = u.id
-             WHERE u.id = $2 OR u.id IN (
-                 SELECT unit_id FROM organizations.members WHERE organization_id = $1)
-             ORDER BY u.id",
-        )
-        .bind(domain)
-        .bind(lord as i64)
-        .bind(ProfessionEnum::Settler.to_id())
-        .fetch_all(&mut *tx)
-        .await?;
-        let ids: Vec<i64> = people.iter().map(|one| one.get("id")).collect();
-        let notables: Vec<Dweller> = people
-            .iter()
-            .map(|one| Dweller {
-                happiness: one.get("happiness"),
-                unhappy_days: one.get("unhappy_days"),
-                settler: one.get("settler"),
-                character: one
-                    .get::<Vec<String>, _>("traits")
-                    .iter()
-                    .filter_map(|slug| Trait::from_slug(slug))
-                    .collect(),
-                in_company: one.get("in_company"),
-                lord: one.get("lord"),
-                ..Default::default()
-            })
-            .collect();
-
-        // The notables are among the inhabitants, the lord is not.
-        let population: i32 = row.get("population");
+        let OpenDomain { domain: mut lived, population, soothed, people } =
+            open_domain(&mut tx, catalogue, domain, lord).await?;
+        let ids: Vec<i64> = people.iter().map(|one| one.0).collect();
+        let (notables, anonymous, rank) =
+            (lived.notables.clone(), lived.inhabitants, lived.home.rank);
         let known = notables.iter().filter(|one| !one.lord).count() as i32;
-        let anonymous = (population - known).max(0);
-        let mut lived = Domain {
-            home,
-            stores: open_stores(&mut tx, catalogue, domain, lord).await?,
-            notables: notables.clone(),
-            crowd: Dweller {
-                happiness: row.get("population_happiness"),
-                unhappy_days: row.get("population_unhappy_days"),
-                ..Default::default()
-            },
-            inhabitants: anonymous,
-        };
         let crowd_before = lived.crowd.unhappy_days;
         lived.live(catalogue, hours, rand::random::<f64>);
 
@@ -236,10 +174,9 @@ impl PopulationSystem {
             names.take(3).map(|name| name.to_lowercase()).collect::<Vec<_>>().join(", ")
         };
         let mut leaving: Vec<(String, String)> = Vec::new();
-        for ((one, before), now) in people.iter().zip(&notables).zip(&lived.notables) {
-            let name: String = one.get("name");
+        for (((id, name), before), now) in people.into_iter().zip(&notables).zip(&lived.notables) {
             if now.gone {
-                news.gone.push((one.get::<i64, _>("id") as u64, name));
+                news.gone.push((id as u64, name));
             } else if !now.lord && known > settings::LAST_ONES
                 && warned(before.unhappy_days, now.unhappy_days)
             {
@@ -267,6 +204,99 @@ impl PopulationSystem {
         tracing::debug!("Domain {domain} lived {hours} h, happiness {:.0}", lived.crowd.happiness);
         Ok(Some(news))
     }
+}
+
+/// A domain as the database keeps it, about to live.
+pub(crate) struct OpenDomain {
+    pub domain: Domain,
+    pub population: i32,
+    /// A tavern, a temple or baths are at hand.
+    pub soothed: bool,
+    /// Number and name of the notables, in the order of the domain.
+    pub people: Vec<(i64, String)>,
+}
+
+pub(crate) async fn open_domain(
+    db: &mut PgConnection,
+    catalogue: &Catalogue,
+    domain: i64,
+    lord: u64,
+) -> Result<OpenDomain, sqlx::Error> {
+    let row = sqlx::query(
+        "SELECT population, organization_type_id, population_happiness,
+                population_unhappy_days, extract(month FROM now())::int AS month
+         FROM organizations.organizations WHERE id = $1",
+    )
+    .bind(domain)
+    .fetch_one(&mut *db)
+    .await?;
+    let buildings: Vec<(i32, i64)> = sqlx::query_as(
+        "SELECT b.building_type_id, count(*) FROM buildings.buildings_base b
+         JOIN organizations.territory_cells t ON t.cell_q = b.cell_q AND t.cell_r = b.cell_r
+         WHERE t.organization_id = $1 AND b.is_built GROUP BY 1",
+    )
+    .bind(domain)
+    .fetch_all(&mut *db)
+    .await?;
+    let buildings: Vec<_> = buildings
+        .into_iter()
+        .filter_map(|(kind, count)| Some((BuildingTypeEnum::from_id(kind as i16)?, count)))
+        .collect();
+    let rank = row.get::<i16, _>("organization_type_id") - OrganizationType::Hamlet.to_id();
+    let (home, soothed) = home(rank, row.get::<i32, _>("month") as u32, &buildings);
+
+    let people = sqlx::query(
+        "SELECT u.id, u.first_name || ' ' || u.last_name AS name, u.id = $2 AS lord,
+                u.profession_id = $3 AS settler, d.happiness, d.unhappy_days,
+                ARRAY(SELECT t.slug FROM units.unit_traits k
+                      JOIN units.traits t ON t.id = k.trait_id
+                      WHERE k.unit_id = u.id) AS traits,
+                count(*) OVER (PARTITION BY u.working_on_action_id) > 1
+                    AND u.working_on_action_id IS NOT NULL AS in_company
+         FROM units.units u JOIN units.unit_derived_stats d ON d.unit_id = u.id
+         WHERE u.id = $2 OR u.id IN (
+             SELECT unit_id FROM organizations.members WHERE organization_id = $1)
+         ORDER BY u.id",
+    )
+    .bind(domain)
+    .bind(lord as i64)
+    .bind(ProfessionEnum::Settler.to_id())
+    .fetch_all(&mut *db)
+    .await?;
+    let notables: Vec<Dweller> = people
+        .iter()
+        .map(|one| Dweller {
+            happiness: one.get("happiness"),
+            unhappy_days: one.get("unhappy_days"),
+            settler: one.get("settler"),
+            character: one
+                .get::<Vec<String>, _>("traits")
+                .iter()
+                .filter_map(|slug| Trait::from_slug(slug))
+                .collect(),
+            in_company: one.get("in_company"),
+            lord: one.get("lord"),
+            ..Default::default()
+        })
+        .collect();
+
+    // The notables are among the inhabitants, the lord is not.
+    let population: i32 = row.get("population");
+    let known = notables.iter().filter(|one| !one.lord).count() as i32;
+    let domain = Domain {
+        home,
+        stores: open_stores(db, catalogue, domain, lord).await?,
+        notables,
+        crowd: Dweller {
+            happiness: row.get("population_happiness"),
+            unhappy_days: row.get("population_unhappy_days"),
+            ..Default::default()
+        },
+        inhabitants: (population - known).max(0),
+        ..Default::default()
+    };
+    let people = people.iter().map(|one| (one.get("id"), one.get("name"))).collect();
+    Ok(OpenDomain { domain, population, soothed, people })
 }
 
 async fn save_people(
