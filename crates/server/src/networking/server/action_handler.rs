@@ -781,7 +781,14 @@ async fn handle_harvest_resource(
         }
     }
 
-    // 4. Validate units aren't already busy
+    // 4. Someone must be there, and free
+    if !db_tables.units.are_on_cell(&unit_ids, &cell).await {
+        bridge_sender.send(BridgeEvent::SendActionError {
+            player_id,
+            reason: "Personne n'est sur place pour y travailler".to_string(),
+        });
+        return;
+    }
     if !unit_ids.is_empty() {
         let busy = db_tables
             .units
@@ -991,7 +998,14 @@ async fn handle_craft_resource(
         }
     }
 
-    // 5. Validate units aren't already busy
+    // 5. Someone must be there, and free
+    if !db_tables.units.are_on_cell(&unit_ids, &cell).await {
+        bridge_sender.send(BridgeEvent::SendActionError {
+            player_id,
+            reason: "Personne n'est sur place pour y travailler".to_string(),
+        });
+        return;
+    }
     if !unit_ids.is_empty() {
         let busy = db_tables
             .units

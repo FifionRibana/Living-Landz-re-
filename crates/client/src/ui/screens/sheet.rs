@@ -441,7 +441,7 @@ impl CellSheet {
                 ));
             }
         }
-        if !self.someone_here && !self.gathers.is_empty() {
+        if !self.someone_here && !(self.gathers.is_empty() && self.lines.is_empty()) {
             p.spawn(theme.text(Key::NobodyHere, theme::MUTED));
         }
         self.actions(p, theme);
@@ -641,13 +641,18 @@ impl CellSheet {
                                 time_left(p, theme, time);
                             }
                         });
-                        button(p, theme, ButtonLook::Main, None, Key::Launch.fr(), 0.0)
-                            .insert(offer.order);
+                        if self.someone_here {
+                            button(p, theme, ButtonLook::Main, None, Key::Launch.fr(), 0.0)
+                                .insert(offer.order);
+                        }
                     });
                     costs(p, theme, &offer.costs);
                 });
             }
         });
+        if !self.someone_here {
+            p.spawn(theme.text(Key::NobodyHere, theme::MUTED));
+        }
     }
 }
 

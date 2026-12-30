@@ -186,16 +186,16 @@ impl Orders<'_> {
     }
 }
 
-/// The chosen people, or else everyone free on the cell.
+/// The chosen people who are on the cell, or else everyone free there.
 fn workers(facts: &Facts, chosen: &[u64], cell: &GridCell) -> Vec<u64> {
-    if !chosen.is_empty() {
-        return chosen.to_vec();
+    let mut there = facts.people();
+    there.retain(|person| person.cell == *cell);
+    if there.iter().any(|person| chosen.contains(&person.id)) {
+        there.retain(|person| chosen.contains(&person.id));
+    } else {
+        there.retain(|person| person.task.is_none());
     }
-    let people = facts.people().into_iter();
-    people
-        .filter(|person| person.cell == *cell && person.task.is_none())
-        .map(|person| person.id)
-        .collect()
+    there.into_iter().map(|person| person.id).collect()
 }
 
 pub fn chunk_of(grid: &GridConfig, cell: &GridCell) -> TerrainChunkId {
