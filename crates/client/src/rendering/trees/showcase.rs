@@ -1,6 +1,7 @@
 //! Nine landscapes, without a server, as in docs/arbres/captures/1_neuf_paysages.png.
 //!
-//! `cargo vitrine -- --trees` shows them; the wheel zooms.
+//! `cargo vitrine -- --trees` shows them; the wheel zooms, the left and right arrows change
+//! the season.
 //! `cargo vitrine -- --trees --images` saves them to `target/vitrine`, then quits.
 
 use bevy::prelude::*;
@@ -8,13 +9,21 @@ use bevy::sprite_render::Material2dPlugin;
 use shared::constants::{HEX_RATIO, HEX_SIZE, METRES_PER_UNIT};
 
 use super::*;
-use crate::rendering::houses::showcase::{self, Images};
+use crate::rendering::houses::showcase::{self, CurrentImage, Images};
 
 /// World units per pixel at the scale of the capture.
 const ZOOM: f32 = 1.0 / (4.2 * METRES_PER_UNIT);
 const PANEL: Vec2 = Vec2::new(420.0 * ZOOM, 300.0 * ZOOM);
 
-const IMAGES: Images = Images(&[("trees", ZOOM), ("trees_zoom_1", 1.0), ("trees_zoom_2", 2.0)]);
+/// The name of a season in that of an image shows it.
+const IMAGES: Images = Images(&[
+    ("trees_spring", ZOOM),
+    ("trees_summer", ZOOM),
+    ("trees_zoom_1", 1.0),
+    ("trees_zoom_2", 2.0),
+    ("trees_autumn", ZOOM),
+    ("trees_winter", ZOOM),
+]);
 
 /// Biome, colour of its ground, species, density.
 const LANDSCAPES: [(u8, [u8; 3], [&str; 3], f32); 9] = [
@@ -35,12 +44,35 @@ pub fn run() {
         Material2dPlugin::<TreeMaterial>::default(),
         Material2dPlugin::<ShadowMaterial>::default(),
     ))
-    .add_systems(Startup, (atlas::load, camera))
-    .add_systems(Update, (atlas::join, landscapes.run_if(resource_added::<TreeAtlas>)));
+    .insert_resource(TreeSeason(Season::today()))
+    .add_systems(Startup, camera)
+    .add_systems(
+        Update,
+        (
+            choose_season,
+            atlas::load.run_if(resource_changed::<TreeSeason>),
+            atlas::join.run_if(resource_exists::<Loading>),
+            landscapes.run_if(resource_added::<TreeAtlas>),
+        )
+            .chain(),
+    );
     if showcase::asked("--images") {
-        app.add_systems(Update, showcase::save_images.run_if(resource_exists::<TreeAtlas>));
+        let ready = resource_exists::<TreeAtlas>.and(not(resource_exists::<Loading>));
+        app.add_systems(Update, showcase::save_images.run_if(ready).before(choose_season));
     }
     app.run();
+}
+
+fn choose_season(
+    keys: Res<ButtonInput<KeyCode>>,
+    image: Option<Res<CurrentImage>>,
+    mut season: ResMut<TreeSeason>,
+) {
+    let step = keys.just_pressed(KeyCode::ArrowRight) as usize + 3 * keys.just_pressed(KeyCode::ArrowLeft) as usize;
+    let image = image.filter(|image| image.is_changed());
+    let of_image = image.and_then(|image| Season::ALL.into_iter().find(|s| image.0.ends_with(atlas::file(*s))));
+    let next = of_image.unwrap_or(Season::ALL[(season.0 as usize + step) % 4]);
+    season.set_if_neq(TreeSeason(next));
 }
 
 fn camera(mut commands: Commands) {

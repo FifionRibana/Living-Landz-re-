@@ -22,7 +22,7 @@ pub struct TreeParams {
 pub struct TreeMaterial {
     #[texture(0, dimension = "2d_array")]
     #[sampler(1)]
-    atlas: Handle<Image>,
+    pub atlas: Handle<Image>,
     #[uniform(2)]
     pub params: TreeParams,
 }

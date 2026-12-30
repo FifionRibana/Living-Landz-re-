@@ -28,7 +28,8 @@ use crate::rendering::terrain::systems::{biome_at, in_water};
 use crate::state::resources::{GameDataCache, WorldCache};
 use crate::states::AppState;
 use crate::ui::debug::layer_state::{DebugLayer, DebugLayerVisibility};
-use atlas::{Picture, Pictures, TreeAtlas, pictures};
+use crate::ui::screens::clock::Season;
+use atlas::{Loading, Picture, Pictures, TreeAtlas, TreeSeason, pictures};
 use material::TreeMaterial;
 
 /// Chunks built in one frame, at most.
@@ -41,9 +42,17 @@ pub struct TreesPlugin;
 impl Plugin for TreesPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(Material2dPlugin::<TreeMaterial>::default())
-            .add_systems(Startup, atlas::load)
-            // Before the game begins: it takes a moment.
-            .add_systems(Update, atlas::join)
+            .insert_resource(TreeSeason(Season::today()))
+            // From the start, for the trees to be ready with the game.
+            .add_systems(
+                Update,
+                (
+                    follow_calendar,
+                    atlas::load.run_if(resource_changed::<TreeSeason>),
+                    atlas::join.run_if(resource_exists::<Loading>),
+                )
+                    .chain(),
+            )
             .add_systems(
                 Update,
                 (
@@ -63,6 +72,10 @@ impl Plugin for TreesPlugin {
 #[derive(Component)]
 pub struct TreeChunk {
     pub id: TerrainChunkId,
+}
+
+fn follow_calendar(mut season: ResMut<TreeSeason>) {
+    season.set_if_neq(TreeSeason(Season::today()));
 }
 
 type Materials = (Handle<TreeMaterial>, Handle<ShadowMaterial>);

@@ -124,6 +124,10 @@ fn zoom(mut wheel: MessageReader<MouseWheel>, mut camera: Single<&mut Projection
     }
 }
 
+/// The name of the image being saved.
+#[derive(Resource)]
+pub struct CurrentImage(pub &'static str);
+
 pub fn save_images(
     mut commands: Commands,
     images: Res<Images>,
@@ -137,6 +141,7 @@ pub fn save_images(
     let Some((name, scale)) = images.0.get(current) else { return };
     if rest == 0 && let Projection::Orthographic(view) = camera.as_mut() {
         view.scale = *scale;
+        commands.insert_resource(CurrentImage(name));
     }
     if rest == WAIT - 1 {
         std::fs::create_dir_all("target/vitrine").expect("cannot create target/vitrine");

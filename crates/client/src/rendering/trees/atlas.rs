@@ -1,5 +1,7 @@
-//! The atlas of the trees, painted by docs/arbres/reference/atlas.py: where each picture is,
-//! and its four files joined in one texture of four layers.
+//! The atlas of the trees, painted by docs/arbres/reference/atlas.py then arranged by
+//! tools/tree_atlas/align_seasons.py: where each picture is, and its files joined in one
+//! texture of four layers. A picture keeps its place all year: a new season only changes
+//! the last two layers, never a mesh.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -8,12 +10,15 @@ use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageFilterMode, ImageLoaderSettings, ImageSampler, ImageSamplerDescriptor};
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use bevy::tasks::ComputeTaskPool;
+use bevy::tasks::{AsyncComputeTaskPool, ComputeTaskPool, Task, futures::check_ready};
 use serde::Deserialize;
 use shared::TreeAge;
 
-/// The evergreens that never change, then the others as they are in one season.
-const SERIES: [&str; 2] = ["always", "summer"];
+use super::material::TreeMaterial;
+use crate::ui::screens::clock::Season;
+
+/// The evergreens that never change, then the others, at the same place in every season.
+const SERIES: [&str; 2] = ["always", "seasons"];
 const LAYERS_PER_SERIES: usize = 2;
 pub const VARIANTS: usize = 4;
 /// Down to an eighth of the size: the pictures are only 8 pixels apart.
@@ -95,43 +100,74 @@ pub fn pictures(slug: &str) -> Option<&'static Pictures> {
     PICTURES.get(slug)
 }
 
-/// The files, until they are all there.
+/// The one to draw.
+#[derive(Resource, PartialEq)]
+pub struct TreeSeason(pub Season);
+
+/// The files of a season, then the texture they are joined in.
 #[derive(Resource)]
-pub struct TreeAtlasFiles(Vec<Handle<Image>>);
+pub struct Loading {
+    files: Vec<Handle<Image>>,
+    texture: Option<Task<Image>>,
+}
 
 /// The finished texture.
 #[derive(Resource)]
 pub struct TreeAtlas(pub Handle<Image>);
 
-pub fn load(mut commands: Commands, assets: Res<AssetServer>) {
-    let files = SERIES.iter().flat_map(|name| (0..LAYERS_PER_SERIES).map(move |i| format!("{name}_{i}")));
-    commands.insert_resource(TreeAtlasFiles(
-        files
-            .map(|file| {
-                assets.load_with_settings(
-                    format!("sprites/trees/atlas/{file}.png"),
-                    |settings: &mut ImageLoaderSettings| settings.asset_usage = RenderAssetUsages::MAIN_WORLD,
-                )
-            })
-            .collect(),
-    ));
-}
-
-pub fn join(mut commands: Commands, files: Option<Res<TreeAtlasFiles>>, mut images: ResMut<Assets<Image>>) {
-    let Some(files) = files else { return };
-    let layers: Vec<&Image> = files.0.iter().filter_map(|h| images.get(h)).collect();
-    if layers.len() < files.0.len() {
-        return;
+pub fn file(season: Season) -> &'static str {
+    match season {
+        Season::Winter => "winter",
+        Season::Spring => "spring",
+        Season::Summer => "summer",
+        Season::Autumn => "autumn",
     }
-    let started = std::time::Instant::now();
-    let atlas = with_mipmaps(&layers);
-    let megabytes = atlas.data.as_ref().map_or(0, Vec::len) / (1024 * 1024);
-    info!("Tree atlas: {megabytes} MB in {:.0} ms", started.elapsed().as_secs_f32() * 1000.0);
-    commands.insert_resource(TreeAtlas(images.add(atlas)));
-    commands.remove_resource::<TreeAtlasFiles>();
 }
 
-fn with_mipmaps(layers: &[&Image]) -> Image {
+pub fn load(mut commands: Commands, assets: Res<AssetServer>, season: Res<TreeSeason>) {
+    let names = ["always", file(season.0)];
+    let files = names.iter().flat_map(|name| (0..LAYERS_PER_SERIES).map(move |i| format!("{name}_{i}")));
+    let files = files.map(|file| {
+        assets.load_with_settings(
+            format!("sprites/trees/atlas/{file}.png"),
+            |settings: &mut ImageLoaderSettings| settings.asset_usage = RenderAssetUsages::MAIN_WORLD,
+        )
+    });
+    commands.insert_resource(Loading { files: files.collect(), texture: None });
+}
+
+/// Joins the files beside the game, which goes on with the season before.
+pub fn join(
+    mut commands: Commands,
+    mut loading: ResMut<Loading>,
+    atlas: Option<ResMut<TreeAtlas>>,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<TreeMaterial>>,
+) {
+    if let Some(texture) = &mut loading.texture {
+        let Some(texture) = check_ready(texture) else { return };
+        let texture = images.add(texture);
+        for (_, material) in materials.iter_mut() {
+            material.atlas = texture.clone();
+        }
+        match atlas {
+            Some(mut atlas) => atlas.0 = texture,
+            None => commands.insert_resource(TreeAtlas(texture)),
+        }
+        commands.remove_resource::<Loading>();
+    } else if loading.files.iter().all(|file| images.contains(file)) {
+        let layers: Vec<Image> = loading.files.drain(..).filter_map(|file| images.remove(&file)).collect();
+        loading.texture = Some(AsyncComputeTaskPool::get().spawn(async move {
+            let started = std::time::Instant::now();
+            let atlas = with_mipmaps(&layers);
+            let megabytes = atlas.data.as_ref().map_or(0, Vec::len) / (1024 * 1024);
+            info!("Tree atlas: {megabytes} MB in {:.0} ms", started.elapsed().as_secs_f32() * 1000.0);
+            atlas
+        }));
+    }
+}
+
+fn with_mipmaps(layers: &[Image]) -> Image {
     let size = layers[0].width();
     let colors = Colors::new();
     let data = ComputeTaskPool::get_or_init(Default::default).scope(|scope| {
@@ -249,5 +285,15 @@ mod tests {
         // Divided by the alpha, it is as red as before.
         let light = Color::srgb_u8(red, 0, 0).to_linear().red / (alpha as f32 / 255.0);
         assert!((light - 1.0).abs() < 0.02, "{light}");
+    }
+
+    #[test]
+    fn every_season_has_its_files() {
+        for season in Season::ALL {
+            for i in 0..LAYERS_PER_SERIES {
+                let path = format!("../../assets/sprites/trees/atlas/{}_{i}.png", file(season));
+                assert!(std::path::Path::new(&path).exists(), "{path}");
+            }
+        }
     }
 }

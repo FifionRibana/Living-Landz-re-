@@ -5,7 +5,7 @@ use chrono::{Datelike, Local, Timelike};
 use crate::state::resources::GameTimeConfig;
 use crate::ui::text::Key;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Season {
     Winter,
     Spring,
@@ -15,6 +15,11 @@ pub enum Season {
 
 impl Season {
     pub const ALL: [Self; 4] = [Self::Winter, Self::Spring, Self::Summer, Self::Autumn];
+
+    pub fn today() -> Self {
+        let today = Local::now();
+        Self::of(today.month(), today.day())
+    }
 
     fn of(month: u32, day: u32) -> Self {
         match month * 100 + day {
