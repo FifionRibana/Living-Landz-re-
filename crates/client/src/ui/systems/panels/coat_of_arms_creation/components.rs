@@ -2,10 +2,6 @@ use bevy::prelude::*;
 
 use super::resources::HeraldryLayer;
 
-/// Root marker for the coat of arms creation screen.
-#[derive(Component)]
-pub struct CoatOfArmsCreationPanel;
-
 /// Arrow button (prev/next) for a given heraldry layer.
 #[derive(Component)]
 pub struct HeraldryArrowButton {

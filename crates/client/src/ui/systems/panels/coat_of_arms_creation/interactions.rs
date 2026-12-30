@@ -5,15 +5,6 @@ use crate::states::AppState;
 use super::components::*;
 use super::resources::CoatOfArmsCreationState;
 
-// ─── Palette (hover colors) ─────────────────────────────────────────────────
-
-const ARROW_BG: Color = Color::srgba(0.79, 0.66, 0.30, 0.10);
-const ARROW_HOVER: Color = Color::srgba(0.79, 0.66, 0.30, 0.25);
-const BTN_BG: Color = Color::srgb(0.23, 0.18, 0.12);
-const BTN_HOVER: Color = Color::srgb(0.30, 0.24, 0.16);
-const BTN_PRIMARY_BG: Color = Color::srgba(0.79, 0.66, 0.30, 0.20);
-const BTN_PRIMARY_HOVER: Color = Color::srgba(0.79, 0.66, 0.30, 0.35);
-
 // ─── Arrow button clicks ────────────────────────────────────────────────────
 
 pub fn handle_heraldry_arrow_clicks(
@@ -40,22 +31,6 @@ pub fn handle_heraldry_arrow_clicks(
     }
 }
 
-// ─── Arrow hover ────────────────────────────────────────────────────────────
-
-pub fn update_heraldry_arrow_hover(
-    mut query: Query<
-        (&Interaction, &mut BackgroundColor),
-        (Changed<Interaction>, With<HeraldryArrowButton>),
-    >,
-) {
-    for (interaction, mut bg) in query.iter_mut() {
-        *bg = match interaction {
-            Interaction::Hovered | Interaction::Pressed => BackgroundColor(ARROW_HOVER),
-            Interaction::None => BackgroundColor(ARROW_BG),
-        };
-    }
-}
-
 // ─── Back button ────────────────────────────────────────────────────────────
 
 pub fn handle_coa_back_click(
@@ -67,20 +42,6 @@ pub fn handle_coa_back_click(
             info!("Back to login from coat of arms creation");
             next_state.set(AppState::Login);
         }
-    }
-}
-
-pub fn update_coa_back_hover(
-    mut query: Query<
-        (&Interaction, &mut BackgroundColor),
-        (Changed<Interaction>, With<CoaBackButton>),
-    >,
-) {
-    for (interaction, mut bg) in query.iter_mut() {
-        *bg = match interaction {
-            Interaction::Hovered | Interaction::Pressed => BackgroundColor(BTN_HOVER),
-            Interaction::None => BackgroundColor(BTN_BG),
-        };
     }
 }
 
@@ -115,20 +76,6 @@ pub fn handle_coa_validate_click(
 
         // For now, go back to login
         next_state.set(AppState::Login);
-    }
-}
-
-pub fn update_coa_validate_hover(
-    mut query: Query<
-        (&Interaction, &mut BackgroundColor),
-        (Changed<Interaction>, With<CoaValidateButton>),
-    >,
-) {
-    for (interaction, mut bg) in query.iter_mut() {
-        *bg = match interaction {
-            Interaction::Hovered | Interaction::Pressed => BackgroundColor(BTN_PRIMARY_HOVER),
-            Interaction::None => BackgroundColor(BTN_PRIMARY_BG),
-        };
     }
 }
 

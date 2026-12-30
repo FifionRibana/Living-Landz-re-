@@ -1,4 +1,3 @@
-pub mod frosted_glass;
 pub mod components;
 pub mod debug;
 #[allow(dead_code)] // until every screen of the new interface exists

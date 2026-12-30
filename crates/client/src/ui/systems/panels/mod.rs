@@ -1,3 +1,4 @@
+pub mod page;
 pub mod components;
 
 pub mod auth;

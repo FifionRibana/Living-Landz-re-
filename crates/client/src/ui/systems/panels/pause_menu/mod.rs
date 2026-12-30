@@ -1,5 +1,5 @@
-mod setup;
 mod interactions;
+mod setup;
 
-pub use setup::*;
 pub use interactions::*;
+pub use setup::*;

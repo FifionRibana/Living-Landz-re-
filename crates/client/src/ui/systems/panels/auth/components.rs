@@ -3,10 +3,6 @@ use bevy::prelude::*;
 
 // ==================== Login Panel Components ====================
 
-/// Marker component for the login panel container
-#[derive(Component)]
-pub struct LoginPanelMarker;
-
 /// Marker for the family name input field in login panel
 #[derive(Component)]
 pub struct LoginFamilyNameInput;
@@ -28,10 +24,6 @@ pub struct LoginToRegisterButton;
 pub struct LoginErrorText;
 
 // ==================== Register Panel Components ====================
-
-/// Marker component for the register panel container
-#[derive(Component)]
-pub struct RegisterPanelMarker;
 
 /// Marker for the family name input field in register panel
 #[derive(Component)]
@@ -60,10 +52,6 @@ pub struct RegisterErrorText;
 /// Marker for the success message text in register panel
 #[derive(Component)]
 pub struct RegisterSuccessText;
-
-/// Marker for the password requirements text in register panel
-#[derive(Component)]
-pub struct RegisterPasswordRequirementsText;
 
 // ==================== Dev/Test Buttons ====================
 

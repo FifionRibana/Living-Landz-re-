@@ -41,17 +41,12 @@ impl Plugin for UiPlugin {
                 Update,
                 (
                     systems::panels::character_creation::handle_arrow_clicks,
-                    systems::panels::character_creation::update_arrow_hover,
                     systems::panels::character_creation::handle_gender_click,
                     systems::panels::character_creation::update_gender_visuals,
                     systems::panels::character_creation::handle_random_all_click,
-                    systems::panels::character_creation::update_random_all_hover,
                     systems::panels::character_creation::handle_random_name_click,
-                    systems::panels::character_creation::update_random_name_hover,
                     systems::panels::character_creation::handle_back_click,
-                    systems::panels::character_creation::update_back_hover,
                     systems::panels::character_creation::handle_validate_click,
-                    systems::panels::character_creation::update_validate_hover,
                     systems::panels::character_creation::sync_name_input,
                     systems::panels::character_creation::push_name_to_input,
                     systems::panels::character_creation::update_counter_texts,
@@ -76,11 +71,8 @@ impl Plugin for UiPlugin {
                 Update,
                 (
                     systems::panels::coat_of_arms_creation::handle_heraldry_arrow_clicks,
-                    systems::panels::coat_of_arms_creation::update_heraldry_arrow_hover,
                     systems::panels::coat_of_arms_creation::handle_coa_back_click,
-                    systems::panels::coat_of_arms_creation::update_coa_back_hover,
                     systems::panels::coat_of_arms_creation::handle_coa_validate_click,
-                    systems::panels::coat_of_arms_creation::update_coa_validate_hover,
                     systems::panels::coat_of_arms_creation::sync_motto_input,
                     systems::panels::coat_of_arms_creation::update_heraldry_counter_texts,
                     systems::panels::coat_of_arms_creation::update_heraldry_preview_images,
@@ -132,7 +124,6 @@ impl Plugin for UiPlugin {
                 (
                     systems::panels::pause_menu::handle_resume_click,
                     systems::panels::pause_menu::handle_disconnect_click,
-                    systems::panels::pause_menu::update_pause_button_hover,
                 )
                     .run_if(in_state(Overlay::PauseMenu)),
             )

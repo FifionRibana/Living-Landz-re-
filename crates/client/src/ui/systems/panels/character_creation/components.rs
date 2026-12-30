@@ -2,10 +2,6 @@ use bevy::prelude::*;
 
 use super::resources::{Gender, LayerCategory};
 
-/// Root marker for the character creation screen.
-#[derive(Component)]
-pub struct CharacterCreationPanel;
-
 /// Arrow button (prev/next) for a given layer.
 #[derive(Component)]
 pub struct LayerArrowButton {
@@ -48,12 +44,6 @@ pub struct FirstNameInput;
 /// Gender toggle button.
 #[derive(Component)]
 pub struct GenderButton {
-    pub gender: Gender,
-}
-
-/// Text/visual for the active gender indicator.
-#[derive(Component)]
-pub struct GenderActiveIndicator {
     pub gender: Gender,
 }
 

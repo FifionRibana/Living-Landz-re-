@@ -86,7 +86,6 @@ fn main() {
             rendering::river::RiverPlugin,
             rendering::territory::TerritoryBorderPlugin,
             rendering::mist::MistPlugin,
-            ui::frosted_glass::FrostedGlassPlugin,
             ui::debug::DebugUiPlugin,
             ui::UiPlugin,
             ui::minimap::MinimapPlugin,
