@@ -21,6 +21,8 @@ pub enum ProfessionEnum {
     Mason = 14,
     Brewer = 15,
     Settler = 16,
+    Smelter = 17,
+    Scout = 18,
 }
 
 impl ProfessionEnum {
@@ -47,6 +49,8 @@ impl ProfessionEnum {
             14 => Some(Self::Mason),
             15 => Some(Self::Brewer),
             16 => Some(Self::Settler),
+            17 => Some(Self::Smelter),
+            18 => Some(Self::Scout),
             _ => None,
         }
     }
@@ -70,6 +74,8 @@ impl ProfessionEnum {
             Self::Mason => "Mason",
             Self::Brewer => "Brewer",
             Self::Settler => "Settler",
+            Self::Smelter => "Smelter",
+            Self::Scout => "Scout",
         }
     }
 
@@ -92,21 +98,23 @@ impl ProfessionEnum {
             Self::Mason => "mason",
             Self::Brewer => "brewer",
             Self::Settler => "settler",
+            Self::Smelter => "smelter",
+            Self::Scout => "scout",
         }
     }
 
     pub fn to_name_fr(&self) -> &'static str {
         match self {
-            Self::Unknown => "Inconnu",
+            Self::Unknown => "Recrue",
             Self::Baker => "Boulanger",
             Self::Farmer => "Fermier",
-            Self::Warrior => "Guerrier",
+            Self::Warrior => "Soldat",
             Self::Blacksmith => "Forgeron",
             Self::Carpenter => "Charpentier",
             Self::Miner => "Mineur",
             Self::Merchant => "Marchand",
             Self::Hunter => "Chasseur",
-            Self::Healer => "Guérisseur",
+            Self::Healer => "Soigneur",
             Self::Scholar => "Érudit",
             Self::Cook => "Cuisinier",
             Self::Fisherman => "Pêcheur",
@@ -114,6 +122,8 @@ impl ProfessionEnum {
             Self::Mason => "Maçon",
             Self::Brewer => "Brasseur",
             Self::Settler => "Colon",
+            Self::Smelter => "Fondeur",
+            Self::Scout => "Éclaireur",
         }
     }
 
@@ -137,6 +147,8 @@ impl ProfessionEnum {
             Self::Mason => 15,
             Self::Brewer => 12,
             Self::Settler => 5,
+            Self::Smelter => 20,
+            Self::Scout => 12,
         }
     }
 
@@ -168,6 +180,8 @@ impl ProfessionEnum {
             ProfessionEnum::Mason,
             ProfessionEnum::Brewer,
             ProfessionEnum::Settler,
+            ProfessionEnum::Smelter,
+            ProfessionEnum::Scout,
         ]
         .into_iter()
     }

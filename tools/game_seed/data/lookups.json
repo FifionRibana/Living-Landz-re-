@@ -456,6 +456,20 @@
    "name": "Settler",
    "description": "A newcomer with no specialization",
    "base_inventory_capacity_bonus": 5
+  },
+  {
+   "id": 17,
+   "slug": "smelter",
+   "name": "Smelter",
+   "description": "Turns ore into metal",
+   "base_inventory_capacity_bonus": 20
+  },
+  {
+   "id": 18,
+   "slug": "scout",
+   "name": "Scout",
+   "description": "Explores the lands beyond the domain",
+   "base_inventory_capacity_bonus": 12
   }
  ],
  "skills": [

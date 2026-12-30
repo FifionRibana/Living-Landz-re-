@@ -398,7 +398,7 @@ impl People {
             return;
         };
         let open = trainable_professions(&person.job);
-        let others = (1..=16).filter_map(ProfessionEnum::from_id);
+        let others = (1..=18).filter_map(ProfessionEnum::from_id);
         let trades: Vec<_> = open
             .iter()
             .copied()

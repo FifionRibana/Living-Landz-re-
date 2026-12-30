@@ -138,22 +138,24 @@
   },
 
   "profession": {
-    "unknown":    {"name": {"fr": "Inconnu",      "en": "Unknown"}},
+    "unknown":    {"name": {"fr": "Recrue",       "en": "Unknown"}},
     "baker":      {"name": {"fr": "Boulanger",    "en": "Baker"}},
     "farmer":     {"name": {"fr": "Fermier",      "en": "Farmer"}},
-    "warrior":    {"name": {"fr": "Guerrier",     "en": "Warrior"}},
+    "warrior":    {"name": {"fr": "Soldat",       "en": "Warrior"}},
     "blacksmith": {"name": {"fr": "Forgeron",     "en": "Blacksmith"}},
     "carpenter":  {"name": {"fr": "Charpentier",  "en": "Carpenter"}},
     "miner":      {"name": {"fr": "Mineur",       "en": "Miner"}},
     "merchant":   {"name": {"fr": "Marchand",     "en": "Merchant"}},
     "hunter":     {"name": {"fr": "Chasseur",     "en": "Hunter"}},
-    "healer":     {"name": {"fr": "Guérisseur",   "en": "Healer"}},
+    "healer":     {"name": {"fr": "Soigneur",     "en": "Healer"}},
     "scholar":    {"name": {"fr": "Érudit",       "en": "Scholar"}},
     "cook":       {"name": {"fr": "Cuisinier",    "en": "Cook"}},
     "fisherman":  {"name": {"fr": "Pêcheur",      "en": "Fisherman"}},
     "lumberjack": {"name": {"fr": "Bûcheron",     "en": "Lumberjack"}},
     "mason":      {"name": {"fr": "Maçon",        "en": "Mason"}},
     "brewer":     {"name": {"fr": "Brasseur",     "en": "Brewer"}},
-    "settler":    {"name": {"fr": "Colon",        "en": "Settler"}}
+    "settler":    {"name": {"fr": "Colon",        "en": "Settler"}},
+    "smelter":    {"name": {"fr": "Fondeur",      "en": "Smelter"}},
+    "scout":      {"name": {"fr": "Éclaireur",    "en": "Scout"}}
   }
 }

@@ -601,6 +601,8 @@ pub fn job_icon(job: ProfessionEnum) -> &'static str {
         Lumberjack => "hache",
         Mason => "maison",
         Brewer => "biere",
+        Smelter => "enclume",
+        Scout => "bottes",
     }
 }
 
