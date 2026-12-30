@@ -69,50 +69,6 @@ impl UnitData {
     }
 }
 
-// ============ DERIVED STATS (Statistiques dérivées) ============
-#[derive(Debug, Clone, Copy, Encode, Decode, Serialize, Deserialize)]
-pub struct UnitDerivedStats {
-    pub max_hp: i32,
-    pub current_hp: i32,
-    pub happiness: i32,      // 0-100
-    pub mental_health: i32,  // 0-100
-    pub base_inventory_capacity_kg: i32,
-    pub current_weight_kg: f32,
-}
-
-impl Default for UnitDerivedStats {
-    fn default() -> Self {
-        Self {
-            max_hp: 100,
-            current_hp: 100,
-            happiness: 50,
-            mental_health: 100,
-            base_inventory_capacity_kg: 50,
-            current_weight_kg: 0.0,
-        }
-    }
-}
-
-impl UnitDerivedStats {
-    /// Calcule la capacité d'inventaire totale
-    /// (base + équipement + profession) sera calculée par le serveur
-    pub fn total_inventory_capacity(&self, equipment_bonus: i32, profession_bonus: i32) -> i32 {
-        self.base_inventory_capacity_kg + equipment_bonus + profession_bonus
-    }
-
-    pub fn is_overencumbered(&self, total_capacity: i32) -> bool {
-        self.current_weight_kg > total_capacity as f32
-    }
-
-    pub fn hp_percentage(&self) -> f32 {
-        if self.max_hp == 0 {
-            0.0
-        } else {
-            (self.current_hp as f32 / self.max_hp as f32) * 100.0
-        }
-    }
-}
-
 // ============ INVENTORY ITEM (Item dans l'inventaire) ============
 #[derive(Debug, Clone, Encode, Decode, Serialize, Deserialize)]
 pub struct InventoryItem {

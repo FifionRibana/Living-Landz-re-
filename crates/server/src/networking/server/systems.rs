@@ -12,7 +12,7 @@ use shared::protocol::{
     components::{LordPosition, MovingUnitId, MovingUnitPosition, OwnedByPlayer},
     messages::{
         ActionBuildBuildingMsg, ActionBuildRoadMsg, ActionCompletedMsg, ActionCraftResourceMsg,
-        ActionErrorMsg, ActionExploreMsg, ActionHarvestResourceMsg, ActionMoveUnitMsg,
+        ActionErrorMsg, OrderQuestionMsg, ActionExploreMsg, ActionHarvestResourceMsg, ActionMoveUnitMsg,
         ActionStatusMsg, ActionTrainUnitMsg, DebugErrorMsg, DebugOrganizationCreatedMsg,
         DebugOrganizationDeletedMsg, DebugUnitSpawnedMsg, ExplorationPatchMsg,
         GameDataMsg, HamletFoundErrorMsg, HamletFoundedMsg, InventoryDataMsg, InventoryUpdateMsg,
@@ -276,6 +276,17 @@ pub fn poll_bridge_events(
                         player_id,
                         e
                     );
+                }
+            }
+
+            BridgeEvent::SendOrderQuestion { player_id, refused, lines } => {
+                let Some(srv) = srv else {
+                    continue;
+                };
+                let target = NetworkTarget::Single(PeerId::Netcode(player_id));
+                let msg = OrderQuestionMsg { refused, lines };
+                if let Err(e) = msg_sender.send::<_, ReliableGameChannel>(&msg, srv, &target) {
+                    tracing::error!("Failed to send a question to player {player_id}: {e:?}");
                 }
             }
 
@@ -950,6 +961,7 @@ fn receive_harvest_resource_messages(
                 cell: msg.cell,
                 resource_specific_type: msg.resource_specific_type,
                 unit_ids: msg.unit_ids,
+                manner: msg.manner,
             });
         }
     }
@@ -973,6 +985,7 @@ fn receive_craft_resource_messages(
                 recipe_id: msg.recipe_id,
                 quantity: msg.quantity,
                 unit_ids: msg.unit_ids,
+                manner: msg.manner,
             });
         }
     }
@@ -995,6 +1008,7 @@ fn receive_train_unit_messages(
                 chunk_id: msg.chunk_id,
                 cell: msg.cell,
                 target_profession: msg.target_profession,
+                manner: msg.manner,
             });
         }
     }

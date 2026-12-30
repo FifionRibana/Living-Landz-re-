@@ -1,6 +1,6 @@
 use shared::grid::GridCell;
 use shared::{
-    ActionStatusEnum, ActionTypeEnum, BuildingTypeEnum, ProfessionEnum, ResourceSpecificTypeEnum,
+    ActionStatusEnum, ActionTypeEnum, BuildingTypeEnum, Manner, ProfessionEnum, ResourceSpecificTypeEnum,
     TerrainChunkId,
 };
 use shared::protocol::InventoryItemData;
@@ -37,6 +37,7 @@ pub enum BridgeEvent {
     },
     /// Send an ActionErrorMsg to a specific player via lightyear.
     SendActionError { player_id: u64, reason: String },
+    SendOrderQuestion { player_id: u64, refused: bool, lines: Vec<String> },
 
     /// A non-lord unit started moving — spawn a temporary replicated entity.
     SpawnMovingUnit {
@@ -236,6 +237,7 @@ pub enum ActionRequest {
         cell: GridCell,
         resource_specific_type: ResourceSpecificTypeEnum,
         unit_ids: Vec<u64>,
+        manner: Manner,
     },
     CraftResource {
         player_id: u64,
@@ -244,6 +246,7 @@ pub enum ActionRequest {
         recipe_id: String,
         quantity: u32,
         unit_ids: Vec<u64>,
+        manner: Manner,
     },
     TrainUnit {
         player_id: u64,
@@ -251,6 +254,7 @@ pub enum ActionRequest {
         chunk_id: TerrainChunkId,
         cell: GridCell,
         target_profession: ProfessionEnum,
+        manner: Manner,
     },
     Explore {
         player_id: u64,

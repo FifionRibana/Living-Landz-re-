@@ -28,7 +28,7 @@ use crate::states::AppState;
 use shared::protocol::components::{LordPosition, MovingUnitId, MovingUnitPosition, OwnedByPlayer};
 use shared::protocol::messages::{
     ActionBuildBuildingMsg, ActionBuildRoadMsg, ActionCompletedMsg, ActionCraftResourceMsg,
-    ActionErrorMsg, ActionExploreMsg, ActionHarvestResourceMsg, ActionMoveUnitMsg, ActionStatusMsg,
+    ActionErrorMsg, OrderQuestionMsg, ActionExploreMsg, ActionHarvestResourceMsg, ActionMoveUnitMsg, ActionStatusMsg,
     ActionTrainUnitMsg, AssignUnitToSlotMsg, BuildingDestroyedMsg, CreateLordMsg,
     DebugCreateOrganizationMsg, DebugDeleteOrganizationMsg, DebugErrorMsg,
     DebugOrganizationCreatedMsg, DebugOrganizationDeletedMsg, DebugSpawnUnitMsg,
@@ -69,6 +69,7 @@ pub struct SendActionHarvestResource {
     pub cell: GridCell,
     pub resource_specific_type: shared::ResourceSpecificTypeEnum,
     pub unit_ids: Vec<u64>,
+    pub manner: shared::Manner,
 }
 
 #[derive(Message, Clone)]
@@ -78,6 +79,7 @@ pub struct SendActionCraftResource {
     pub recipe_id: String,
     pub quantity: u32,
     pub unit_ids: Vec<u64>,
+    pub manner: shared::Manner,
 }
 
 #[derive(Message, Clone)]
@@ -86,6 +88,7 @@ pub struct SendActionTrainUnit {
     pub chunk_id: TerrainChunkId,
     pub cell: GridCell,
     pub target_profession: shared::ProfessionEnum,
+    pub manner: shared::Manner,
 }
 
 #[derive(Message, Clone)]
@@ -199,7 +202,7 @@ impl Plugin for GameClientPlugin {
                     handle_lord_replication,
                     handle_moving_unit_replication,
                     receive_action_status,
-                    receive_action_error,
+                    (receive_action_error, receive_order_question),
                     receive_unit_position_updated,
                     receive_action_completed,
                 )
@@ -502,6 +505,18 @@ fn receive_action_status(
     }
 }
 
+/// The people given an order are tired, or refuse it.
+fn receive_order_question(
+    mut receivers: Query<&mut MessageReceiver<OrderQuestionMsg>>,
+    mut question: ResMut<crate::ui::screens::question::Question>,
+) {
+    for mut receiver in receivers.iter_mut() {
+        for msg in receiver.receive() {
+            question.asked = Some(msg);
+        }
+    }
+}
+
 /// Receive ActionErrorMsg from server via lightyear.
 fn receive_action_error(
     mut receivers: Query<&mut MessageReceiver<ActionErrorMsg>>,
@@ -800,6 +815,7 @@ fn send_pending_harvest_resource_actions(
                 cell: event.cell,
                 resource_specific_type: event.resource_specific_type,
                 unit_ids: event.unit_ids.clone(),
+                manner: event.manner,
             });
             info!("📤 Sent ActionHarvestResource via lightyear");
         }
@@ -818,6 +834,7 @@ fn send_pending_craft_resource_actions(
                 recipe_id: event.recipe_id.clone(),
                 quantity: event.quantity,
                 unit_ids: event.unit_ids.clone(),
+                manner: event.manner,
             });
             info!(
                 "📤 Sent ActionCraftResource via lightyear: recipe '{}'",
@@ -838,6 +855,7 @@ fn send_pending_train_unit_actions(
                 chunk_id: event.chunk_id,
                 cell: event.cell,
                 target_profession: event.target_profession,
+                manner: event.manner,
             });
             info!(
                 "📤 Sent ActionTrainUnit via lightyear for unit {}",

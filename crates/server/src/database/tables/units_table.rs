@@ -2,7 +2,7 @@ use bevy::prelude::*;
 use shared::people::{Stats, hours_for, settings};
 use shared::{
     EquipmentSlotEnum, EquippedItem, InventoryItem, ProfessionEnum, TerrainChunkId, UnitData,
-    UnitDerivedStats, grid::GridCell,
+    grid::GridCell,
 };
 use sqlx::{PgPool, Row};
 
@@ -111,26 +111,12 @@ impl UnitsTable {
             .await
             .map_err(|e| format!("Failed to start a trade: {}", e))?;
 
-        // Insérer les stats dérivées
-        let derived_stats = UnitDerivedStats::default();
-        sqlx::query(
-            r#"
-            INSERT INTO units.unit_derived_stats
-            (unit_id, max_hp, current_hp, happiness, mental_health,
-             base_inventory_capacity_kg, current_weight_kg)
-            VALUES ($1, $2, $3, $4, $5, $6, $7)
-            "#,
-        )
-        .bind(unit_id)
-        .bind(derived_stats.max_hp)
-        .bind(derived_stats.current_hp)
-        .bind(derived_stats.happiness)
-        .bind(derived_stats.mental_health)
-        .bind(derived_stats.base_inventory_capacity_kg)
-        .bind(derived_stats.current_weight_kg)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| format!("Failed to create derived stats: {}", e))?;
+        // Son état de départ : les valeurs par défaut de la table
+        sqlx::query("INSERT INTO units.unit_derived_stats (unit_id) VALUES ($1)")
+            .bind(unit_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| format!("Failed to create derived stats: {}", e))?;
 
         tx.commit().await.map_err(|e| e.to_string())?;
 
@@ -317,59 +303,6 @@ impl UnitsTable {
     }
 
     // ============ STATS ============
-
-    /// Charge les stats dérivées d'une unité
-    pub async fn load_derived_stats(&self, unit_id: u64) -> Result<UnitDerivedStats, String> {
-        let row = sqlx::query(
-            r#"
-            SELECT max_hp, current_hp, happiness, mental_health,
-                   base_inventory_capacity_kg, current_weight_kg
-            FROM units.unit_derived_stats
-            WHERE unit_id = $1
-            "#,
-        )
-        .bind(unit_id as i64)
-        .fetch_one(&self.pool)
-        .await
-        .map_err(|e| format!("Failed to load derived stats: {}", e))?;
-
-        Ok(UnitDerivedStats {
-            max_hp: row.get("max_hp"),
-            current_hp: row.get("current_hp"),
-            happiness: row.get("happiness"),
-            mental_health: row.get("mental_health"),
-            base_inventory_capacity_kg: row.get("base_inventory_capacity_kg"),
-            current_weight_kg: row.get("current_weight_kg"),
-        })
-    }
-
-    /// Met à jour les stats dérivées d'une unité
-    pub async fn update_derived_stats(
-        &self,
-        unit_id: u64,
-        stats: &UnitDerivedStats,
-    ) -> Result<(), String> {
-        sqlx::query(
-            r#"
-            UPDATE units.unit_derived_stats
-            SET max_hp = $2, current_hp = $3, happiness = $4, mental_health = $5,
-                base_inventory_capacity_kg = $6, current_weight_kg = $7
-            WHERE unit_id = $1
-            "#,
-        )
-        .bind(unit_id as i64)
-        .bind(stats.max_hp)
-        .bind(stats.current_hp)
-        .bind(stats.happiness)
-        .bind(stats.mental_health)
-        .bind(stats.base_inventory_capacity_kg)
-        .bind(stats.current_weight_kg)
-        .execute(&self.pool)
-        .await
-        .map_err(|e| format!("Failed to update derived stats: {}", e))?;
-
-        Ok(())
-    }
 
     /// Met à jour la position d'une unité (cellule + chunk)
     pub async fn update_unit_position(
@@ -705,10 +638,14 @@ impl UnitsTable {
         Ok(ids.into_iter().map(|id| id as u64).collect())
     }
 
-    /// Untie people from their action, and apprentices from their master.
+    /// Untie people from their action, resting or not, and apprentices from their master.
     pub async fn free(&self, unit_ids: &[u64]) -> Result<(), sqlx::Error> {
         let ids: Vec<i64> = unit_ids.iter().map(|&id| id as i64).collect();
         sqlx::query("UPDATE units.units SET working_on_action_id = NULL WHERE id = ANY($1)")
+            .bind(&ids)
+            .execute(&self.pool)
+            .await?;
+        sqlx::query("UPDATE units.unit_derived_stats SET resting = false WHERE unit_id = ANY($1)")
             .bind(&ids)
             .execute(&self.pool)
             .await?;

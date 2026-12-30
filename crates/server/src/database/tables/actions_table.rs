@@ -431,6 +431,7 @@ impl ScheduledActionsTable {
                 duration_ms: row.get::<i64, _>("duration_ms") as u64,
                 completion_time: row.get::<i64, _>("completion_time") as u64,
                 name: None,
+                forced: row.get("forced"),
                 unit_ids: row
                     .get::<Vec<i64>, _>("unit_ids")
                     .into_iter()

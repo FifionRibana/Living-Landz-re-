@@ -1,10 +1,11 @@
 //! What people can do: statistics, hours of practice, trades, masters.
 
-use shared::ProfessionEnum;
 use shared::people::{
-    Catalogue, Hours, Learner, Master, Skill, Stats, forget, kept_alive, knowledge, learn, level,
+    Catalogue, Condition, Hours, Learner, Master, Skill, Stats, forget, kept_alive, knowledge, learn, level,
     settings, with_basics,
 };
+use shared::{ActionTypeEnum, ProfessionEnum};
+use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
 
 /// Someone at work, as they are now.
@@ -19,9 +20,17 @@ pub struct Worker {
     pub known: Hours,
     /// Whether someone learns from them at the moment.
     pub teaches: bool,
+    /// As it was at the last `feel`.
+    pub condition: Condition,
+    /// Whether a place where one breathes again is at hand.
+    pub soothed: bool,
 }
 
 impl Worker {
+    pub fn now(&self) -> Stats {
+        self.birth.at_age(self.age)
+    }
+
     /// The level that counts at work.
     pub fn knowledge(&self, skill: &Skill) -> f64 {
         knowledge(&self.known, skill, &self.birth, self.age)
@@ -30,6 +39,89 @@ impl Worker {
     /// The level of their own practice, for teaching.
     pub fn level(&self, skill: i16) -> f64 {
         level(self.known.get(&skill).copied().unwrap_or(0.0))
+    }
+}
+
+/// Seconds after the end of a round when it is clear that the server was stopped.
+const LATE: i64 = 5;
+
+/// Count in fatigue and stress the hours gone by since the last time, at work or not. Call it each
+/// time someone begins or leaves a work, and before reading how they are.
+pub async fn feel(db: &mut PgConnection, ids: &[u64], speed: u64) -> Result<(), sqlx::Error> {
+    let ids: Vec<i64> = ids.iter().map(|&id| id as i64).collect();
+    let works = [
+        ActionTypeEnum::CraftResource,
+        ActionTypeEnum::HarvestResource,
+        ActionTypeEnum::TrainUnit,
+    ];
+    // Someone whose round ended while the server was stopped worked until its end only.
+    let rows = sqlx::query(
+        "SELECT u.id, s.vigor, s.dexterity, s.perception, s.mind, s.will, s.presence,
+                (extract(epoch FROM now() - u.born_at) / 86400)::float8 AS days,
+                d.happiness, d.fatigue, d.stress, d.resting, d.soothed, a.id IS NOT NULL AS works,
+                (extract(epoch FROM until.at - d.felt_at) / 3600)::float8 AS hours,
+                extract(epoch FROM until.at)::float8 AS until
+         FROM units.units u
+         JOIN units.unit_base_stats s ON s.unit_id = u.id
+         JOIN units.unit_derived_stats d ON d.unit_id = u.id
+         LEFT JOIN actions.scheduled_actions a ON a.id = u.working_on_action_id
+              AND a.status_id IN (1, 2) AND a.action_type_id = ANY($2)
+         CROSS JOIN LATERAL (SELECT greatest(d.felt_at,
+              CASE WHEN a.completion_time < extract(epoch FROM now()) - $3
+                   THEN to_timestamp(a.completion_time) ELSE now() END) AS at) until
+         WHERE u.id = ANY($1) ORDER BY u.id FOR UPDATE OF d",
+    )
+    .bind(&ids)
+    .bind(works.map(ActionTypeEnum::to_id).to_vec())
+    .bind(LATE)
+    .fetch_all(&mut *db)
+    .await?;
+
+    let (mut who, mut fatigue, mut stress, mut until) = (vec![], vec![], vec![], vec![]);
+    for row in &rows {
+        let age = row.get::<f64, _>("days") / settings::DAYS_PER_YEAR;
+        let mut condition = condition_of(row);
+        let hours = row.get::<f64, _>("hours") * speed as f64;
+        let now = birth_of(row).at_age(age);
+        condition.pass(hours, row.get("works"), &now, row.get("soothed"));
+        who.push(row.get::<i64, _>("id"));
+        fatigue.push(condition.fatigue);
+        stress.push(condition.stress);
+        until.push(row.get::<f64, _>("until"));
+    }
+    sqlx::query(
+        "UPDATE units.unit_derived_stats d
+         SET fatigue = t.fatigue, stress = t.stress, felt_at = to_timestamp(t.until)
+         FROM unnest($1::bigint[], $2::float8[], $3::float8[], $4::float8[])
+              AS t(id, fatigue, stress, until)
+         WHERE d.unit_id = t.id",
+    )
+    .bind(&who)
+    .bind(&fatigue)
+    .bind(&stress)
+    .bind(&until)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+fn birth_of(row: &PgRow) -> Stats {
+    Stats {
+        vigor: row.get("vigor"),
+        dexterity: row.get("dexterity"),
+        perception: row.get("perception"),
+        mind: row.get("mind"),
+        will: row.get("will"),
+        presence: row.get("presence"),
+    }
+}
+
+fn condition_of(row: &PgRow) -> Condition {
+    Condition {
+        happiness: row.get("happiness"),
+        fatigue: row.get("fatigue"),
+        stress: row.get("stress"),
+        resting: row.get("resting"),
     }
 }
 
@@ -44,8 +136,10 @@ pub async fn load_workers(
                 s.vigor, s.dexterity, s.perception, s.mind, s.will, s.presence,
                 (extract(epoch FROM now() - u.born_at) / 86400)::float8 AS days,
                 EXISTS (SELECT FROM units.mentorships m
-                        WHERE m.master_id = u.id AND m.ended_at IS NULL) AS teaches
+                        WHERE m.master_id = u.id AND m.ended_at IS NULL) AS teaches,
+                d.happiness, d.fatigue, d.stress, d.resting, d.soothed
          FROM units.units u JOIN units.unit_base_stats s ON s.unit_id = u.id
+         JOIN units.unit_derived_stats d ON d.unit_id = u.id
          WHERE u.id = ANY($1) ORDER BY u.id",
     )
     .bind(&ids)
@@ -59,16 +153,11 @@ pub async fn load_workers(
             profession: ProfessionEnum::from_id(row.get("profession_id"))
                 .unwrap_or(ProfessionEnum::Unknown),
             age: row.get::<f64, _>("days") / settings::DAYS_PER_YEAR,
-            birth: Stats {
-                vigor: row.get("vigor"),
-                dexterity: row.get("dexterity"),
-                perception: row.get("perception"),
-                mind: row.get("mind"),
-                will: row.get("will"),
-                presence: row.get("presence"),
-            },
+            birth: birth_of(row),
             known: Hours::new(),
             teaches: row.get("teaches"),
+            condition: condition_of(row),
+            soothed: row.get("soothed"),
         })
         .collect();
 
@@ -104,7 +193,7 @@ pub async fn practise(
 ) -> Result<(), sqlx::Error> {
     let learner = Learner {
         birth: worker.birth,
-        now: worker.birth.at_age(worker.age),
+        now: worker.now(),
         trade: catalogue.trade(worker.profession.to_id()),
     };
     let before = worker.known.clone();

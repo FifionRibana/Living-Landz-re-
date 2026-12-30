@@ -104,10 +104,11 @@ pub fn start_action_rpc_handler(
                     cell,
                     resource_specific_type,
                     unit_ids,
+                    manner,
                 } => {
                     let post = Post { player_id, chunk_id, cell };
                     let order = Order::Harvest(resource_specific_type);
-                    action_processor.order_work(post, order, unit_ids).await;
+                    action_processor.order_work(post, order, unit_ids, manner).await;
                 }
                 ActionRequest::CraftResource {
                     player_id,
@@ -116,6 +117,7 @@ pub fn start_action_rpc_handler(
                     recipe_id,
                     quantity,
                     unit_ids,
+                    manner,
                 } => {
                     let post = Post { player_id, chunk_id, cell };
                     let recipe = game_state.find_recipe(&recipe_id).map(|recipe| recipe.id);
@@ -123,7 +125,7 @@ pub fn start_action_rpc_handler(
                     let recipe = recipe.unwrap_or_default();
                     let quantity = quantity.max(1);
                     action_processor
-                        .order_work(post, Order::Craft { recipe, quantity }, unit_ids)
+                        .order_work(post, Order::Craft { recipe, quantity }, unit_ids, manner)
                         .await;
                 }
                 ActionRequest::TrainUnit {
@@ -132,10 +134,11 @@ pub fn start_action_rpc_handler(
                     chunk_id,
                     cell,
                     target_profession,
+                    manner,
                 } => {
                     let post = Post { player_id, chunk_id, cell };
                     action_processor
-                        .order_work(post, Order::Train(target_profession), vec![unit_id])
+                        .order_work(post, Order::Train(target_profession), vec![unit_id], manner)
                         .await;
                 }
                 ActionRequest::StopWork {

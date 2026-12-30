@@ -30,7 +30,7 @@ use crate::states::{GameView, Overlay};
 type Draw = fn(&mut ChildSpawnerCommands, &mut Kit);
 
 /// File name, close to the capture's, fabric tint, content.
-const SCREENS: [(&str, f32, Draw); 39] = [
+const SCREENS: [(&str, f32, Draw); 41] = [
     ("00_connexion", 0.0, login),
     ("00_compte", 0.0, register),
     ("00_personnage", 0.0, |p, kit| {
@@ -44,6 +44,8 @@ const SCREENS: [(&str, f32, Draw); 39] = [
     ("02_bandeau_reduit", 0.3, reduced_screen),
     ("04_fiche_case", 0.3, cell_screen),
     ("05_fiche_atelier", 0.3, workshop_screen),
+    ("05_ordre_fatigue", 0.3, |p, kit| question_screen(p, kit, false)),
+    ("05_ordre_refuse", 0.3, |p, kit| question_screen(p, kit, true)),
     ("06_choisir_batiment", 0.3, choice_screen),
     ("07_fiche_personne", 0.3, person_screen),
     ("10_a_faire", 0.3, |p, kit| side(p, kit, Overlay::Todo)),
@@ -705,6 +707,21 @@ fn events_screen(p: &mut ChildSpawnerCommands, kit: &mut Kit) {
         chosen: 0,
     }
     .draw(p, kit);
+}
+
+fn question_screen(p: &mut ChildSpawnerCommands, kit: &mut Kit, refused: bool) {
+    workshop_screen(p, kit);
+    let lines = if refused {
+        vec!["Renaud Vasseur refuse : son stress est à 64".into()]
+    } else {
+        vec![
+            "Renaud Vasseur : fatigue 82, stress 64, 51 % plus lent, peut refuser (une fois sur cinq)"
+                .into(),
+            "Maël Lucas : fatigue 74, stress 22".into(),
+            "Repos nécessaire : 9 h".into(),
+        ]
+    };
+    question::Asked(shared::protocol::messages::OrderQuestionMsg { refused, lines }).draw(p, kit);
 }
 
 fn region_screen(p: &mut ChildSpawnerCommands, kit: &mut Kit) {

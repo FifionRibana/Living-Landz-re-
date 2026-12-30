@@ -151,7 +151,9 @@ impl Facts<'_> {
             .filter(|a| {
                 matches!(
                     a.status,
-                    ActionStatusEnum::Pending | ActionStatusEnum::InProgress
+                    ActionStatusEnum::Pending
+                        | ActionStatusEnum::InProgress
+                        | ActionStatusEnum::Resting
                 ) && Some(a.player_id) == me
                     && a.completion_time + 5 > now
             })
@@ -159,14 +161,17 @@ impl Facts<'_> {
         actions.sort_by_key(|a| (a.completion_time, a.action_id));
         actions
             .into_iter()
-            .map(|a| Task {
-                // Founding is not among the server's actions: it can't be ended.
-                token: (self.game.dev_mode && a.action_type != shared::ActionTypeEnum::FoundHamlet)
+            .map(|a| (a, a.status == ActionStatusEnum::Resting))
+            .map(|(a, rests)| Task {
+                // Founding is not among the server's actions, and rest takes its time: these can't
+                // be ended.
+                token: (self.game.dev_mode && !rests && a.action_type != shared::ActionTypeEnum::FoundHamlet)
                     .then_some(a.action_id),
                 work: a.action_type.is_work().then_some(a.action_id),
                 name: a
                     .action_name
                     .clone()
+                    .map(|name| if rests { text::rests(&name) } else { name })
                     .unwrap_or_else(|| a.action_type.to_name().into()),
                 icon: match a.action_type {
                     shared::ActionTypeEnum::BuildRoad => "route",

@@ -6,7 +6,7 @@ use crate::protocol::{
     TerritoryContourChunkData,
 };
 use crate::{
-    ActionStatusEnum, ActionTypeEnum, BuildingTypeEnum, OrganizationSummary, ProfessionEnum,
+    ActionStatusEnum, ActionTypeEnum, BuildingTypeEnum, Manner, OrganizationSummary, ProfessionEnum,
     ResourceSpecificTypeEnum, RoadChunkSdfData, SlotPosition, StreetData, TerritoryBorderChunkSdfData,
     TerrainChunkId, UnitData,
 };
@@ -43,6 +43,7 @@ pub struct ActionHarvestResourceMsg {
     pub cell: GridCell,
     pub resource_specific_type: ResourceSpecificTypeEnum,
     pub unit_ids: Vec<u64>,
+    pub manner: Manner,
 }
 
 /// Client requests resource crafting. Replaces ClientMessage::ActionCraftResource.
@@ -53,6 +54,7 @@ pub struct ActionCraftResourceMsg {
     pub recipe_id: String,
     pub quantity: u32,
     pub unit_ids: Vec<u64>,
+    pub manner: Manner,
 }
 
 /// Client requests unit training. Replaces ClientMessage::ActionTrainUnit.
@@ -62,6 +64,7 @@ pub struct ActionTrainUnitMsg {
     pub chunk_id: TerrainChunkId,
     pub cell: GridCell,
     pub target_profession: ProfessionEnum,
+    pub manner: Manner,
 }
 
 /// Client requests exploration. Replaces ClientMessage::ActionExplore.
@@ -93,6 +96,15 @@ pub struct ActionStatusMsg {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct ActionErrorMsg {
     pub reason: String,
+}
+
+/// The people given an order are tired, or refuse it: nothing started, the player decides.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct OrderQuestionMsg {
+    /// Someone refused; else they are only tired.
+    pub refused: bool,
+    /// One line each.
+    pub lines: Vec<String>,
 }
 
 /// Server notifies a non-lord unit moved.

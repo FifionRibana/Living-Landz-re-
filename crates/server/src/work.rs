@@ -7,16 +7,16 @@
 use std::collections::HashSet;
 
 use shared::grid::GridCell;
-use shared::people::{Condition, Master, Skill, settings, work_quality, work_speed};
+use shared::people::{Master, Skill, StressLevel, settings, work_quality, work_speed};
 use shared::{
     ActionBaseData, ActionData, ActionSpecificTypeEnum, ActionStatusEnum, ActionTypeEnum,
-    CraftResourceAction, HarvestResourceAction, HarvestYield, ProfessionEnum, Recipe,
+    CraftResourceAction, HarvestResourceAction, HarvestYield, Manner, ProfessionEnum, Recipe,
     ResourceSpecificTypeEnum, SpecificAction, TerrainChunkId, TrainUnitAction,
     trainable_professions,
 };
 
 use crate::action_processor::{ActionInfo, ActionProcessor};
-use crate::database::tables::{Worker, consume_items, create_items, load_workers, practise};
+use crate::database::tables::{Worker, consume_items, create_items, feel, load_workers, practise};
 use crate::networking::server::bridge::BridgeEvent;
 use crate::units::PortraitGenerator;
 
@@ -42,6 +42,7 @@ pub struct Post {
 /// What an order comes to, once everything is checked.
 struct Plan {
     name: String,
+    workers: Vec<Worker>,
     /// Real hours, before the factor of the development mode.
     hours: f64,
     action: SpecificAction,
@@ -59,11 +60,26 @@ fn best_of(workers: &[Worker], skill: &Skill) -> f64 {
 /// How fast they go together: 1 = one craftsman of level 7.
 fn speed_of(workers: &[Worker], skill: &Skill) -> f64 {
     let speed = |worker: &Worker| {
-        let alone = work_speed(worker.knowledge(skill), settings::ORDINARY_QUALITY, &Condition::FINE);
+        let alone = work_speed(worker.knowledge(skill), settings::ORDINARY_QUALITY, &worker.condition);
         let teaching = if worker.teaches { settings::TEACHING_SPEED } else { 1.0 };
         (alone * teaching).max(settings::SLOWEST)
     };
     workers.iter().map(speed).sum()
+}
+
+/// Hours until all of them are rested.
+fn rest_of<'a>(workers: impl IntoIterator<Item = &'a Worker>) -> f64 {
+    let hours = |one: &Worker| one.condition.rest_hours(&one.now(), one.soothed);
+    workers.into_iter().map(hours).fold(0.0, f64::max)
+}
+
+/// "6 h", "40 min", "3 jours".
+fn span(hours: f64) -> String {
+    match hours {
+        h if h < 1.0 => format!("{:.0} min", (h * 60.0).ceil()),
+        h if h < 48.0 => format!("{:.0} h", h.ceil()),
+        h => format!("{:.0} jours", (h / 24.0).ceil()),
+    }
 }
 
 /// "2,4": levels as people read them. Always rounded down, so as not to promise.
@@ -78,8 +94,8 @@ fn failed(error: impl std::fmt::Display) -> String {
 
 impl ActionProcessor {
     /// Carry out an order of a player, in place of what these people were doing.
-    pub async fn order_work(&self, post: Post, order: Order, unit_ids: Vec<u64>) {
-        if let Err(reason) = self.start_work(post, order, &unit_ids).await {
+    pub async fn order_work(&self, post: Post, order: Order, unit_ids: Vec<u64>, manner: Manner) {
+        if let Err(reason) = self.receive_order(post, order, &unit_ids, manner).await {
             self.bridge_sender.send(BridgeEvent::SendActionError {
                 player_id: post.player_id,
                 reason,
@@ -87,15 +103,96 @@ impl ActionProcessor {
         }
     }
 
-    async fn start_work(&self, post: Post, order: Order, unit_ids: &[u64]) -> Result<(), String> {
+    /// Tired people do not start without the player knowing it, and those at their wits' end may
+    /// refuse. Then nothing starts, and the player is asked.
+    async fn receive_order(
+        &self,
+        post: Post,
+        order: Order,
+        unit_ids: &[u64],
+        manner: Manner,
+    ) -> Result<(), String> {
         let plan = self.plan_work(post, order, unit_ids).await?;
+        let tired: Vec<&Worker> =
+            plan.workers.iter().filter(|one| one.condition.needs_rest()).collect();
+        let ask = |refused, lines| {
+            let player_id = post.player_id;
+            self.bridge_sender.send(BridgeEvent::SendOrderQuestion { player_id, refused, lines });
+        };
+        match manner {
+            Manner::Ask if !tired.is_empty() => {
+                ask(false, self.describe_tired(&tired));
+                return Ok(());
+            }
+            Manner::Ask | Manner::AfterRest => {}
+            Manner::Now => {
+                let refusal = |one: &Worker| StressLevel::of(one.condition.stress).refusal();
+                let refusing: Vec<String> = plan
+                    .workers
+                    .iter()
+                    .filter(|one| rand::random::<f64>() < refusal(one))
+                    .map(|one| format!("{} refuse : son stress est à {:.0}", one.name, one.condition.stress))
+                    .collect();
+                if !refusing.is_empty() {
+                    ask(true, refusing);
+                    return Ok(());
+                }
+            }
+            Manner::Insist => {
+                for one in &tired {
+                    let mut after = one.condition;
+                    after.shock(settings::INSISTING, &one.now());
+                    sqlx::query("UPDATE units.unit_derived_stats SET stress = $2 WHERE unit_id = $1")
+                        .bind(one.id as i64)
+                        .bind(after.stress)
+                        .execute(&self.db_tables.pool)
+                        .await
+                        .map_err(failed)?;
+                }
+            }
+        }
+        let forced = matches!(manner, Manner::Now | Manner::Insist) && !tired.is_empty();
         self.leave_work(unit_ids).await;
+        if !forced && !tired.is_empty() {
+            // Written as a round already over: the next one comes after the rest.
+            let info = self.write_round(post, &plan, unit_ids, ActionStatusEnum::Completed, false);
+            let info = info.await?;
+            return self.rest(info, &plan.workers).await;
+        }
+        self.start_work(post, plan, unit_ids, forced).await
+    }
+
+    /// Begin a round.
+    async fn start_work(
+        &self,
+        post: Post,
+        plan: Plan,
+        unit_ids: &[u64],
+        forced: bool,
+    ) -> Result<(), String> {
         if let Some((pupil, trade, skill, master)) = &plan.lesson {
             self.begin_lesson(post.player_id, pupil, *trade, *skill, master.as_ref()).await?;
         }
+        self.set_resting(unit_ids, false).await?;
+        let status = ActionStatusEnum::Pending;
+        let info = self.write_round(post, &plan, unit_ids, status, forced).await?;
+        self.send_status(&info);
+        self.add_action(info).await;
+        Ok(())
+    }
 
+    /// Write a round in the database, with its people tied to it.
+    async fn write_round(
+        &self,
+        post: Post,
+        plan: &Plan,
+        unit_ids: &[u64],
+        status: ActionStatusEnum,
+        forced: bool,
+    ) -> Result<ActionInfo, String> {
         let start_time = now();
         let duration_ms = self.dev_config.apply_speed((plan.hours * MS_PER_HOUR) as u64);
+        let completion_time = start_time + duration_ms / 1000;
         let base_data = ActionBaseData {
             player_id: post.player_id,
             chunk: post.chunk_id,
@@ -104,38 +201,97 @@ impl ActionProcessor {
             action_specific_type: plan.specific_type,
             start_time,
             duration_ms,
-            completion_time: start_time + duration_ms / 1000,
-            status: ActionStatusEnum::Pending,
+            completion_time,
+            status,
         };
         let action_data = ActionData {
             base_data,
-            specific_data: plan.action,
+            specific_data: plan.action.clone(),
         };
         let action_id = self.db_tables.actions.add_scheduled_action(&action_data).await?;
-        sqlx::query("UPDATE actions.scheduled_actions SET work_hours = $2 WHERE id = $1")
+        sqlx::query("UPDATE actions.scheduled_actions SET work_hours = $2, forced = $3 WHERE id = $1")
             .bind(action_id as i64)
             .bind(plan.hours)
+            .bind(forced)
             .execute(&self.db_tables.pool)
             .await
             .map_err(failed)?;
         self.db_tables.units.set_units_working_on(unit_ids, action_id).await?;
-
-        let info = ActionInfo {
+        Ok(ActionInfo {
             action_id,
             player_id: post.player_id,
             chunk_id: post.chunk_id,
             cell: post.cell,
             action_type: plan.action_type,
-            status: ActionStatusEnum::Pending,
+            status,
             start_time,
             duration_ms,
-            completion_time: start_time + duration_ms / 1000,
-            name: Some(plan.name),
+            completion_time,
+            name: Some(plan.name.clone()),
+            forced,
             unit_ids: unit_ids.to_vec(),
-        };
+        })
+    }
+
+    // ---------- Rest ----------
+
+    /// Count what their hours, at work or not, did to these people.
+    async fn feel(&self, unit_ids: &[u64]) -> Result<(), String> {
+        let mut db = self.db_tables.pool.begin().await.map_err(failed)?;
+        feel(&mut db, unit_ids, self.dev_config.speed_factor()).await.map_err(failed)?;
+        db.commit().await.map_err(failed)
+    }
+
+    async fn set_resting(&self, unit_ids: &[u64], resting: bool) -> Result<(), String> {
+        let ids: Vec<i64> = unit_ids.iter().map(|&id| id as i64).collect();
+        sqlx::query("UPDATE units.unit_derived_stats SET resting = $2 WHERE unit_id = ANY($1)")
+            .bind(&ids)
+            .bind(resting)
+            .execute(&self.db_tables.pool)
+            .await
+            .map_err(failed)?;
+        Ok(())
+    }
+
+    /// People tied to a finished round rest, all together, before the next one.
+    async fn rest(&self, mut info: ActionInfo, workers: &[Worker]) -> Result<(), String> {
+        self.set_resting(&info.unit_ids, true).await?;
+        info.status = ActionStatusEnum::Resting;
+        info.start_time = now();
+        info.duration_ms = self.dev_config.apply_speed((rest_of(workers) * MS_PER_HOUR) as u64);
+        // Rounded up, so as not to wake them just before the end.
+        info.completion_time = info.start_time + info.duration_ms / 1000 + 1;
         self.send_status(&info);
         self.add_action(info).await;
         Ok(())
+    }
+
+    /// What the player reads before choosing to let people rest or not.
+    fn describe_tired(&self, tired: &[&Worker]) -> Vec<String> {
+        let mut lines: Vec<String> = tired
+            .iter()
+            .map(|one| {
+                let condition = one.condition;
+                let slower = 100.0 * (1.0 - condition.speed());
+                let slower = if slower < 1.0 {
+                    String::new()
+                } else {
+                    format!(", {slower:.0} % plus lent")
+                };
+                let risk = match StressLevel::of(condition.stress) {
+                    StressLevel::Worn => ", peut refuser (une fois sur cinq)",
+                    StressLevel::Crisis => ", peut refuser (une fois sur deux)",
+                    _ => "",
+                };
+                format!(
+                    "{} : fatigue {:.0}, stress {:.0}{slower}{risk}",
+                    one.name, condition.fatigue, condition.stress,
+                )
+            })
+            .collect();
+        let hours = rest_of(tired.iter().copied()) / self.dev_config.speed_factor() as f64;
+        lines.push(format!("Repos nécessaire : {}", span(hours)));
+        lines
     }
 
     /// Check an order and count its time. The error is what the player reads.
@@ -183,6 +339,7 @@ impl ActionProcessor {
             }
         }
 
+        self.feel(unit_ids).await?;
         let catalogue = &self.game_state.people;
         let mut db = self.db_tables.pool.acquire().await.map_err(failed)?;
         let workers = load_workers(&mut db, catalogue, unit_ids).await.map_err(failed)?;
@@ -222,6 +379,7 @@ impl ActionProcessor {
                     action_type: ActionTypeEnum::CraftResource,
                     specific_type: ActionSpecificTypeEnum::CraftResource,
                     lesson: None,
+                    workers,
                 })
             }
             Order::Harvest(resource) => {
@@ -240,6 +398,7 @@ impl ActionProcessor {
                     action_type: ActionTypeEnum::HarvestResource,
                     specific_type: ActionSpecificTypeEnum::HarvestResource,
                     lesson: None,
+                    workers,
                 })
             }
             Order::Train(target_profession) => {
@@ -270,6 +429,7 @@ impl ActionProcessor {
                     action_type: ActionTypeEnum::TrainUnit,
                     specific_type: ActionSpecificTypeEnum::TrainUnit,
                     lesson: Some((pupil.clone(), target_profession, skill.id, master)),
+                    workers,
                 })
             }
         }
@@ -326,6 +486,9 @@ impl ActionProcessor {
         let order = self.load_order(info).await?;
         let lord = self.find_lord_unit_id(info.player_id).await?.ok_or("Aucun seigneur trouvé")?;
         let mut tx = self.db_tables.pool.begin().await.map_err(failed)?;
+        // Before the status changes: until now, they were at work.
+        let speed = self.dev_config.speed_factor();
+        feel(&mut tx, &info.unit_ids, speed).await.map_err(failed)?;
         let hours: f64 = sqlx::query_scalar(
             "UPDATE actions.scheduled_actions SET status_id = $2 WHERE id = $1 RETURNING work_hours",
         )
@@ -431,14 +594,24 @@ impl ActionProcessor {
             chunk_id: info.chunk_id,
             cell: info.cell,
         };
-        let next = match self.load_order(info).await {
-            Ok(order) => self.start_work(post, order, &tied).await,
-            Err(reason) => Err(reason),
-        };
-        if let Err(reason) = next {
+        if let Err(reason) = self.next_round(info, post, &tied).await {
             self.free(info.player_id, &tied).await;
             self.stopped(info, &reason);
         }
+    }
+
+    async fn next_round(&self, info: &ActionInfo, post: Post, tied: &[u64]) -> Result<(), String> {
+        let order = self.load_order(info).await?;
+        let plan = self.plan_work(post, order, tied).await?;
+        if !info.forced && plan.workers.iter().any(|one| one.condition.needs_rest()) {
+            let info = ActionInfo {
+                name: Some(plan.name),
+                unit_ids: tied.to_vec(),
+                ..info.clone()
+            };
+            return self.rest(info, &plan.workers).await;
+        }
+        self.start_work(post, plan, tied, info.forced).await
     }
 
     /// Tell the player why a work goes no further.
@@ -473,6 +646,10 @@ impl ActionProcessor {
     /// Take people away from their work. A work without anyone left is cancelled; the others go
     /// on, and the next round counts without them.
     pub async fn leave_work(&self, unit_ids: &[u64]) {
+        // While they are still tied to it: those hours count.
+        if let Err(e) = self.feel(unit_ids).await {
+            tracing::error!("Failed to count the hours of {unit_ids:?}: {e}");
+        }
         let leaving: HashSet<u64> = unit_ids.iter().copied().collect();
         let mut actions = self.active_actions.write().await;
         for info in actions.values_mut() {
@@ -531,7 +708,9 @@ impl ActionProcessor {
             status: info.status,
             action_type: info.action_type,
             completion_time: info.completion_time,
-            action_name: info.name.clone(),
+            action_name: info.name.as_ref().map(|name| {
+                if info.forced { format!("{name}, sans repos") } else { name.clone() }
+            }),
             unit_ids: info.unit_ids.clone(),
         });
     }

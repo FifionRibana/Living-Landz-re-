@@ -41,6 +41,8 @@ pub struct ActionInfo {
     pub completion_time: u64,
     /// What the player reads.
     pub name: Option<String>,
+    /// A work that goes on without rest.
+    pub forced: bool,
     /// Those who are busy with it.
     pub unit_ids: Vec<u64>,
 }
@@ -244,6 +246,7 @@ impl ActionProcessor {
         let mut to_complete = Vec::new();
         let mut finished_works = Vec::new();
         let mut failed_works = Vec::new();
+        let mut rested = Vec::new();
 
         // Trouver les actions InProgress qui sont terminées
         for (action_id, action_info) in active_actions.iter() {
@@ -258,6 +261,11 @@ impl ActionProcessor {
                 && current_time >= action_info.completion_time
             {
                 to_complete.push(*action_id);
+            }
+            if action_info.status == ActionStatusEnum::Resting
+                && current_time >= action_info.completion_time
+            {
+                rested.push(*action_id);
             }
         }
 
@@ -545,6 +553,7 @@ impl ActionProcessor {
 
         // Nettoyer les actions complétées du cache (optionnel)
         active_actions.retain(|_, action| action.status != ActionStatusEnum::Completed);
+        let rested: Vec<_> = rested.iter().filter_map(|id| active_actions.remove(id)).collect();
         drop(active_actions);
 
         for action_id in failed_works {
@@ -552,7 +561,7 @@ impl ActionProcessor {
                 tracing::error!("Failed to end action {action_id}: {e}");
             }
         }
-        for info in finished_works {
+        for info in finished_works.into_iter().chain(rested) {
             self.repeat_work(&info).await;
         }
     }
@@ -1735,6 +1744,7 @@ impl ActionProcessor {
             duration_ms: action_data.base_data.duration_ms,
             completion_time,
             name: None,
+            forced: false,
             unit_ids: match &action_data.specific_data {
                 shared::SpecificAction::MoveUnit(a) => vec![a.unit_id],
                 _ => vec![],

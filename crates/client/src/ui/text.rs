@@ -249,6 +249,13 @@ texts! {
     NamedUnits => "Unités nommées",
     ConditionsLater => "Ici viendront les conditions pour grandir.",
     Dissolve => "Dissoudre le domaine",
+    TheyAreTired => "Il faudrait se reposer",
+    TheyRefuse => "L'ordre est refusé",
+    WithoutRest => "Tout de suite : ils travailleront sans repos jusqu'à un nouvel ordre.",
+    InsistingCosts => "Insister ajoute 5 de stress. Ils travailleront sans repos.",
+    AtOnce => "Tout de suite",
+    Insist => "Insister",
+    RestFirst => "Laisser souffler",
     ReallyDissolve => "Dissoudre ce domaine ?",
     MoneyLater => "Le serveur n'envoie pas encore les comptes.",
     Shrinking => "Ressources qui baissent",
@@ -456,6 +463,11 @@ impl From<Key> for String {
     fn from(key: Key) -> Self {
         key.fr().to_owned()
     }
+}
+
+/// A work that waits for its people to be rested.
+pub fn rests(work: &str) -> String {
+    format!("Repos, puis {work}")
 }
 
 /// Chêne, hêtre et charme. Nothing for no name, and no name twice.

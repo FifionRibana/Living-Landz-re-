@@ -36,4 +36,24 @@ CREATE TABLE resources.item_needs (     -- what an item brings
     PRIMARY KEY (item_id, need_id)
 );
 
+-- ---------- How people are ----------
+ALTER TABLE units.unit_derived_stats DROP CONSTRAINT chk_happiness;
+ALTER TABLE units.unit_derived_stats
+    DROP COLUMN mental_health,          -- stress takes its place
+    ALTER COLUMN happiness TYPE double precision,
+    ADD COLUMN fatigue double precision NOT NULL DEFAULT 0 CHECK (fatigue BETWEEN 0 AND 100),
+    ADD COLUMN stress  double precision NOT NULL DEFAULT 0 CHECK (stress  BETWEEN 0 AND 100),
+    ADD COLUMN resting boolean NOT NULL DEFAULT false,
+    ADD COLUMN soothed boolean NOT NULL DEFAULT false,      -- a tavern, a temple or baths in the domain
+    ADD COLUMN unhappy_days double precision NOT NULL DEFAULT 0,    -- in a row, for leaving
+    ADD COLUMN felt_at timestamptz NOT NULL DEFAULT now(),  -- fatigue and stress are counted up to there
+    ADD CONSTRAINT chk_happiness CHECK (happiness BETWEEN 0 AND 100);
+-- Nobody without a condition.
+INSERT INTO units.unit_derived_stats (unit_id) SELECT id FROM units.units ON CONFLICT DO NOTHING;
+-- Replaced by the needs; the server never filled it.
+DROP TABLE units.unit_consumption_demands;
+
+-- An order given in spite of fatigue goes on without rest, until another one.
+ALTER TABLE actions.scheduled_actions ADD COLUMN forced boolean NOT NULL DEFAULT false;
+
 COMMIT;

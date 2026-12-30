@@ -33,6 +33,7 @@ pub mod orders;
 pub mod people;
 pub mod person;
 pub mod production;
+pub mod question;
 pub mod region;
 pub mod settings;
 pub mod sheet;
@@ -54,6 +55,7 @@ impl Plugin for ScreensPlugin {
         };
         app.insert_resource(nav)
             .init_resource::<facts::Portraits>()
+            .init_resource::<question::Question>()
             .configure_sets(
                 Update,
                 ScreenSet
@@ -90,6 +92,7 @@ impl Plugin for ScreensPlugin {
                         messages::update,
                         (settings::dye, settings::follow_weather, settings::follow_speed, settings::update).chain(),
                     ),
+                    question::update,
                     orders::ask_stock,
                 )
                     .chain()

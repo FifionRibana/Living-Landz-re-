@@ -8,7 +8,7 @@ use crate::protocol::{
     components::{LordPosition, OwnedByPlayer},
     messages::{
         ActionBuildBuildingMsg, ActionBuildRoadMsg, ActionCompletedMsg, ActionCraftResourceMsg,
-        ActionErrorMsg, ActionExploreMsg, ActionHarvestResourceMsg, ActionMoveUnitMsg,
+        ActionErrorMsg, OrderQuestionMsg, ActionExploreMsg, ActionHarvestResourceMsg, ActionMoveUnitMsg,
         ActionStatusMsg, ActionTrainUnitMsg, DebugErrorMsg, DebugOrganizationCreatedMsg,
         DebugOrganizationDeletedMsg, DebugUnitSpawnedMsg, ExplorationPatchMsg,
         GameDataMsg, HamletFoundErrorMsg, HamletFoundedMsg, InventoryDataMsg, InventoryUpdateMsg,
@@ -70,6 +70,8 @@ impl Plugin for ProtocolPlugin {
 
         // Messages: server → client
         app.register_message::<ActionStatusMsg>()
+            .add_direction(NetworkDirection::ServerToClient);
+        app.register_message::<OrderQuestionMsg>()
             .add_direction(NetworkDirection::ServerToClient);
         app.register_message::<ActionErrorMsg>()
             .add_direction(NetworkDirection::ServerToClient);
