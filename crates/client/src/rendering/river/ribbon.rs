@@ -1,4 +1,4 @@
-//! River ribbons: turns the courses traced by [`shared::river_course`] into narrow
+//! Ribbons: turns the courses traced by [`shared::river_course`] into narrow
 //! strips of triangles. Pure geometry — no ECS, no assets — so it is unit-tested.
 //!
 //! Every vertex knows its distance from the source (`s`) and its signed distance to
@@ -17,16 +17,17 @@ pub struct RibbonTile {
     pub positions: Vec<[f32; 3]>,
     /// `(s, d)`: distance from the source, signed distance to the axis (right bank > 0).
     pub uvs: Vec<[f32; 2]>,
-    /// `(half_width, bend, rapid, tint)`. Bend is positive when turning right.
+    /// What the shader reads. River: `(half_width, bend, rapid, tint)`, bend positive when
+    /// turning right. Cliff: `(height, facing, scree, rock)`.
     pub profiles: Vec<[f32; 4]>,
     pub indices: Vec<u32>,
 }
 
-/// Curvature at each section, in 1/metre, positive when turning right.
-fn curvatures(river: &[Section], metres_per_unit: f32) -> Vec<f32> {
-    let mut out = vec![0.0; river.len()];
-    for (i, w) in river.windows(3).enumerate() {
-        let (into, out_of) = (w[1].pos - w[0].pos, w[2].pos - w[1].pos);
+/// Curvature at each point, in 1/metre, positive when turning right.
+fn curvatures(points: &[Vec2], metres_per_unit: f32) -> Vec<f32> {
+    let mut out = vec![0.0; points.len()];
+    for (i, w) in points.windows(3).enumerate() {
+        let (into, out_of) = (w[1] - w[0], w[2] - w[1]);
         let run = 0.5 * (into.length() + out_of.length()) * metres_per_unit;
         out[i + 1] = out_of.angle_to(into) / run.max(0.01);
     }
@@ -49,15 +50,33 @@ pub fn extrude(
     tile_size: f32,
     tiles: &mut HashMap<IVec2, RibbonTile>,
 ) {
-    let last = river.len() - 1;
-    let bends = curvatures(river, metres_per_unit);
+    let axis: Vec<Vec2> = river.iter().map(|section| section.pos).collect();
+    strip(&axis, metres_per_unit, tile_size, tiles, |i, bends| {
+        let section = &river[i];
+        let half_width = section.half_width * metres_per_unit;
+        let bend = (mean_bend(river, bends, i) * half_width * 4.0).clamp(-1.0, 1.0);
+        ([half_width + BANK_M; 2], [half_width, bend, section.rapid, section.tint])
+    });
+}
+
+/// Appends a strip that follows a line to the tiles it crosses. `profile` gives, at each
+/// point, the reach to the right and to the left in metres, and what the shader reads.
+pub fn strip(
+    line: &[Vec2],
+    metres_per_unit: f32,
+    tile_size: f32,
+    tiles: &mut HashMap<IVec2, RibbonTile>,
+    profile: impl Fn(usize, &[f32]) -> ([f32; 2], [f32; 4]),
+) {
+    let last = line.len() - 1;
+    let bends = curvatures(line, metres_per_unit);
     let mut s = 0.0;
     let mut previous: Option<([[f32; 3]; 2], [[f32; 2]; 2], [f32; 4])> = None;
     let mut open: Option<(IVec2, u32)> = None; // tile being filled, index of its last pair
 
-    for (i, section) in river.iter().enumerate() {
-        let into = section.pos - river[i.saturating_sub(1)].pos;
-        let out_of = river[(i + 1).min(last)].pos - section.pos;
+    for (i, pos) in line.iter().enumerate() {
+        let into = pos - line[i.saturating_sub(1)];
+        let out_of = line[(i + 1).min(last)] - pos;
         s += into.length() * metres_per_unit;
         let tangent = (into.normalize_or_zero() + out_of.normalize_or_zero()).normalize_or(Vec2::X);
         let right = Vec2::new(tangent.y, -tangent.x);
@@ -66,30 +85,20 @@ pub fn extrude(
         // otherwise it folds over itself. Look at the neighbours too: the strip has to
         // narrow before the bend, not in it.
         let around = &bends[i.saturating_sub(SUBDIVISIONS)..=(i + SUBDIVISIONS).min(last)];
-        let half_width = section.half_width * metres_per_unit;
-        let reach = half_width + BANK_M;
-        let limit = |tightest: f32| reach.min(0.8 / tightest.max(1e-4));
-        let on_right = limit(around.iter().copied().fold(0.0, f32::max));
-        let on_left = limit(around.iter().map(|c| -c).fold(0.0, f32::max));
+        let ([reach_right, reach_left], values) = profile(i, &bends);
+        let limit = |tightest: f32| 0.8 / tightest.max(1e-4);
+        let on_right = reach_right.min(limit(around.iter().copied().fold(0.0, f32::max)));
+        let on_left = reach_left.min(limit(around.iter().map(|c| -c).fold(0.0, f32::max)));
 
-        let at = |d: f32| {
-            (section.pos + right * d / metres_per_unit)
-                .extend(0.0)
-                .to_array()
-        };
+        let at = |d: f32| (pos + right * d / metres_per_unit).extend(0.0).to_array();
         let pair = (
             [at(on_right), at(-on_left)],
             [[s, on_right], [s, -on_left]],
-            [
-                half_width,
-                (mean_bend(river, &bends, i) * half_width * 4.0).clamp(-1.0, 1.0),
-                section.rapid,
-                section.tint,
-            ],
+            values,
         );
 
         if let Some(before) = previous {
-            let key = (section.pos / tile_size).floor().as_ivec2();
+            let key = (pos / tile_size).floor().as_ivec2();
             let tile = tiles.entry(key).or_default();
             let push = |tile: &mut RibbonTile, p: ([[f32; 3]; 2], [[f32; 2]; 2], [f32; 4])| {
                 let first = tile.positions.len() as u32;

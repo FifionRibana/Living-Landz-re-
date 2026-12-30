@@ -1,3 +1,4 @@
+pub mod cliff;
 pub mod debug_voronoi;
 pub mod mist;
 pub mod river;

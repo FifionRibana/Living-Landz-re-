@@ -6,7 +6,7 @@
 //! shows and they blend by themselves. The terrain shader does
 //! not need to know there is a river. No-op for maps without a `.ymir` (Azgaar).
 
-mod ribbon;
+pub mod ribbon;
 
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, MeshVertexBufferLayoutRef, PrimitiveTopology};
@@ -35,7 +35,7 @@ const WATER_Z: f32 = -600.0;
 pub const ART_METRES_PER_UNIT: f32 = 43.0 / (1.732_050_8 * shared::constants::HEX_SIZE);
 
 /// One mesh per tile of this size (world units), so rivers off screen are culled.
-const TILE_SIZE: f32 = 6000.0;
+pub const TILE_SIZE: f32 = 6000.0;
 
 #[derive(Clone, Copy, ShaderType)]
 pub struct RiverParams {
@@ -204,8 +204,8 @@ fn ground_at(terrain: &TerrainGlobalData, p: [f32; 2]) -> Ground {
 }
 
 /// `s, d` travel in the UVs and the profile in the vertex colour: the stock 2D vertex
-/// shader already carries both, so rivers need no vertex shader of their own.
-fn into_mesh(tile: RibbonTile) -> Mesh {
+/// shader already carries both, so ribbons need no vertex shader of their own.
+pub fn into_mesh(tile: RibbonTile) -> Mesh {
     Mesh::new(
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::RENDER_WORLD,

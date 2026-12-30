@@ -22,6 +22,7 @@ use crate::rendering::terrain::components::TreeChunkMesh;
 use crate::rendering::terrain::materials::{
     BiomeParams, ChunkInfo, HeightmapParams, MetricParams, RoadParams, ShoreParams, TreeMaterial,
 };
+use crate::rendering::cliff::is_steep;
 use crate::rendering::river::ART_METRES_PER_UNIT;
 use crate::rendering::water::{WaterMaterial, spawn_chunk_water};
 use crate::state::resources::{ConnectionStatus, WorldCache};
@@ -428,7 +429,8 @@ pub fn spawn_terrain(
                 let chunk_buildings = world_cache.buildings_for_chunk(&terrain.id);
                 if let Some(tree_mesh) =
                     build_tree_mesh_for_chunk(&chunk_buildings, &grid_config, &tree_atlas, |p| {
-                        (biome_at(&world_cache, p), !in_water(terrain, p))
+                        let steep = world_cache.get_terrain_global().is_some_and(|map| is_steep(map, p));
+                        (biome_at(&world_cache, p), !steep && !in_water(terrain, p))
                     })
                 {
                     let quad_count = tree_mesh
@@ -888,7 +890,7 @@ fn in_water(terrain: &TerrainChunkData, pos: Vec2) -> bool {
     })
 }
 
-/// Build a tree mesh for a single chunk's buildings, on dry ground only.
+/// Build a tree mesh for a single chunk's buildings, neither in water nor on a cliff.
 /// Returns None if the chunk has no trees.
 /// Vertex Z = -world_y * 0.0001 for depth-buffer Y-sorting (same as building sprites).
 fn build_tree_mesh_for_chunk(
@@ -959,8 +961,8 @@ fn build_tree_mesh_for_chunk(
             let size = 2.0 * HEX_SIZE * scale_var;
             // The 128 px drawing fills the top left quarter of its 256 px atlas cell.
             let foot = Vec2::new(if flip_x { 0.25 } else { -0.25 }, 0.02) * size;
-            let (biome, dry) = ground_at(pos + foot);
-            if !dry {
+            let (biome, can_grow) = ground_at(pos + foot);
+            if !can_grow {
                 continue;
             }
 
