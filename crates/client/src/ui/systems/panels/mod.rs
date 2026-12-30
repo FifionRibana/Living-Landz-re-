@@ -1,5 +1,3 @@
-mod settings;
-pub use settings::*;
 pub mod components;
 
 pub mod auth;

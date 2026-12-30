@@ -34,6 +34,7 @@ pub mod people;
 pub mod person;
 pub mod production;
 pub mod region;
+pub mod settings;
 pub mod sheet;
 pub mod time;
 pub mod todo;
@@ -83,6 +84,7 @@ impl Plugin for ScreensPlugin {
                         book::update,
                         book::update_search,
                         messages::update,
+                        settings::update,
                     ),
                     orders::ask_stock,
                 )

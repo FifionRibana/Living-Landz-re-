@@ -122,10 +122,6 @@ impl Plugin for UiPlugin {
                 )
                     .chain(),
             )
-            .add_systems(
-                OnEnter(GameView::Settings),
-                systems::panels::setup_settings_panel,
-            )
             // ─── Pause menu overlay ────────────────────────────────────
             .add_systems(
                 OnEnter(Overlay::PauseMenu),
