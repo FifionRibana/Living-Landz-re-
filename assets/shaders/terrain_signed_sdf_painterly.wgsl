@@ -1,6 +1,6 @@
 #import bevy_sprite::mesh2d_vertex_output::VertexOutput
 #import "shaders/rendu_carte.wgsl"::{plage, berge_lac, sur, lin}
-#import "shaders/biomes.wgsl"::{BiomePalette, get_biome_palette}
+#import "shaders/biomes.wgsl"::{BiomePalette, biome_blend, get_biome_palette}
 
 // Distance to the sea (r) and to the lakes (g), positive on land.
 @group(2) @binding(0) var sdf_texture: texture_2d<f32>;
@@ -196,13 +196,9 @@ fn vegetation_from_uv(uv: vec2<f32>, world_pos: vec2<f32>, base_green: vec3<f32>
     let data = textureSample(biome_texture, biome_sampler, uv);
     let primary_id = u32(data.r * 15.0 + 0.5);
     let secondary_id = u32(data.g * 15.0 + 0.5);
-    let blend = data.b;
+    let blend = biome_blend(data.b);
 
     let palette_a = get_biome_palette(primary_id);
-
-    if (blend < 0.01) {
-        let primary_id = u32(data.r * 15.0 + 0.5);
-    }
 
     let palette_b = get_biome_palette(secondary_id);
     let veg_a = painterly_vegetation_biome(world_pos, palette_a, base_green);
@@ -218,21 +214,17 @@ fn sample_vegetation_with_biome_blend(
     let biome_dims = vec2<f32>(textureDimensions(biome_texture));
 
     let data_center = textureSample(biome_texture, biome_sampler, uv);
-    let blend_center = data_center.b;
+    let blend_center = biome_blend(data_center.b);
 
-    // Fast path: far from any biome boundary (server blend factor B < 0.01) → a
-    // single palette, no blur. Both paths now carry a real distance-based blend
-    // factor — Azgaar from its triangulation, the Ymir path from biome.u8 — so
-    // this cheap path handles biome interiors and the multi-sample blur below runs
-    // only at boundaries (B >= 0.01). (Replaces the always-on Ymir blur from 8d28819.)
-    if (blend_center < 0.01) {
+    // Far from another biome: a single palette, no blur.
+    if (blend_center <= 0.0) {
         let primary_id = u32(data_center.r * 15.0 + 0.5);
         let palette = get_biome_palette(primary_id);
         return painterly_vegetation_biome(world_pos, palette, base_green);
     }
 
-    // Multi-sample blur everywhere
-    let spread = 20.0 / vec2<f32>(textureDimensions(biome_texture)).x;
+    // The blur narrows to nothing where the blend ends, to meet the plain ground.
+    let spread = min(4.0 * blend_center, 1.0) * 20.0 / vec2<f32>(textureDimensions(biome_texture)).x;
 
     let n0  = fbm(world_pos * 0.03 + vec2<f32>(11.1, 22.2), 2);
     let n1  = fbm(world_pos * 0.03 + vec2<f32>(33.3, 44.4), 2);
@@ -399,7 +391,7 @@ fn biome_sand(biome_id: u32) -> vec3<f32> {
 fn paint_shores(ground: vec3<f32>, shores: vec2<f32>, world_pos: vec2<f32>, global_uv: vec2<f32>, flatness: f32) -> vec3<f32> {
     let p = vec2<f32>(world_pos.x, -world_pos.y) * shore_params.x;
     let biome = textureSampleLevel(biome_texture, biome_sampler, global_uv, 0.0);
-    let sand = mix(biome_sand(u32(biome.r * 15.0 + 0.5)), biome_sand(u32(biome.g * 15.0 + 0.5)), biome.b);
+    let sand = mix(biome_sand(u32(biome.r * 15.0 + 0.5)), biome_sand(u32(biome.g * 15.0 + 0.5)), biome_blend(biome.b));
     let layer = sur(plage(p, -shores.x, 25.0 * flatness, sand), berge_lac(p, shores.y, flatness));
     return layer.rgb + ground * (1.0 - layer.a);
 }

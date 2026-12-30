@@ -167,6 +167,13 @@ fn get_biome_palette(biome_id: u32) -> BiomePalette {
     return p;
 }
 
+/// Share of the second biome. The server stops looking for one 16 half texels away, where
+/// its raw factor is still 0.21: this brings it down to 0 there, without a visible edge.
+fn biome_blend(raw: f32) -> f32 {
+    let t = saturate((raw - 0.215) / 0.285);
+    return 0.5 * t * t;
+}
+
 /// Plain colour of the ground, without its brush strokes.
 fn biome_ground(biome_id: u32) -> vec3<f32> {
     let p = get_biome_palette(biome_id);
