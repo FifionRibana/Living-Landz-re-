@@ -19,11 +19,7 @@ use crate::grid::resources::SelectedHexes;
 use crate::state::resources::WorldCache;
 use crate::states::{AppState, GameView, Overlay};
 
-/// Categories of the encyclopedia to come.
-pub mod book {
-    pub const BUILDINGS: usize = 3;
-    pub const JOBS: usize = 4;
-}
+pub mod book;
 pub mod clock;
 pub mod domain;
 pub mod events;
@@ -83,6 +79,8 @@ impl Plugin for ScreensPlugin {
                         domain::update,
                         production::update,
                         market::update,
+                        book::update,
+                        book::update_search,
                     ),
                     orders::ask_stock,
                 )
