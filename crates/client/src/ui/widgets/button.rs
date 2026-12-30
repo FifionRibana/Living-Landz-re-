@@ -16,6 +16,34 @@ pub enum ButtonLook {
     Bare,
 }
 
+impl ButtonLook {
+    /// Background at rest and under the cursor, edge, words.
+    pub fn colors(self, theme: &Theme) -> (Color, Color, Color, Color) {
+        match self {
+            Self::Main => (
+                theme.domain,
+                theme.domain.lighter(0.05),
+                theme.domain,
+                Color::WHITE,
+            ),
+            Self::Quiet => (theme::QUIET, theme::LINE, theme::LINE_STRONG, theme::TEXT),
+            Self::Active => (
+                theme::ACTIVE,
+                theme::ACTIVE,
+                theme::ACTIVE,
+                theme::ON_ACTIVE,
+            ),
+            Self::Map => (
+                theme::SOLID,
+                theme::SOLID.lighter(0.02),
+                theme::SOLID,
+                Color::WHITE,
+            ),
+            Self::Bare => (Color::NONE, theme::QUIET, Color::NONE, theme::TEXT),
+        }
+    }
+}
+
 /// Background at rest and under the cursor.
 #[derive(Component)]
 pub struct Hover(pub Color, pub Color);
@@ -37,28 +65,7 @@ pub fn button<'a>(
     label: &str,
     grow: f32,
 ) -> EntityCommands<'a> {
-    let (rest, over, border, ink) = match look {
-        ButtonLook::Main => (
-            theme.domain,
-            theme.domain.lighter(0.05),
-            theme.domain,
-            Color::WHITE,
-        ),
-        ButtonLook::Quiet => (theme::QUIET, theme::LINE, theme::LINE_STRONG, theme::TEXT),
-        ButtonLook::Active => (
-            theme::ACTIVE,
-            theme::ACTIVE,
-            theme::ACTIVE,
-            theme::ON_ACTIVE,
-        ),
-        ButtonLook::Map => (
-            theme::SOLID,
-            theme::SOLID.lighter(0.02),
-            theme::SOLID,
-            Color::WHITE,
-        ),
-        ButtonLook::Bare => (Color::NONE, theme::QUIET, Color::NONE, theme::TEXT),
-    };
+    let (rest, over, border, ink) = look.colors(theme);
     let padding = if label.is_empty() { 8.0 } else { 14.0 };
     let mut button = parent.spawn((
         Button,
@@ -83,7 +90,7 @@ pub fn button<'a>(
     ));
     button.with_children(|p| {
         if let Some(icon) = icon {
-            let size = if look == ButtonLook::Bare { 18.0 } else { 24.0 };
+            let size = if look == ButtonLook::Map { 24.0 } else { 19.0 };
             p.spawn(theme.icon(icon, size, ink));
         }
         if !label.is_empty() {
@@ -112,8 +119,11 @@ pub fn tabs<B: Bundle>(
             } else {
                 (ButtonLook::Quiet, "")
             };
-            button(p, theme, look, Some(icon), word_shown, 0.0)
-                .insert((mark(i), super::Tooltip(word.to_string())));
+            let mut tab = button(p, theme, look, Some(icon), word_shown, 0.0);
+            tab.insert(mark(i));
+            if i != active {
+                tab.insert(super::Tooltip(word.to_string()));
+            }
         }
     });
 }

@@ -4,6 +4,7 @@
 use bevy::prelude::*;
 
 mod button;
+mod form;
 mod level;
 mod list;
 mod panel;
@@ -11,6 +12,7 @@ mod token;
 mod tooltip;
 
 pub use button::*;
+pub use form::*;
 pub use level::*;
 pub use list::*;
 pub use panel::*;

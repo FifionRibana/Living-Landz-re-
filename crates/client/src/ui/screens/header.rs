@@ -3,7 +3,7 @@ use shared::atlas::MoonAtlas;
 
 use super::clock::Now;
 use super::{Drawn, Go, Kit, Nav, Region, at, show};
-use crate::state::resources::{GameTimeConfig, PlayerInfo};
+use crate::state::resources::{GameTimeConfig, NotificationState, PlayerInfo};
 use crate::states::{GameView, Overlay};
 use crate::ui::fabric::THREAD;
 use crate::ui::text::Key;
@@ -42,6 +42,7 @@ pub(super) fn update(
     player: Res<PlayerInfo>,
     time: Res<GameTimeConfig>,
     moons: Res<MoonAtlas>,
+    news: Res<NotificationState>,
 ) {
     let now = Now::get(&time);
     let domain = player.organization.as_ref();
@@ -65,7 +66,7 @@ pub(super) fn update(
         now,
         moon: moons.get_handle(now.moon).cloned(),
         letters: 0,
-        events: 0,
+        events: news.unread,
     };
     show(&mut commands, &mut kit, &drawn, Some(header));
 }
@@ -131,7 +132,7 @@ impl Region for Header {
                 ..row(0.0)
             };
             cloth(p, &kit.fabrics.header, whole).with_children(|p| {
-                self.name(p, kit, 24.0);
+                self.name(p, kit, 23.0);
                 self.screens(p, kit);
                 p.spawn(Node {
                     flex_grow: 1.0,
@@ -225,6 +226,9 @@ impl Header {
                 continue;
             }
             let (icon, word) = icon_of(view);
+            let counted = view == GameView::Messages && self.letters > 0;
+            // A word or a count beside the icon.
+            let wide = !self.reduced && (active || counted);
             let mut button = p.spawn((
                 Button,
                 Hover(Color::NONE, theme::LINE),
@@ -234,7 +238,7 @@ impl Header {
                 Node {
                     height: px(self.height()),
                     min_width: px(if self.reduced { 44 } else { 50 }),
-                    padding: px(if active && !self.reduced { 12 } else { 0 }).horizontal(),
+                    padding: px(if wide { 12 } else { 0 }).horizontal(),
                     justify_content: JustifyContent::Center,
                     ..row(10.0)
                 },
@@ -259,8 +263,8 @@ impl Header {
                         BackgroundColor(theme.domain),
                     ));
                 }
-                if view == GameView::Messages && self.letters > 0 {
-                    count(p, kit, self.letters);
+                if counted {
+                    count(p, kit, self.letters, self.reduced);
                 }
             });
         }
@@ -330,7 +334,7 @@ impl Header {
         )
         .with_children(|p| {
             if self.events > 0 {
-                count(p, kit, self.events);
+                count(p, kit, self.events, true);
             }
         });
         self.button(p, kit, "oeil", Key::ShowValues, Go::Values, self.values);
@@ -362,17 +366,24 @@ fn cloth<'a>(
         node,
         BoxShadow::new(theme::SHADOW, px(0), px(3), px(0), px(5)),
         Interaction::default(),
+        bevy::ui::FocusPolicy::Block,
         Pickable::default(),
     ))
 }
 
-/// A round golden count, at the top right of its button.
-fn count(p: &mut ChildSpawnerCommands, kit: &Kit, n: usize) {
+/// A round golden count, at the top right of its button or beside its icon.
+fn count(p: &mut ChildSpawnerCommands, kit: &Kit, n: usize, corner: bool) {
+    let (place, side) = if corner {
+        (PositionType::Absolute, 0)
+    } else {
+        (PositionType::Relative, -5)
+    };
     p.spawn((
         Node {
-            position_type: PositionType::Absolute,
-            right: px(1),
-            top: px(8),
+            position_type: place,
+            right: if corner { px(1) } else { auto() },
+            top: if corner { px(8) } else { auto() },
+            margin: px(side).left(),
             min_width: px(18),
             height: px(18),
             justify_content: JustifyContent::Center,

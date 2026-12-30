@@ -1,5 +1,7 @@
 //! The parts of the interface laid on the edges of the map, and the wide screens.
 
+use std::collections::HashMap;
+
 use bevy::ecs::system::SystemParam;
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
@@ -17,13 +19,24 @@ use crate::grid::resources::SelectedHexes;
 use crate::state::resources::WorldCache;
 use crate::states::{AppState, GameView, Overlay};
 
-mod clock;
-mod facts;
-mod header;
-mod map;
-mod orders;
-mod person;
-mod sheet;
+/// Categories of the encyclopedia to come.
+pub mod book {
+    pub const BUILDINGS: usize = 3;
+    pub const JOBS: usize = 4;
+}
+pub mod clock;
+pub mod events;
+pub mod facts;
+pub mod frame;
+pub mod header;
+pub mod map;
+pub mod orders;
+pub mod person;
+pub mod region;
+pub mod sheet;
+pub mod time;
+pub mod todo;
+pub mod works;
 
 /// Clicks are read after the map has: a button redrawn by its own click must not let it through.
 #[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
@@ -54,6 +67,14 @@ impl Plugin for ScreensPlugin {
                         sheet::follow_cell,
                         person::update,
                     ),
+                    (
+                        works::update,
+                        todo::update,
+                        time::update,
+                        events::update,
+                        region::update,
+                    ),
+                    orders::ask_stock,
                 )
                     .chain()
                     .in_set(ScreenSet),
@@ -74,6 +95,71 @@ pub struct Nav {
     pub page: sheet::Page,
     /// The sheet of the cell was closed; choosing a cell opens it again.
     pub closed: bool,
+    /// The tab or the item chosen in each group; the first until then.
+    tabs: HashMap<Group, usize>,
+    /// The page of the encyclopedia, by its name.
+    pub entry: String,
+    /// What is looked for in the encyclopedia.
+    pub search: String,
+}
+
+impl Nav {
+    pub fn at(&self, group: Group) -> usize {
+        self.tabs.get(&group).copied().unwrap_or(0)
+    }
+
+    pub fn draws_streets(&self) -> bool {
+        self.at(Group::Works) == works::STREETS
+    }
+
+    /// Leave the move being asked or the page of the sheet. False when there is neither.
+    pub fn step_back(&mut self) -> bool {
+        if self.moving {
+            self.moving = false;
+            return true;
+        }
+        let before = match self.page {
+            sheet::Page::Overview => return false,
+            sheet::Page::Building(_) => sheet::Page::Buildings(0),
+            _ => sheet::Page::Overview,
+        };
+        self.page = before;
+        true
+    }
+
+    /// Open the encyclopedia at a page.
+    pub fn read(&mut self, category: usize, entry: impl Into<String>) {
+        self.tabs.insert(Group::Book, category);
+        self.entry = entry.into();
+        self.search.clear();
+    }
+}
+
+/// Tabs or items of which one is chosen.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Group {
+    People,
+    /// In the detail of a person: skills, life, equipment.
+    Detail,
+    /// Everyone, or the free ones.
+    Filter,
+    Sort,
+    Trade,
+    Domain,
+    /// 1 while asking whether to dissolve the domain.
+    Dissolve,
+    Production,
+    /// Reserves by person, or as a list.
+    Stores,
+    Market,
+    Book,
+    Messages,
+    Works,
+    Home,
+    Todo,
+    Region,
+    Event,
+    Tint,
 }
 
 /// Where a click leads. Nothing here reaches the server.
@@ -98,6 +184,11 @@ pub enum Go {
     Enter(GridCell),
     CloseCell,
     Job(ProfessionEnum),
+    Tab(Group, usize),
+    /// A page of the encyclopedia, in the category shown.
+    Entry(String),
+    /// Forget the street drawn.
+    Erase,
 }
 
 /// What drawing needs.
@@ -222,16 +313,36 @@ fn follow_clicks(
                 );
                 open(GameView::Cell);
             }
-            Go::CloseCell => nav.closed = true,
-            Go::Job(_) => open(GameView::Encyclopedia),
+            Go::CloseCell => {
+                nav.closed = true;
+                nav.page = default();
+            }
+            Go::Job(job) => {
+                nav.read(book::JOBS, job.to_name_fr());
+                open(GameView::Encyclopedia);
+            }
+            Go::Tab(group, i) => {
+                nav.tabs.insert(*group, *i);
+                if *group == Group::Book {
+                    nav.entry.clear();
+                }
+            }
+            Go::Entry(name) => nav.entry = name.clone(),
+            Go::Erase => selected.clear(),
         }
     }
 }
 
-/// The keys 1 to 7 open the screens, whatever the layout of the keyboard.
+/// The keys 1 to 7 open the screens, whatever the layout of the keyboard. F1 opens the
+/// encyclopedia at what is being looked at.
 fn shortcuts(
     keys: Res<ButtonInput<KeyCode>>,
     focus: Res<InputFocus>,
+    facts: facts::Facts,
+    chosen: Res<UnitSelectionState>,
+    selected: Res<SelectedHexes>,
+    inside: Res<CellState>,
+    mut nav: ResMut<Nav>,
     mut next_view: ResMut<NextState<GameView>>,
     mut next_overlay: ResMut<NextState<Overlay>>,
 ) {
@@ -244,6 +355,18 @@ fn shortcuts(
         KeyCode::Digit6,
         KeyCode::Digit7,
     ];
+    if keys.just_pressed(KeyCode::F1) {
+        let cell = inside
+            .cell()
+            .or(selected.ids.last().map(GridCell::from_hex));
+        if let Some(person) = chosen.primary().and_then(|id| facts.person(id)) {
+            nav.read(book::JOBS, person.job.to_name_fr());
+        } else if let Some(kind) = cell.and_then(|cell| facts.building(&cell)) {
+            nav.read(book::BUILDINGS, crate::ui::text::building(kind));
+        }
+        next_overlay.set(Overlay::None);
+        next_view.set(GameView::Encyclopedia);
+    }
     if focus.0.is_some() {
         return;
     }

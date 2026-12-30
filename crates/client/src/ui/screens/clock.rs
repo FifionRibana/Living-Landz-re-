@@ -16,6 +16,15 @@ pub enum Season {
 impl Season {
     pub const ALL: [Self; 4] = [Self::Winter, Self::Spring, Self::Summer, Self::Autumn];
 
+    fn of(month: u32, day: u32) -> Self {
+        match month * 100 + day {
+            320..=620 => Self::Spring,
+            621..=921 => Self::Summer,
+            922..=1220 => Self::Autumn,
+            _ => Self::Winter,
+        }
+    }
+
     pub fn icon(self) -> &'static str {
         match self {
             Self::Winter => "gel",
@@ -55,12 +64,7 @@ impl Now {
             month,
             day,
             hour: (now.hour() as i32 + config.hours_offset).rem_euclid(24) as u32,
-            season: match month * 100 + day {
-                320..=620 => Season::Spring,
-                621..=921 => Season::Summer,
-                922..=1220 => Season::Autumn,
-                _ => Season::Winter,
-            },
+            season: Season::of(month, day),
             moon: (age.fract() * 8.0) as u32 % 8,
         }
     }
@@ -69,6 +73,17 @@ impl Now {
     pub fn is_day(&self) -> bool {
         (7..20).contains(&self.hour)
     }
+}
+
+/// The season to come, and in how many days.
+pub fn next_season() -> (Season, u32) {
+    let today = Local::now().date_naive();
+    let season = |days: u32| {
+        let day = today + chrono::Days::new(days as u64);
+        Season::of(day.month(), day.day())
+    };
+    let days = (1..).find(|days| season(*days) != season(0)).unwrap_or(0);
+    (season(days), days)
 }
 
 /// When something ends, in the fewest words. `now` and `end` are in seconds.

@@ -1,22 +1,20 @@
+mod settings;
+pub use settings::*;
+mod messages;
+pub use messages::*;
+mod inventory;
+pub use inventory::*;
+mod management;
+pub use management::*;
 pub mod components;
 
 pub mod auth;
 mod cell;
-mod management;
-mod messages;
-mod settings;
-mod inventory;
 
 pub use auth::*;
 pub use cell::*;
-pub use management::*;
-pub use messages::*;
-pub use settings::*;
-pub use inventory::*;
 
 pub mod pause_menu;
 pub mod character_creation;
 pub mod coat_of_arms_creation;
 
-mod panel_visibility;
-pub use panel_visibility::*;

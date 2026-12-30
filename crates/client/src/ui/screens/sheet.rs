@@ -45,10 +45,13 @@ pub const BUILDABLE: [BuildingTypeEnum; 19] = {
     ]
 };
 
+/// Those to live in.
+pub const HOMES: std::ops::Range<usize> = 0..3;
+
 /// Families of the list of buildings: an icon, and where they lie in `BUILDABLE`.
 const FAMILIES: [(&str, Key, std::ops::Range<usize>); 6] = [
-    ("grille", Key::Every, 0..19),
-    ("maison", Key::Homes, 0..3),
+    ("tout", Key::Every, 0..19),
+    ("maison", Key::Homes, HOMES),
     ("pain", Key::Food, 3..8),
     ("vache", Key::Animals, 8..12),
     ("marteau", Key::Workshops, 12..16),
@@ -138,6 +141,8 @@ pub(super) fn update(
     let sheet = cell.map(|cell| {
         let data = facts.world.get_cell(&cell);
         let biome = data.map_or(BiomeTypeEnum::Undefined, |data| data.biome);
+        use BiomeTypeEnum::*;
+        let on_water = matches!(biome, Ocean | DeepOcean | Lake | River);
         let kind = facts.building(&cell);
         let building = kind.and(facts.world.get_building(&cell));
         let (mut lines, mut works) = (vec![], vec![]);
@@ -166,6 +171,7 @@ pub(super) fn update(
             }),
             shore: match data.map(|data| data.shore_type) {
                 None => Key::Unknown,
+                Some(_) if on_water => Key::OpenWater,
                 Some(ShoreType::None) => Key::Inland,
                 Some(ShoreType::Shoreline) => Key::Shoreline,
                 Some(ShoreType::Lakebank) => Key::Lakebank,
@@ -185,7 +191,7 @@ pub(super) fn update(
                 .filter_map(|id| facts.person(*id))
                 .filter(|person| person.cell != cell)
                 .count(),
-            can_build: kind.is_none() && is_land(biome),
+            can_build: facts.can_build(&cell),
             can_found: facts.player.organization.is_none()
                 && lord.is_some_and(|lord| lord.cell == cell),
             built: kind.is_some(),
@@ -193,11 +199,6 @@ pub(super) fn update(
         }
     });
     show(&mut commands, &mut kit, &drawn, sheet);
-}
-
-fn is_land(biome: BiomeTypeEnum) -> bool {
-    use BiomeTypeEnum::*;
-    !matches!(biome, Undefined | Ocean | DeepOcean | Lake | River)
 }
 
 /// What the land gives. The server gathers anything anywhere: only offer what is really there.
@@ -245,20 +246,24 @@ fn gathers(
         .collect()
 }
 
-fn offers(facts: &Facts, page: Page, kind: Option<BuildingTypeEnum>) -> Vec<Offer> {
-    let cost = |item: i32, quantity: i32| (facts.item(item), quantity, facts.carried(item));
-    let build = |kind: &BuildingTypeEnum| Offer {
-        order: Order::Build(*kind),
-        name: text::building(*kind).into(),
-        image: facts.building_image(*kind),
+pub fn build_offer(facts: &Facts, kind: BuildingTypeEnum) -> Offer {
+    Offer {
+        order: Order::Build(kind),
+        name: text::building(kind).into(),
+        image: facts.building_image(kind),
         time: None,
         costs: facts
             .game
             .building_costs(kind.to_id() as i32)
             .iter()
-            .map(|c| cost(c.item_id, c.quantity))
+            .map(|c| (facts.item(c.item_id), c.quantity, facts.carried(c.item_id)))
             .collect(),
-    };
+    }
+}
+
+fn offers(facts: &Facts, page: Page, kind: Option<BuildingTypeEnum>) -> Vec<Offer> {
+    let cost = |item: i32, quantity: i32| (facts.item(item), quantity, facts.carried(item));
+    let build = |kind: &BuildingTypeEnum| build_offer(facts, *kind);
     match (page, kind) {
         (Page::Buildings(family), _) => BUILDABLE[FAMILIES[family].2.clone()]
             .iter()

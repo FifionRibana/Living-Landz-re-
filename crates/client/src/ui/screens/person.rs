@@ -153,11 +153,11 @@ fn identity(
 
 /// A name that can be clicked, on its dotted line.
 pub fn link(p: &mut ChildSpawnerCommands, words: theme::Words, go: Go) {
-    p.spawn((
+    // The row keeps the line as short as the words, in a column too.
+    p.spawn(row(0.0)).with_child((
         Button,
         go,
         Node {
-            align_self: AlignSelf::Start,
             border: px(1).bottom(),
             ..default()
         },

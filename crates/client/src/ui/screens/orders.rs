@@ -4,12 +4,13 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use shared::constants::CHUNK_SIZE;
 use shared::grid::{GridCell, GridConfig};
-use shared::{BuildingTypeEnum, ResourceSpecificTypeEnum, TerrainChunkId};
+use shared::{BuildingTypeEnum, ProfessionEnum, ResourceSpecificTypeEnum, TerrainChunkId};
 
 use super::sheet::Page;
-use super::{Nav, facts::Facts};
+use super::{Group, Nav, facts::Facts};
 use crate::grid::resources::SelectedHexes;
 use crate::networking::client::game_client::*;
+use crate::states::GameView;
 use crate::ui::resources::{CellState, UnitSelectionState};
 
 /// Cells seen by someone exploring around them.
@@ -25,6 +26,11 @@ pub enum Order {
     Craft(i32),
     Gather(ResourceSpecificTypeEnum),
     Explore,
+    /// Along the preview, from the first cell chosen to the last.
+    Street,
+    /// The chosen person learns a trade, where they are.
+    Train(ProfessionEnum),
+    Dissolve,
 }
 
 #[derive(SystemParam)]
@@ -36,13 +42,16 @@ pub(super) struct Orders<'w> {
     crafts: MessageWriter<'w, SendActionCraftResource>,
     gathers: MessageWriter<'w, SendActionHarvestResource>,
     explores: MessageWriter<'w, SendActionExplore>,
+    streets: MessageWriter<'w, SendActionBuildRoad>,
+    trainings: MessageWriter<'w, SendActionTrainUnit>,
+    ends: MessageWriter<'w, SendLiquidateOrganization>,
 }
 
 pub(super) fn send(
     clicked: Query<(&Interaction, &Order), Changed<Interaction>>,
     facts: Facts,
     grid: Res<GridConfig>,
-    selected: Res<SelectedHexes>,
+    mut selected: ResMut<SelectedHexes>,
     inside: Res<CellState>,
     chosen: Res<UnitSelectionState>,
     mut nav: ResMut<Nav>,
@@ -51,6 +60,35 @@ pub(super) fn send(
     for (interaction, order) in &clicked {
         if *interaction != Interaction::Pressed {
             continue;
+        }
+        match *order {
+            Order::Street => {
+                if let (Some(first), Some(last)) = (selected.ids.first(), selected.ids.last()) {
+                    orders.streets.write(SendActionBuildRoad {
+                        start_cell: GridCell::from_hex(first),
+                        end_cell: GridCell::from_hex(last),
+                    });
+                    selected.clear();
+                }
+                continue;
+            }
+            Order::Train(target_profession) => {
+                if let Some(person) = chosen.primary().and_then(|id| facts.person(id)) {
+                    orders.trainings.write(SendActionTrainUnit {
+                        unit_id: person.id,
+                        chunk_id: chunk_of(&grid, &person.cell),
+                        cell: person.cell,
+                        target_profession,
+                    });
+                }
+                continue;
+            }
+            Order::Dissolve => {
+                orders.ends.write(SendLiquidateOrganization);
+                nav.tabs.remove(&Group::Dissolve);
+                continue;
+            }
+            _ => {}
         }
         let Some(cell) = inside
             .cell()
@@ -98,6 +136,7 @@ pub(super) fn send(
                     radius: EXPLORED_RADIUS,
                 });
             }
+            Order::Street | Order::Train(_) | Order::Dissolve => {}
         }
         nav.page = Page::Overview;
     }
@@ -165,4 +204,35 @@ pub fn chunk_of(grid: &GridConfig, cell: &GridCell) -> TerrainChunkId {
         x: (center.x / CHUNK_SIZE.x).floor() as i32,
         y: (center.y / CHUNK_SIZE.y).floor() as i32,
     }
+}
+
+/// Ask what people carry when a screen is about to show it.
+pub(super) fn ask_stock(
+    view: Res<State<GameView>>,
+    chosen: Res<UnitSelectionState>,
+    nav: Res<Nav>,
+    facts: Facts,
+    mut asks: MessageWriter<SendRequestInventory>,
+    mut last: Local<Option<(GameView, Page, Option<u64>)>>,
+) {
+    let now = (*view.get(), nav.page, chosen.primary());
+    if last.replace(now) == Some(now) {
+        return;
+    }
+    let lord = facts.player.lord.as_ref().map(|lord| lord.id);
+    let people = match now.0 {
+        GameView::Production => facts.people().iter().map(|person| person.id).collect(),
+        GameView::People => Vec::from_iter(
+            lord.filter(|id| Some(*id) != now.2)
+                .into_iter()
+                .chain(now.2),
+        ),
+        _ if now.1 != Page::Overview => Vec::from_iter(lord),
+        _ => vec![],
+    };
+    asks.write_batch(
+        people
+            .into_iter()
+            .map(|unit_id| SendRequestInventory { unit_id }),
+    );
 }

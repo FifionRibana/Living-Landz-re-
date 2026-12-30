@@ -5,23 +5,17 @@
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 
-use super::{
-    carousel,
-    resources::{ActionContextState, ActionState, ChatState, UIState},
-    systems,
-};
+use super::{carousel, systems};
+use crate::grid::resources::SelectedHexes;
+use crate::state::resources;
+use crate::states::{AppState, GameView, Overlay};
 use crate::ui::fabric::FabricPlugin;
-use crate::ui::screens::ScreensPlugin;
-use crate::ui::resources::{CellState, DragState};
-use crate::ui::widgets::WidgetsPlugin;
+use crate::ui::resources::{CellState, DragState, UnitSelectionState};
+use crate::ui::screens::{Nav, ScreensPlugin};
 use crate::ui::systems::panels::auth::AuthPlugin;
 use crate::ui::systems::panels::character_creation::resources::CharacterCreationState;
 use crate::ui::systems::panels::coat_of_arms_creation::resources::CoatOfArmsCreationState;
-use crate::state::resources;
-use crate::{
-    states::{AppState, GameView, Overlay},
-    ui::resources::ActionSelectionState,
-};
+use crate::ui::widgets::WidgetsPlugin;
 pub struct UiPlugin;
 
 impl Plugin for UiPlugin {
@@ -106,11 +100,7 @@ impl Plugin for UiPlugin {
             // auto-despawned via DespawnOnExit(AppState::InGame)
             .add_systems(
                 OnEnter(AppState::InGame),
-                (
-                    systems::setup_ui,
-                    systems::action_panel::setup_action_panel,
-                    systems::notifications::setup_notification_container,
-                ),
+                (systems::notifications::setup_notification_container,),
             )
             // ─── Notifications ──────────────────────────────────────────
             .add_systems(
@@ -148,6 +138,17 @@ impl Plugin for UiPlugin {
                 OnEnter(GameView::Messages),
                 systems::panels::setup_messages_panel,
             )
+            // Carousel handling
+            .add_systems(
+                Update,
+                (
+                    carousel::systems::handle_carousel_scroll,
+                    carousel::systems::update_carousel_items,
+                    carousel::systems::update_carousel_icons,
+                    // carousel::systems::apply_carousel_snap, // Disabled cause it reacts too quickly even when increasing the no scroll timer
+                )
+                    .run_if(in_state(AppState::InGame)),
+            )
             .add_systems(
                 OnEnter(GameView::Settings),
                 systems::panels::setup_settings_panel,
@@ -174,17 +175,6 @@ impl Plugin for UiPlugin {
                 )
                     .run_if(in_state(Overlay::PauseMenu)),
             )
-            // Carousel handling
-            .add_systems(
-                Update,
-                (
-                    carousel::systems::handle_carousel_scroll,
-                    carousel::systems::update_carousel_items,
-                    carousel::systems::update_carousel_icons,
-                    // carousel::systems::apply_carousel_snap, // Disabled cause it reacts too quickly even when increasing the no scroll timer
-                )
-                    .run_if(in_state(AppState::InGame)),
-            )
             // Clean up when leaving Cell view
             .add_systems(
                 OnExit(GameView::Cell),
@@ -196,10 +186,6 @@ impl Plugin for UiPlugin {
             // ─── Update systems ──────────────────────────────────────────
             // Global ESC handler
             .add_systems(Update, handle_escape_key.run_if(in_state(AppState::InGame)))
-            .add_systems(
-                Update,
-                systems::panels::update_action_menu_visibility.run_if(in_state(AppState::InGame)),
-            )
             // Cell view systems — only run in GameView::Cell
             .add_systems(
                 Update,
@@ -221,53 +207,6 @@ impl Plugin for UiPlugin {
                         .run_if(resource_exists::<CellState>.and(resource_changed::<CellState>)),
                 )
                     .run_if(in_state(GameView::Cell)),
-            )
-            .add_systems(
-                Update,
-                (
-                    systems::update_action_menu_visual,
-                    systems::update_action_mode_availability,
-                    systems::update_action_mode_tooltips
-                        .after(systems::update_action_mode_availability),
-                    systems::update_chat_visibility,
-                    systems::update_chat_notification_badge,
-                )
-                    .run_if(in_state(AppState::InGame)),
-            )
-            // ─── Action panel (new contextual system) ──────────────────
-            .add_systems(
-                Update,
-                (
-                    systems::action_panel::compute_action_context,
-                    systems::action_panel::update_action_panel_visibility
-                        .after(systems::action_panel::compute_action_context),
-                    systems::action_panel::update_action_panel_content
-                        .after(systems::action_panel::compute_action_context),
-                    systems::action_panel::handle_action_entry_click,
-                    systems::action_panel::update_action_detail_panel
-                        .after(systems::action_panel::handle_action_entry_click),
-                    systems::action_panel::handle_execute_button,
-                    systems::action_panel::update_selected_card_highlight,
-                    systems::action_panel::update_action_entry_hover,
-                )
-                    .run_if(in_state(AppState::InGame)),
-            )
-            .add_systems(
-                Update,
-                (
-                    // In-game button interactions
-                    systems::handle_action_category_button_interactions,
-                    systems::update_action_category_button_appearance,
-                    systems::handle_action_tab_button_interactions,
-                    systems::handle_action_button_interactions,
-                    systems::handle_chat_send_button,
-                    systems::handle_chat_toggle_button,
-                    systems::handle_chat_icon_button,
-                    systems::update_action_panel_content,
-                    systems::handle_building_button_interactions,
-                    systems::handle_action_run_button,
-                )
-                    .run_if(in_state(AppState::InGame)),
             );
     }
 }
@@ -286,24 +225,14 @@ fn on_exit_cell_view(
 }
 
 fn init_view_resources(mut commands: Commands) {
-    commands.insert_resource(ChatState::default());
-    commands.insert_resource(ActionState::default());
-    commands.insert_resource(ActionContextState::default());
-    commands.insert_resource(ActionSelectionState::default());
     commands.insert_resource(CellState::default());
     commands.insert_resource(DragState::default());
-    commands.insert_resource(UIState::default());
     commands.insert_resource(super::resources::UnitSelectionState::default());
 }
 
 fn cleanup_view_resources(mut commands: Commands) {
-    commands.remove_resource::<ChatState>();
-    commands.remove_resource::<ActionState>();
-    commands.remove_resource::<ActionContextState>();
-    commands.remove_resource::<ActionSelectionState>();
     commands.remove_resource::<CellState>();
     commands.remove_resource::<DragState>();
-    commands.remove_resource::<UIState>();
     commands.remove_resource::<super::resources::UnitSelectionState>();
 }
 
@@ -331,7 +260,9 @@ fn handle_escape_key(
     overlay: Option<Res<State<Overlay>>>,
     mut next_view: ResMut<NextState<GameView>>,
     mut next_overlay: ResMut<NextState<Overlay>>,
-    mut action_selection: Option<ResMut<ActionSelectionState>>,
+    mut nav: ResMut<Nav>,
+    cells: Res<SelectedHexes>,
+    mut people: ResMut<UnitSelectionState>,
 ) {
     if !keyboard.just_pressed(KeyCode::Escape) {
         return;
@@ -346,26 +277,29 @@ fn handle_escape_key(
         return;
     }
 
-    // Priority 2: close action detail panel if open
-    if let Some(ref mut selection) = action_selection {
-        if selection.expanded_action.is_some() {
-            info!("Closing action detail panel via ESC");
-            selection.close();
-            return;
-        }
-    }
-
-    // Priority 3: close what is open, then go back to the map
+    // Priority 2: close what is open, then go back to the map
     if overlay.is_some_and(|open| *open.get() != Overlay::None) {
         next_overlay.set(Overlay::None);
         return;
     }
-    if game_view.is_some_and(|view| *view.get() != GameView::Map) {
+    let view = game_view.map(|view| *view.get());
+    if matches!(view, Some(GameView::Map | GameView::Cell)) && nav.step_back() {
+        return;
+    }
+    if view.is_some_and(|view| view != GameView::Map) {
         next_view.set(GameView::Map);
         return;
     }
+    if !nav.closed && !cells.ids.is_empty() {
+        nav.closed = true;
+        return;
+    }
+    if people.has_selection() {
+        people.clear();
+        return;
+    }
 
-    // Priority 4: open pause menu
+    // Priority 3: open pause menu
     info!("Opening pause menu");
     next_overlay.set(Overlay::PauseMenu);
 }

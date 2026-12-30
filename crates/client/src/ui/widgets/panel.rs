@@ -1,4 +1,5 @@
 use bevy::prelude::*;
+use bevy::ui::FocusPolicy;
 
 use super::{ButtonLook, button, close_button, column, row};
 use crate::ui::fabric::Fabrics;
@@ -22,6 +23,7 @@ pub fn panel<'a>(
         // Bevy's blur is the spread of the gaussian, half of the charter's.
         BoxShadow::new(theme::SHADOW, px(0), px(3), px(0), px(5)),
         Interaction::default(),
+        FocusPolicy::Block,
         Pickable::default(),
     ))
 }

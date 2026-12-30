@@ -1,112 +1,6 @@
 use bevy::prelude::*;
 use shared::SlotPosition;
 
-use crate::states::GameView;
-use crate::ui::resources::ActionModeEnum;
-
-#[derive(Component)]
-pub struct ActionModeMenuButton {
-    pub action_mode: ActionModeEnum,
-}
-
-#[derive(Component)]
-pub struct ActionModeMenuIcon {
-    pub action_mode: ActionModeEnum,
-}
-
-// Action bar components (left sidebar)
-#[derive(Component)]
-pub struct ActionBarMarker;
-
-/// Marker for action mode buttons that are currently disabled (no compatible unit selected).
-#[derive(Component)]
-pub struct ActionModeDisabled;
-
-/// Tooltip node shown on hover over a disabled action button.
-#[derive(Component)]
-pub struct ActionModeTooltip;
-
-#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ActionCategory {
-    Roads,
-    Buildings,
-    Production,
-    Management,
-    Entertainment,
-}
-
-#[derive(Component)]
-pub struct ActionCategoryButton {
-    pub category: ActionCategory,
-}
-
-// Action panel components (tabbed panel)
-#[derive(Component)]
-pub struct ActionsPanelMarker;
-
-#[derive(Component)]
-pub struct ActionTabButton {
-    pub tab_id: String,
-}
-
-#[derive(Component)]
-pub struct ActionButtonMarker {
-    pub action_type: String,
-}
-
-#[derive(Component)]
-pub struct ActionContentContainer;
-
-#[derive(Component)]
-pub struct ActionTabsContainer;
-
-#[derive(Component)]
-pub struct BuildingGridContainer;
-
-#[derive(Component)]
-pub struct RecipeContainer;
-
-#[derive(Component)]
-pub struct BuildingButton {
-    pub building_id: String,
-    pub building_name: String,
-}
-
-#[derive(Component)]
-pub struct ActionRunButton;
-
-// Cell details components
-// Top bar components
-#[derive(Component)]
-pub struct ActionMenuMarker;
-
-// Chat components
-#[derive(Component)]
-pub struct ChatPanelMarker;
-
-#[derive(Component)]
-pub struct ChatMessagesContainer;
-
-#[derive(Component)]
-pub struct ChatInputField;
-
-#[derive(Component)]
-pub struct ChatSendButton;
-
-#[derive(Component)]
-pub struct ChatToggleButton;
-
-#[derive(Component)]
-pub struct ChatInputContainer;
-
-#[derive(Component)]
-pub struct ChatIconButton;
-
-#[derive(Component)]
-pub struct ChatNotificationBadge;
-
-#[derive(Component)]
-pub struct ChatNotificationBadgeText;
 
 // Cell view components (detailed cell view mode)
 #[derive(Component)]
@@ -280,7 +174,6 @@ pub struct PendingHexMask {
 // Authentication components - re-export from auth module
 pub use crate::ui::systems::panels::auth::components::*;
 
-// ── Context menu ──
 
 /// Component for lord portraits: 4 layers to compose + hex mask to apply.
 /// The system `compose_portrait_layers` handles this async.

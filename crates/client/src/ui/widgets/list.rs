@@ -37,6 +37,7 @@ pub fn table_header<B: Bundle>(
 ) {
     let node = Node {
         border: px(1).bottom(),
+        padding: px(11).left(),
         flex_shrink: 0.0,
         ..row(0.0)
     };
@@ -72,6 +73,7 @@ pub fn table_row<'a>(parent: &'a mut ChildSpawnerCommands) -> EntityCommands<'a>
         Node {
             height: px(55),
             flex_shrink: 0.0,
+            padding: px(11).left(),
             border: px(1).bottom(),
             ..row(0.0)
         },

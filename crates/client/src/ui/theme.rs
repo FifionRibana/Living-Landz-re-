@@ -1,5 +1,8 @@
 //! Every color, size and font of the interface (docs/direction/interface/charte.md).
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
 use bevy::prelude::*;
 
 const fn rgb(hex: u32) -> Color {
@@ -55,6 +58,8 @@ pub type Words = (Text, TextFont, TextColor);
 #[derive(Resource, Clone)]
 pub struct Theme {
     assets: AssetServer,
+    /// Every image shown once: dropped, it would blink at each redraw while it loads again.
+    images: Arc<Mutex<HashMap<String, Handle<Image>>>>,
     title: Handle<Font>,
     text: Handle<Font>,
     bold: Handle<Font>,
@@ -71,6 +76,7 @@ impl FromWorld for Theme {
             text: assets.load("fonts/AlegreyaSans-Regular.ttf"),
             bold: assets.load("fonts/AlegreyaSans-Bold.ttf"),
             assets,
+            images: default(),
             // The server does not send the emblem's colors yet: neutral fabric, no tint.
             domain: rgb(0xb8323a),
             fabric: fabric_color(Srgba::WHITE, Srgba::WHITE, 0.0),
@@ -105,7 +111,11 @@ impl Theme {
     }
 
     pub fn image(&self, path: &str) -> Handle<Image> {
-        self.assets.load(path.to_owned())
+        let mut images = self.images.lock().expect("no one panics with the images");
+        images
+            .entry(path.to_owned())
+            .or_insert_with(|| self.assets.load(path.to_owned()))
+            .clone()
     }
 }
 

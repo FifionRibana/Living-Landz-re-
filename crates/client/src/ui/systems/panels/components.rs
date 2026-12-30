@@ -1,7 +1,6 @@
-use bevy::ecs::component::Component;
+use bevy::prelude::*;
 
-
-// Cell view components (detailed cell view mode)
+/// The view inside a cell.
 #[derive(Component)]
 pub struct CellViewPanel;
 
@@ -12,21 +11,11 @@ pub struct ManagementPanel;
 pub struct MessagesPanel;
 
 #[derive(Component)]
-pub struct RankingPanel;
-
-#[derive(Component)]
-pub struct RecordsPanel;
-
-#[derive(Component)]
-pub struct CalendarPanel;
-
-#[derive(Component)]
 pub struct SettingsPanel;
 
 #[derive(Component)]
 pub struct InventoryPanel;
 
-/// Marker for inventory item rows (for interaction/updating)
 #[derive(Component)]
 pub struct InventoryItemRow {
     pub item_id: i32,

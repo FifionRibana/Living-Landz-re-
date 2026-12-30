@@ -9,7 +9,9 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use shared::atlas::BuildingAtlas;
 use shared::grid::GridCell;
-use shared::{ActionStatusEnum, BuildingSpecific, BuildingTypeEnum, ProfessionEnum, UnitData};
+use shared::{
+    ActionStatusEnum, BiomeTypeEnum, BuildingSpecific, BuildingTypeEnum, ProfessionEnum, UnitData,
+};
 
 use super::clock;
 use crate::state::resources::*;
@@ -68,6 +70,13 @@ pub struct Task {
     pub cell: GridCell,
     pub place: String,
     pub people: Vec<(u64, Handle<Image>)>,
+}
+
+impl Task {
+    /// Something being built, rather than made or learnt.
+    pub fn is_site(&self) -> bool {
+        matches!(self.icon, "route" | "marteau")
+    }
 }
 
 impl Facts<'_> {
@@ -194,6 +203,15 @@ impl Facts<'_> {
             .get_building(cell)
             .filter(|b| !matches!(b.specific_data, BuildingSpecific::Tree(_)))
             .and_then(|b| b.to_building_type())
+    }
+
+    /// Land seen, dry, with nothing on it.
+    pub fn can_build(&self, cell: &GridCell) -> bool {
+        use BiomeTypeEnum::*;
+        self.building(cell).is_none()
+            && self.world.get_cell(cell).is_some_and(|data| {
+                !matches!(data.biome, Undefined | Ocean | DeepOcean | Lake | River)
+            })
     }
 
     pub fn building_image(&self, kind: BuildingTypeEnum) -> Option<Handle<Image>> {
