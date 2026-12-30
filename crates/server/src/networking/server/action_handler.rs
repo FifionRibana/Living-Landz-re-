@@ -1888,56 +1888,7 @@ async fn handle_found_hamlet(
         .execute(&db_tables.pool)
         .await;
 
-    // Claim territory via Voronoi zones
-    let mut claimed_cells = Vec::new();
-    match db_tables.voronoi_zones.get_zone_at_cell(cell).await {
-        Ok(Some(zone_id)) => {
-            match db_tables.voronoi_zones.is_zone_available(zone_id).await {
-                Ok(true) => {
-                    if let Ok(zone_cells) = db_tables.voronoi_zones.compute_zone_cells(zone_id).await {
-                        for zone_cell in &zone_cells {
-                            if db_tables
-                                .organizations
-                                .add_territory_cell(org_id, zone_cell)
-                                .await
-                                .is_ok()
-                            {
-                                claimed_cells.push(*zone_cell);
-                            }
-                        }
-                        let _ = sqlx::query("UPDATE organizations.organizations SET voronoi_zone_id = $1 WHERE id = $2")
-                            .bind(zone_id).bind(org_id as i64).execute(&db_tables.pool).await;
-                    } else {
-                        crate::world::territory::claim_cell_and_neighbors(
-                            db_tables,
-                            org_id,
-                            &cell,
-                            &mut claimed_cells,
-                        )
-                        .await;
-                    }
-                }
-                _ => {
-                    crate::world::territory::claim_cell_and_neighbors(
-                        db_tables,
-                        org_id,
-                        &cell,
-                        &mut claimed_cells,
-                    )
-                    .await;
-                }
-            }
-        }
-        _ => {
-            crate::world::territory::claim_cell_and_neighbors(
-                db_tables,
-                org_id,
-                &cell,
-                &mut claimed_cells,
-            )
-            .await;
-        }
-    }
+    let claimed_cells = world::territory::claim_zone(db_tables, org_id, &cell).await;
 
     // Generate territory contours
     if let Ok(territory_cells) = db_tables.organizations.load_territory_cells(org_id).await
@@ -2169,35 +2120,7 @@ async fn handle_debug_create_organization(
 
     match db_tables.organizations.create_organization(request).await {
         Ok(org_id) => {
-            // Claim Voronoi zone territory
-            let mut claimed_cells = Vec::new();
-            if let Ok(Some(zone_id)) = db_tables.voronoi_zones.get_zone_at_cell(cell).await {
-                if let Ok(true) = db_tables.voronoi_zones.is_zone_available(zone_id).await {
-                    if let Ok(zone_cells) = db_tables.voronoi_zones.compute_zone_cells(zone_id).await {
-                        for zc in &zone_cells {
-                            if db_tables
-                                .organizations
-                                .add_territory_cell(org_id, zc)
-                                .await
-                                .is_ok()
-                            {
-                                claimed_cells.push(*zc);
-                            }
-                        }
-                        let _ = sqlx::query("UPDATE organizations.organizations SET voronoi_zone_id = $1 WHERE id = $2")
-                            .bind(zone_id).bind(org_id as i64).execute(&db_tables.pool).await;
-                    }
-                }
-            }
-            if claimed_cells.is_empty() {
-                crate::world::territory::claim_cell_and_neighbors(
-                    db_tables,
-                    org_id,
-                    &cell,
-                    &mut claimed_cells,
-                )
-                .await;
-            }
+            world::territory::claim_zone(db_tables, org_id, &cell).await;
 
             // Generate contours
             if let Ok(territory_cells) = db_tables.organizations.load_territory_cells(org_id).await

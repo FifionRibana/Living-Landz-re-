@@ -13,8 +13,43 @@ use sqlx::Row;
 
 use crate::database::client::DatabaseTables;
 
+/// Give a new domain the zone around its first cell, or the free cells around it when another
+/// domain already holds part of that zone. Returns the cells it got.
+pub async fn claim_zone(db_tables: &DatabaseTables, org_id: u64, center: &GridCell) -> Vec<GridCell> {
+    let mut claimed_cells = Vec::new();
+    let seed = shared::voronoi::zone_seed(*center);
+    let cells = shared::voronoi::zone_cells(seed);
+    if !db_tables.voronoi_zones.are_free(&cells).await.unwrap_or(false) {
+        claim_cell_and_neighbors(db_tables, org_id, center, &mut claimed_cells).await;
+        return claimed_cells;
+    }
+
+    for cell in &cells {
+        match db_tables.organizations.add_territory_cell(org_id, cell).await {
+            Ok(()) => claimed_cells.push(*cell),
+            Err(e) => tracing::warn!("Cell {cell:?} not given to domain {org_id}: {e}"),
+        }
+    }
+    match db_tables.voronoi_zones.zone_id(seed).await {
+        Ok(zone_id) => {
+            if let Err(e) = sqlx::query(
+                "UPDATE organizations.organizations SET voronoi_zone_id = $1 WHERE id = $2",
+            )
+            .bind(zone_id)
+            .bind(org_id as i64)
+            .execute(&db_tables.pool)
+            .await
+            {
+                tracing::warn!("Zone {zone_id} not linked to domain {org_id}: {e}");
+            }
+        }
+        Err(e) => tracing::warn!("{e}"),
+    }
+    claimed_cells
+}
+
 /// Claim a cell and its 6 hex neighbors for an organization's territory.
-pub async fn claim_cell_and_neighbors(
+async fn claim_cell_and_neighbors(
     db_tables: &DatabaseTables,
     org_id: u64,
     center: &GridCell,
