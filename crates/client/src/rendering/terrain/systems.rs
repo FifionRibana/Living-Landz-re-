@@ -419,6 +419,8 @@ pub fn spawn_terrain(
                         MeshMaterial2d(tree_materials.add(TreeMaterial {
                             texture: atlas_image.clone(),
                             metres_per_unit: ART_METRES_PER_UNIT,
+                            tint: 0.38,
+                            cutoff: 0.5,
                         }))
                     })
                     .clone();
@@ -462,9 +464,11 @@ pub fn spawn_building(
     world_cache_opt: Option<Res<WorldCache>>,
     buildings: Query<&Building>,
     images: Res<Assets<Image>>,
-    tree_atlas: Res<TreeAtlas>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<TreeMaterial>>,
     building_atlas: Res<BuildingAtlas>,
     grid_config: Res<GridConfig>,
+    mut material_of: Local<HashMap<AssetId<Image>, Handle<TreeMaterial>>>,
 ) {
     let Some(world_cache) = world_cache_opt else {
         return;
@@ -473,196 +477,69 @@ pub fn spawn_building(
     let spawned_buildings: HashSet<_> = buildings.iter().map(|b| b.id).collect();
 
     for building in world_cache.loaded_buildings() {
-        let building_base = &building.base_data;
-
-        let building_id = building_base.id;
-        if spawned_buildings.contains(&(building_id as i64)) {
+        let base = &building.base_data;
+        let id = base.id as i64;
+        if spawned_buildings.contains(&id) {
             continue;
         }
 
-        let mut rng = rand::rngs::StdRng::seed_from_u64(building_id);
-
-        let mut world_position = grid_config
-            .layout
-            .hex_to_world_pos(Hex::new(building_base.cell.q, building_base.cell.r));
-
-        match (&building_base.category, &building.specific_data) {
-            (BuildingCategoryEnum::Natural, BuildingSpecific::Tree(_tree_data)) => {
-                // Trees are rendered via instanced mesh merging in spawn_tree_meshes
-                continue;
-            }
-            (
-                _,
-                BuildingSpecific::ManufacturingWorkshop(data),
-            ) => {
-                spawn_building_sprite(
-                    &mut commands,
-                    &building_atlas,
-                    &images,
-                    data.workshop_type.to_building_type(),
-                    0,
-                    building_id,
-                    world_position,
-                    "Workshop",
-                );
-            }
-            (_, BuildingSpecific::Agriculture(data)) => {
-                spawn_building_sprite(
-                    &mut commands,
-                    &building_atlas,
-                    &images,
-                    data.agriculture_type.to_building_type(),
-                    0,
-                    building_id,
-                    world_position,
-                    "Farm",
-                );
-            }
-            (BuildingCategoryEnum::AnimalBreeding, BuildingSpecific::AnimalBreeding(data)) => {
-                let variant = 0; // Use first variant, could be randomized
-                spawn_building_sprite(
-                    &mut commands,
-                    &building_atlas,
-                    &images,
-                    data.animal_type.to_building_type(),
-                    variant,
-                    building_id,
-                    world_position,
-                    "AnimalBreeding",
-                );
-            }
-            (_, BuildingSpecific::Entertainment(data)) => {
-                spawn_building_sprite(
-                    &mut commands,
-                    &building_atlas,
-                    &images,
-                    data.entertainment_type.to_building_type(),
-                    0,
-                    building_id,
-                    world_position,
-                    "Entertainment",
-                );
-            }
-            (_, BuildingSpecific::Cult(data)) => {
-                spawn_building_sprite(
-                    &mut commands,
-                    &building_atlas,
-                    &images,
-                    data.cult_type.to_building_type(),
-                    0,
-                    building_id,
-                    world_position,
-                    "Cult",
-                );
-            }
-            (_, BuildingSpecific::Commerce(data)) => {
-                spawn_building_sprite(
-                    &mut commands,
-                    &building_atlas,
-                    &images,
-                    data.commerce_type.to_building_type(),
-                    0,
-                    building_id,
-                    world_position,
-                    "Commerce",
-                );
-            }
-            _ => {
-                // Try to render using building_type_id from base_data (residential, defense, etc.)
-                if let Some(bt) = BuildingTypeEnum::from_id(building_base.building_type_id) {
-                    spawn_building_sprite(
-                        &mut commands,
-                        &building_atlas,
-                        &images,
-                        bt,
-                        0,
-                        building_id,
-                        world_position,
-                        "Generic",
-                    );
-                    continue;
-                }
-                let color = Color::srgba(0.5, 0.5, 0.5, 1.0);
-                let size = Vec2::new(32.0, 32.0);
-
-                commands.spawn((
-                    Name::new(format!("Building_{}", building_id)),
-                    Sprite {
-                        color,
-                        custom_size: Some(size),
-                        ..default()
-                    },
-                    Transform::from_translation(world_position.extend(-world_position.y * 0.0001)),
-                    GlobalTransform::default(),
-                    Visibility::default(),
-                    Building {
-                        id: building_id as i64,
-                    },
-                ));
-            }
+        let building_type = match &building.specific_data {
+            // Trees are drawn by build_tree_mesh_for_chunk.
+            BuildingSpecific::Tree(_) if base.category == BuildingCategoryEnum::Natural => continue,
+            BuildingSpecific::ManufacturingWorkshop(data) => Some(data.workshop_type.to_building_type()),
+            BuildingSpecific::Agriculture(data) => Some(data.agriculture_type.to_building_type()),
+            BuildingSpecific::AnimalBreeding(data) => Some(data.animal_type.to_building_type()),
+            BuildingSpecific::Entertainment(data) => Some(data.entertainment_type.to_building_type()),
+            BuildingSpecific::Cult(data) => Some(data.cult_type.to_building_type()),
+            BuildingSpecific::Commerce(data) => Some(data.commerce_type.to_building_type()),
+            // Residential, defense, etc.
+            _ => BuildingTypeEnum::from_id(base.building_type_id),
         };
-    }
-}
 
-fn spawn_building_sprite(
-    commands: &mut Commands,
-    building_atlas: &BuildingAtlas,
-    images: &Assets<Image>,
-    building_type: BuildingTypeEnum,
-    variant: usize,
-    building_id: u64,
-    world_position: Vec2,
-    category_name: &str,
-) {
-    if building_type == BuildingTypeEnum::PlaceMarche {
-        info!("BUILDING TYPE {:?} SPAWN REQUEST", building_type);
-    }
-    if let Some(image_handle) = building_atlas.get_sprite(building_type, variant) {
-        let image_size = images.get(image_handle).map(|img| {
-            let size = img.texture_descriptor.size;
-            Vec2::new(size.width as f32, size.height as f32)
+        let position = grid_config
+            .layout
+            .hex_to_world_pos(Hex::new(base.cell.q, base.cell.r));
+        let depth = -position.y * 0.0001;
+        let name = Name::new(format!("Building_{id}"));
+
+        let Some(image) = building_type.and_then(|t| building_atlas.get_sprite(t, 0)) else {
+            warn!("No image for building {id} ({building_type:?})");
+            commands.spawn((
+                name,
+                Sprite {
+                    color: Color::srgba(0.6, 0.4, 0.2, 1.0),
+                    custom_size: Some(Vec2::splat(32.0)),
+                    ..default()
+                },
+                Transform::from_translation(position.extend(depth)),
+                Building { id },
+            ));
+            continue;
+        };
+        // Not loaded yet: the next frames will try again.
+        let Some(image_size) = images.get(image).map(|i| i.size_f32()) else {
+            continue;
+        };
+
+        let size = Vec2::new(1.0, image_size.y / image_size.x) * 2.0 * HEX_SIZE;
+        let [a, b, blend] = biome_at(&world_cache, position);
+        let quad = Mesh::from(Rectangle::from_size(size))
+            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[a, b, blend, 1.0]; 4]);
+        let material = material_of.entry(image.id()).or_insert_with(|| {
+            materials.add(TreeMaterial {
+                texture: image.clone(),
+                metres_per_unit: ART_METRES_PER_UNIT,
+                tint: 0.20,
+                cutoff: 0.0,
+            })
         });
 
-        let custom_size = image_size.map(|size| Vec2::new(2.0 * HEX_SIZE, 2.0 * HEX_SIZE * (size.y / size.x)));
-
-        let position = Vec2::new(world_position.x, world_position.y + 8.);
-
         commands.spawn((
-            Name::new(format!("{}_{}", category_name, building_id)),
-            Sprite {
-                image: image_handle.clone(),
-                custom_size,
-                ..default()
-            },
-            Transform::from_translation(position.extend(-world_position.y * 0.0001)),
-            GlobalTransform::default(),
-            Visibility::default(),
-            Building {
-                id: building_id as i64,
-            },
-        ));
-    } else {
-        // Fallback: colored square if sprite not found
-        warn!(
-            "Sprite '{:?}' variant {} not found in building atlas",
-            building_type, variant
-        );
-        let color = Color::srgba(0.6, 0.4, 0.2, 1.0);
-        let size = Vec2::new(32.0, 32.0);
-
-        commands.spawn((
-            Name::new(format!("{}_{}", category_name, building_id)),
-            Sprite {
-                color,
-                custom_size: Some(size),
-                ..default()
-            },
-            Transform::from_translation(world_position.extend(-world_position.y * 0.0001)),
-            GlobalTransform::default(),
-            Visibility::default(),
-            Building {
-                id: building_id as i64,
-            },
+            name,
+            Mesh2d(meshes.add(quad)),
+            MeshMaterial2d(material.clone()),
+            Transform::from_xyz(position.x, position.y + 8.0, depth),
+            Building { id },
         ));
     }
 }
