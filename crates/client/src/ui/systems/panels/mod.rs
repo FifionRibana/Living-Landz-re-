@@ -4,8 +4,6 @@ mod messages;
 pub use messages::*;
 mod inventory;
 pub use inventory::*;
-mod management;
-pub use management::*;
 pub mod components;
 
 pub mod auth;

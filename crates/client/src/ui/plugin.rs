@@ -123,18 +123,6 @@ impl Plugin for UiPlugin {
                     .chain(),
             )
             .add_systems(
-                OnEnter(GameView::Domain),
-                systems::panels::setup_management_panel,
-            )
-            .add_systems(
-                Update,
-                (
-                    systems::panels::update_population_text,
-                    systems::panels::handle_liquidate_button,
-                )
-                    .run_if(in_state(GameView::Domain)),
-            )
-            .add_systems(
                 OnEnter(GameView::Messages),
                 systems::panels::setup_messages_panel,
             )

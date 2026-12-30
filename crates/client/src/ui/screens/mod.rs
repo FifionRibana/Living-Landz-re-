@@ -25,6 +25,7 @@ pub mod book {
     pub const JOBS: usize = 4;
 }
 pub mod clock;
+pub mod domain;
 pub mod events;
 pub mod facts;
 pub mod frame;
@@ -77,6 +78,7 @@ impl Plugin for ScreensPlugin {
                     ),
                     (
                         people::update,
+                        domain::update,
                     ),
                     orders::ask_stock,
                 )
