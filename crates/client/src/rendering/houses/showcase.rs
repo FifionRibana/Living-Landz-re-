@@ -12,8 +12,8 @@ use bevy::window::WindowResolution;
 use shared::constants::METRES_PER_UNIT;
 
 use super::atlas::{self, HouseAtlas};
-use super::fold::Fold;
-use super::material::HouseMaterial;
+use super::fold::{Fold, shadows};
+use super::material::{HouseMaterial, ShadowMaterial};
 use super::samples::{SCALE, twelve_houses};
 
 /// World units per pixel at the scale of the capture.
@@ -51,7 +51,10 @@ pub fn run() {
             })
             .set(AssetPlugin { file_path: "../../assets".into(), ..default() }),
     )
-    .add_plugins(Material2dPlugin::<HouseMaterial>::default())
+    .add_plugins((
+        Material2dPlugin::<HouseMaterial>::default(),
+        Material2dPlugin::<ShadowMaterial>::default(),
+    ))
     .insert_resource(ClearColor(Color::srgb_u8(128, 150, 118)))
     .add_systems(Startup, (atlas::load, camera))
     .add_systems(
@@ -82,6 +85,7 @@ fn houses(
     atlas: Res<HouseAtlas>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<HouseMaterial>>,
+    mut shadow_materials: ResMut<Assets<ShadowMaterial>>,
 ) {
     let mut fold = Fold::default();
     for house in twelve_houses() {
@@ -92,6 +96,11 @@ fn houses(
         Mesh2d(meshes.add(fold.into_mesh())),
         MeshMaterial2d(materials.add(HouseMaterial { atlas: atlas.0.clone() })),
         Transform::from_translation(origin().extend(0.0)),
+    ));
+    commands.spawn((
+        Mesh2d(meshes.add(shadows(&twelve_houses()))),
+        MeshMaterial2d(shadow_materials.add(ShadowMaterial::default())),
+        Transform::from_translation(origin().extend(-300.0)),
     ));
 }
 

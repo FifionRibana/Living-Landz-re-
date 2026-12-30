@@ -1,7 +1,10 @@
 use bevy::prelude::*;
-use bevy::render::render_resource::AsBindGroup;
+use bevy::mesh::MeshVertexBufferLayoutRef;
+use bevy::render::render_resource::{
+    AsBindGroup, CompareFunction, RenderPipelineDescriptor, SpecializedMeshPipelineError,
+};
 use bevy::shader::ShaderRef;
-use bevy::sprite_render::Material2d;
+use bevy::sprite_render::{AlphaMode2d, Material2d, Material2dKey};
 
 /// One for all the houses.
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
@@ -18,5 +21,42 @@ impl Material2d for HouseMaterial {
 
     fn fragment_shader() -> ShaderRef {
         "shaders/house.wgsl".into()
+    }
+}
+
+/// One for all their shadows, see house_shadow.wgsl.
+#[derive(Asset, TypePath, AsBindGroup, Clone)]
+pub struct ShadowMaterial {
+    #[uniform(0)]
+    pub color: LinearRgba,
+}
+
+impl Default for ShadowMaterial {
+    fn default() -> Self {
+        // Leaves 70 % of the red and 76 % of the blue of the ground, as in the reference,
+        // once blended in linear light.
+        Self { color: LinearRgba::new(0.0, 0.007, 0.02, 0.54) }
+    }
+}
+
+impl Material2d for ShadowMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/house_shadow.wgsl".into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode2d {
+        AlphaMode2d::Blend
+    }
+
+    fn specialize(
+        descriptor: &mut RenderPipelineDescriptor,
+        _: &MeshVertexBufferLayoutRef,
+        _: Material2dKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        if let Some(depth) = &mut descriptor.depth_stencil {
+            depth.depth_write_enabled = true;
+            depth.depth_compare = CompareFunction::Greater;
+        }
+        Ok(())
     }
 }

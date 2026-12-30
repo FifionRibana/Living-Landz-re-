@@ -11,6 +11,7 @@ use shared::constants::METRES_PER_UNIT;
 
 use super::atlas::{size, uv};
 use super::chance;
+use super::layout::{Rect, to_world};
 
 const BAY: f32 = 2.5;
 const GROUND_FLOOR: f32 = 3.0;
@@ -142,6 +143,17 @@ pub struct House {
     pub sign: Option<&'static str>,
     pub snow: bool,
     pub seed: i64,
+}
+
+impl House {
+    /// The ground it stands on.
+    pub fn foot(&self) -> Rect {
+        Rect {
+            center: self.center,
+            axis: Vec2::from_angle(self.angle),
+            half: Vec2::new(self.width, self.depth) / 2.0,
+        }
+    }
 }
 
 /// Triangles of many houses. Positions are in metres on the ground.
@@ -550,14 +562,12 @@ impl Fold {
     /// The mesh, in world units, for the house shader: z is minus the height, so that
     /// y + z is where the ground under the vertex is.
     pub fn into_mesh(self) -> Mesh {
-        let per_metre = 1.0 / METRES_PER_UNIT;
         let positions: Vec<[f32; 3]> = self
             .positions
             .iter()
             .map(|p| {
-                let height = p.z * per_metre;
-                let ground = -(p.x + p.y) / 2.0 * per_metre;
-                [(p.x - p.y) * per_metre, ground + height, -height]
+                let (ground, height) = (to_world(p.truncate()), p.z / METRES_PER_UNIT);
+                [ground.x, ground.y + height, -height]
             })
             .collect();
         let colors: Vec<[f32; 4]> = self
@@ -572,6 +582,47 @@ impl Fold {
             .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
             .with_inserted_indices(Indices::U32(self.indices))
     }
+}
+
+/// The shadows of houses: each covers its foot and the same foot moved to the right of the
+/// screen, with all there is between them. Flat, in world units.
+pub fn shadows(houses: &[House]) -> Mesh {
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
+    for house in houses {
+        let height = GROUND_FLOOR + 2.0 + FLOOR * (house.floors - 1) as f32;
+        let away = Vec2::new(0.62, -0.62) * height;
+        let foot = house.foot().corners(0.0);
+        // Convex: in turning order, the corners facing away move, the others stay, and
+        // the two in between do both.
+        let first = positions.len() as u32;
+        for i in 0..4 {
+            let normal = |a: Vec2, b: Vec2| -(b - a).perp();
+            let (before, after) = (
+                normal(foot[(i + 3) % 4], foot[i]).dot(away) > 0.0,
+                normal(foot[i], foot[(i + 1) % 4]).dot(away) > 0.0,
+            );
+            let mut push = |p: Vec2| positions.push(to_world(p).extend(0.0).to_array());
+            match (before, after) {
+                (true, true) => push(foot[i] + away),
+                (false, false) => push(foot[i]),
+                (false, true) => {
+                    push(foot[i]);
+                    push(foot[i] + away);
+                }
+                (true, false) => {
+                    push(foot[i] + away);
+                    push(foot[i]);
+                }
+            }
+        }
+        for i in first + 1..positions.len() as u32 - 1 {
+            indices.extend([first, i, i + 1]);
+        }
+    }
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_indices(Indices::U32(indices))
 }
 
 /// What the walls and the roof of a house share.
@@ -637,6 +688,23 @@ mod tests {
                     assert!(atlas * screen > -1e-2, "{degrees} degrees: {atlas} {screen}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_shadow_is_convex() {
+        for degrees in 0..360 {
+            let house = House { angle: (degrees as f32).to_radians(), ..twelve_houses()[0] };
+            let mesh = shadows(&[house]);
+            let Some(positions) = mesh.attribute(Mesh::ATTRIBUTE_POSITION).and_then(|p| p.as_float3()) else {
+                panic!("no positions");
+            };
+            let points: Vec<Vec2> = positions.iter().map(|p| Vec3::from(*p).truncate()).collect();
+            let n = points.len();
+            assert_eq!(n, 6);
+            let turns: Vec<f32> =
+                (0..n).map(|i| turn([points[i], points[(i + 1) % n], points[(i + 2) % n]])).collect();
+            assert!(turns.iter().all(|t| *t <= 1e-2), "{degrees} degrees: {turns:?}");
         }
     }
 

@@ -1,14 +1,238 @@
-//! Houses folded from an atlas of flat pieces, see docs/maisons/regles.md.
-// Lot 2 puts them on the map; until then only the showcase and the tests use them.
-#![cfg_attr(not(feature = "showcase"), allow(dead_code))]
+//! Houses folded from an atlas of flat pieces, see docs/maisons/regles.md. They are not
+//! entities: one mesh holds all those of a chunk, another their shadows.
 
 mod atlas;
 mod fold;
+mod layout;
 mod material;
 #[cfg(any(test, feature = "showcase"))]
 mod samples;
 #[cfg(feature = "showcase")]
 pub mod showcase;
+
+use std::collections::{HashMap, HashSet};
+
+use bevy::prelude::*;
+use bevy::sprite_render::Material2dPlugin;
+use hexx::HexLayout;
+use shared::constants::CHUNK_SIZE;
+use shared::grid::{GridCell, GridConfig};
+use shared::TerrainChunkId;
+
+use crate::networking::client::game_client::world_name;
+use crate::rendering::cliff::is_steep;
+use crate::rendering::terrain::components::TreeChunkMesh;
+use crate::rendering::terrain::systems::{in_water, spawn_trees};
+use crate::state::resources::WorldCache;
+use crate::states::AppState;
+use crate::ui::debug::layer_state::{DebugLayer, DebugLayerVisibility};
+use atlas::HouseAtlas;
+use fold::{Fold, House, shadows};
+use layout::{Rect, to_ground, to_world};
+use material::{HouseMaterial, ShadowMaterial};
+
+/// Chunks built in one frame, at most: a full one takes about 10 ms.
+const PER_FRAME: usize = 1;
+/// A tree standing past the edge of its chunk, in world units.
+const TREE_REACH: f32 = 60.0;
+
+pub struct HousesPlugin;
+
+impl Plugin for HousesPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_plugins((
+            Material2dPlugin::<HouseMaterial>::default(),
+            Material2dPlugin::<ShadowMaterial>::default(),
+        ))
+        .init_resource::<BuiltGround>()
+        .add_systems(Startup, atlas::load)
+        .add_systems(
+            Update,
+            (
+                atlas::join,
+                build_chunks.run_if(resource_exists::<HouseAtlas>).before(spawn_trees),
+                show_or_hide,
+            )
+                .run_if(in_state(AppState::InGame)),
+        );
+    }
+}
+
+/// Level of a dwelling, from 1 to 12, or nothing for the other buildings.
+pub fn level(building_type_id: i16) -> Option<usize> {
+    let (tier, step) = ((building_type_id - 1310) / 10, (building_type_id - 1310) % 10);
+    (building_type_id >= 1310 && tier < 4 && step < 3).then(|| (tier * 3 + step + 1) as usize)
+}
+
+/// A dwelling: cell, building, type.
+type Dwelling = (GridCell, u64, i16);
+
+/// The houses of a chunk. Its shadows are its child.
+#[derive(Component)]
+pub struct HouseChunk {
+    id: TerrainChunkId,
+    built_from: Vec<Dwelling>,
+}
+
+/// The ground under the houses, by chunk: no tree grows there.
+#[derive(Resource, Default)]
+pub struct BuiltGround(HashMap<TerrainChunkId, Vec<(Vec2, Rect)>>);
+
+impl BuiltGround {
+    /// Whether a point of the world is in a house, or just against it.
+    pub fn contains(&self, p: Vec2) -> bool {
+        let at = |p: Vec2| {
+            let id = (p / CHUNK_SIZE).floor().as_ivec2();
+            TerrainChunkId { x: id.x, y: id.y }
+        };
+        // A house may stand past the edge of its chunk.
+        let near = Vec2::splat(TREE_REACH);
+        let mut chunks = vec![at(p - near), at(p + near), at(p + near * Vec2::new(1.0, -1.0)), at(p + near * Vec2::new(-1.0, 1.0))];
+        chunks.dedup();
+        chunks.iter().filter_map(|id| self.0.get(id)).flatten().any(|(cell, rect)| {
+            let from_cell = p - *cell;
+            from_cell.length_squared() < 100.0 * 100.0 && rect.contains(to_ground(from_cell), 1.0)
+        })
+    }
+}
+
+/// Rebuilds the houses of the chunks whose dwellings changed.
+#[allow(clippy::too_many_arguments)]
+fn build_chunks(
+    mut commands: Commands,
+    mut cache: Option<ResMut<WorldCache>>,
+    atlas: Res<HouseAtlas>,
+    grid: Res<GridConfig>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut house_materials: ResMut<Assets<HouseMaterial>>,
+    mut shadow_materials: ResMut<Assets<ShadowMaterial>>,
+    mut ground: ResMut<BuiltGround>,
+    chunks: Query<(Entity, &HouseChunk)>,
+    trees: Query<(Entity, &TreeChunkMesh)>,
+    mut materials: Local<Option<(Handle<HouseMaterial>, Handle<ShadowMaterial>)>>,
+) {
+    let Some(cache) = cache.as_mut().map(|c| c.bypass_change_detection()) else { return };
+    if !cache.is_buildings_dirty() {
+        return;
+    }
+
+    let mut wanted: HashMap<TerrainChunkId, Vec<Dwelling>> = HashMap::new();
+    for building in cache.loaded_buildings() {
+        let base = &building.base_data;
+        if level(base.building_type_id).is_some() {
+            wanted.entry(base.chunk).or_default().push((base.cell, base.id, base.building_type_id));
+        }
+    }
+    for dwellings in wanted.values_mut() {
+        dwellings.sort_unstable_by_key(|(cell, ..)| (cell.q, cell.r));
+    }
+
+    let mut changed: HashSet<TerrainChunkId> = HashSet::new();
+    for (entity, chunk) in &chunks {
+        if wanted.get(&chunk.id) == Some(&chunk.built_from) {
+            wanted.remove(&chunk.id);
+        } else if !wanted.contains_key(&chunk.id) {
+            commands.entity(entity).despawn();
+            ground.0.remove(&chunk.id);
+            changed.insert(chunk.id);
+        }
+    }
+
+    let (house_material, shadow_material) = materials
+        .get_or_insert_with(|| {
+            (
+                house_materials.add(HouseMaterial { atlas: atlas.0.clone() }),
+                shadow_materials.add(ShadowMaterial::default()),
+            )
+        })
+        .clone();
+    // A chunk comes with its buildings: without its terrain, it is on its way out.
+    wanted.retain(|id, _| cache.get_terrain(&world_name(), id).is_some());
+    let left = wanted.len().saturating_sub(PER_FRAME);
+    for (id, dwellings) in wanted.into_iter().take(PER_FRAME) {
+        let Some(terrain) = cache.get_terrain(&world_name(), &id) else { continue };
+        let started = std::time::Instant::now();
+        let origin = Vec2::new(id.x as f32, id.y as f32) * CHUNK_SIZE;
+        let steep = |p| cache.get_terrain_global().is_some_and(|map| is_steep(map, p));
+        let (houses, built) = chunk_houses(&grid.layout, origin, &dwellings, |p| !in_water(terrain, p) && !steep(p));
+
+        let mut fold = Fold::default();
+        houses.iter().for_each(|house| fold.house(house));
+        let triangles = fold.triangles();
+        for (entity, chunk) in &chunks {
+            if chunk.id == id {
+                commands.entity(entity).despawn();
+            }
+        }
+        let shadow = shadows(&houses);
+        commands
+            .spawn((
+                Name::new(format!("Houses_{}_{}", id.x, id.y)),
+                HouseChunk { id, built_from: dwellings },
+                Mesh2d(meshes.add(fold.into_mesh())),
+                MeshMaterial2d(house_material.clone()),
+                Transform::from_translation(origin.extend(0.0)),
+            ))
+            // Drawn before the other see-through things that stand on the ground.
+            .with_child((
+                Mesh2d(meshes.add(shadow)),
+                MeshMaterial2d(shadow_material.clone()),
+                Transform::from_xyz(0.0, 0.0, -300.0),
+            ));
+        ground.0.insert(id, built);
+        changed.insert(id);
+        info!(
+            "Houses of chunk ({},{}): {} houses, {triangles} triangles in {:.1} ms",
+            id.x,
+            id.y,
+            houses.len(),
+            started.elapsed().as_secs_f32() * 1000.0
+        );
+    }
+    if left == 0 {
+        cache.clear_buildings_dirty();
+    }
+
+    // The trees around make room, or come back.
+    for (entity, tree) in &trees {
+        if changed.iter().any(|id| (id.x - tree.chunk_id.x).abs() <= 1 && (id.y - tree.chunk_id.y).abs() <= 1) {
+            commands.entity(entity).despawn();
+        }
+    }
+}
+
+/// The houses of the dwellings of a chunk, from its `origin`, and the ground they take, with
+/// the centre of their cell in the world. `buildable` is asked about points of the world.
+fn chunk_houses(
+    layout: &HexLayout,
+    origin: Vec2,
+    dwellings: &[Dwelling],
+    buildable: impl Fn(Vec2) -> bool,
+) -> (Vec<House>, Vec<(Vec2, Rect)>) {
+    let (mut houses, mut built) = (Vec::new(), Vec::new());
+    for (cell, id, building_type) in dwellings {
+        let Some(level) = level(*building_type) else { continue };
+        let center = layout.hex_to_world_pos(cell.to_hex());
+        let offset = to_ground(center - origin);
+        for house in layout::houses(layout, cell.to_hex(), level, *id as i64, |plot| {
+            plot.corners(0.0).iter().all(|p| buildable(center + to_world(*p)))
+        }) {
+            built.push((center, house.foot()));
+            houses.push(House { center: house.center + offset, ..house });
+        }
+    }
+    (houses, built)
+}
+
+/// Follows the "buildings" box of the debug panel.
+fn show_or_hide(layers: Res<DebugLayerVisibility>, mut chunks: Query<&mut Visibility, With<HouseChunk>>) {
+    if layers.is_changed() {
+        let shown = layers.is_visible(DebugLayer::Buildings);
+        for mut visibility in &mut chunks {
+            *visibility = if shown { Visibility::Inherited } else { Visibility::Hidden };
+        }
+    }
+}
 
 /// A number from 0 to 1, the same on every machine: the sequence of a library generator
 /// may change from one version to the next.
@@ -27,7 +251,15 @@ fn chance(keys: &[i64]) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::chance;
+    use super::{chance, level};
+
+    #[test]
+    fn dwellings_have_twelve_levels() {
+        let levels: Vec<_> = (1300..1360).filter_map(level).collect();
+        assert_eq!(levels, (1..=12).collect::<Vec<_>>());
+        assert_eq!(level(1310), Some(1));
+        assert_eq!(level(1342), Some(12));
+    }
 
     #[test]
     fn chance_matches_the_reference() {

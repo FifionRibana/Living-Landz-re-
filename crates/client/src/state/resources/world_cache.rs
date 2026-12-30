@@ -226,6 +226,7 @@ impl BuildingCache {
         });
 
         if !removed_ids.is_empty() {
+            self.dirty = true;
             warn!("📦 Unloaded {} buildings", removed_ids.len());
         }
 
@@ -548,6 +549,10 @@ impl WorldCache {
 
     pub fn loaded_terrains(&self) -> impl Iterator<Item = &TerrainChunkData> {
         self.terrains.loaded.values()
+    }
+
+    pub fn get_terrain(&self, name: &str, id: &TerrainChunkId) -> Option<&TerrainChunkData> {
+        self.terrains.loaded.get(&TerrainChunkData::storage_key(name, *id))
     }
 
     pub fn is_terrain_loaded(&self, name: &str, id: &TerrainChunkId) -> bool {
