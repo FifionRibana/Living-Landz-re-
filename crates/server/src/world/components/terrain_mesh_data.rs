@@ -186,8 +186,6 @@ impl TerrainMeshData {
             n_chunk_y,
             map_size: Vec2::new(n_chunk_x as f32, n_chunk_y as f32) * constants::CHUNK_SIZE,
             scale: *scale,
-            sdf_resolution: 64,
-            max_distance: 150.0,
             grid_config: None,
             source_biome_flipped_rgba: None,
             enriched_heightmap: terrain_global_data.as_ref().map(|d| d.heightmap_values.clone()),
@@ -210,8 +208,8 @@ impl TerrainMeshData {
         chunk_id: TerrainChunkId,
         global: &crate::world::resources::WorldGlobalState,
     ) -> Option<TerrainChunkMeshData> {
-        // Extract SDF for this chunk
-        let (sdf_data, chunk_mask) = global.generate_chunk_sdf_and_mask(&chunk_id);
+        let sdf_data = global.chunk_shores(&chunk_id);
+        let chunk_mask = global.chunk_mask(&chunk_id);
 
         // Check if chunk has any land
         // Check if chunk has any land or is near coast

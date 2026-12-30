@@ -31,8 +31,8 @@ const BANK_Z: f32 = -601.0;
 const WATER_Z: f32 = -600.0;
 
 /// Drawing scale, not the game's (1 unit = 1 m on a Ymir map). The art is made for a
-/// 43 m hex; a hex is √3 × HEX_SIZE units across. It only sizes gravel, mud and foam.
-const ART_METRES_PER_UNIT: f32 = 43.0 / (1.732_050_8 * shared::constants::HEX_SIZE);
+/// 43 m hex; a hex is √3 × HEX_SIZE units across. It only sizes sand, gravel, mud and foam.
+pub const ART_METRES_PER_UNIT: f32 = 43.0 / (1.732_050_8 * shared::constants::HEX_SIZE);
 
 /// One mesh per tile of this size (world units), so rivers off screen are culled.
 const TILE_SIZE: f32 = 6000.0;

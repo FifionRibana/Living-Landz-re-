@@ -20,7 +20,7 @@ use super::materials::TerrainMaterial;
 use crate::camera::MainCamera;
 use crate::rendering::terrain::components::TreeChunkMesh;
 use crate::rendering::terrain::materials::{
-    BiomeParams, ChunkInfo, HeightmapParams, LakeParams, MetricParams, RoadParams, SdfParams, TreeMaterial,
+    BiomeParams, ChunkInfo, HeightmapParams, MetricParams, RoadParams, ShoreParams, TreeMaterial,
 };
 use crate::state::resources::{ConnectionStatus, WorldCache};
 
@@ -151,11 +151,6 @@ pub fn spawn_terrain(
     let Some(world_cache) = world_cache_opt else {
         return;
     };
-    // The coast texture comes one frame after its data: a chunk spawned in between
-    // would keep a placeholder and stay a beach forever.
-    if world_cache.get_ocean().is_some() && world_cache.get_ocean_sdf_handle().is_none() {
-        return;
-    }
 
     let spawned_terrains: HashSet<_> = terrains
         .iter()
@@ -299,53 +294,8 @@ pub fn spawn_terrain(
             MetricParams::default()
         };
 
-        let (lake_sdf_texture, lake_params) = if let Some(lh) = world_cache.get_lake_sdf_handle() {
-            (
-                lh.clone(),
-                LakeParams {
-                    has_lake: 1.0,
-                    ..default()
-                },
-            )
-        } else {
-            let dummy = images.add(Image::new(
-                Extent3d {
-                    width: 1,
-                    height: 1,
-                    depth_or_array_layers: 1,
-                },
-                TextureDimension::D2,
-                vec![255u8],
-                TextureFormat::R8Unorm,
-                default(),
-            ));
-            (dummy, LakeParams::default())
-        };
-
-        let ocean_sdf_texture = if let Some(oh) = world_cache.get_ocean_sdf_handle() {
-            oh.clone()
-        } else {
-            images.add(Image::new(
-                Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
-                TextureDimension::D2,
-                vec![128u8], // neutral SDF = on coast
-                TextureFormat::R8Unorm,
-                default(),
-            ))
-        };
-
-        let material_handle = if let Some(sdf) = terrain.sdf_data.first() {
-            // Log SDF stats for diagnosis
-            if terrain.id.x % 20 == 0 && terrain.id.y % 20 == 0 {
-                let min_v = sdf.values.iter().copied().min().unwrap_or(0);
-                let max_v = sdf.values.iter().copied().max().unwrap_or(0);
-                let avg_v = sdf.values.iter().map(|&v| v as f32).sum::<f32>() / sdf.values.len() as f32;
-                info!(
-                    "[SDF DIAG] chunk ({},{}) sdf: min={} max={} avg={:.0} len={}",
-                    terrain.id.x, terrain.id.y, min_v, max_v, avg_v, sdf.values.len()
-                );
-            }
-            let sdf_texture = create_sdf_texture_from_data(sdf, &mut images);
+        let material_handle = if let [sea, lake, ..] = terrain.sdf_data.as_slice() {
+            let sdf_texture = create_shore_texture(sea, lake, &mut images);
 
             let (road_texture, road_params) = if let Some(ref road_sdf) = terrain.road_sdf_data {
                 let road_tex = create_road_sdf_texture(road_sdf, &mut images);
@@ -373,13 +323,9 @@ pub fn spawn_terrain(
 
             MeshMaterial2d(terrain_materials.add(TerrainMaterial {
                 sdf_texture,
-                sdf_params: SdfParams {
-                    // Calibrated for global ocean SDF (max_distance=50 world units).
-                    // sdf_signed ±1.0 = ±50 world units from coastline.
-                    beach_start: -0.3,  // 15 units into water
-                    beach_end: 1.0,     // 50 units into land (full SDF range)
-                    has_coast: 1.0,
-                    _padding: 0.0,
+                shore_params: ShoreParams {
+                    has_shore: 1.0,
+                    ..default()
                 },
                 road_sdf_texture: road_texture,
                 road_params,
@@ -396,9 +342,6 @@ pub fn spawn_terrain(
                 biome_params,
                 heightmap_texture: heightmap_texture.clone(),
                 heightmap_params,
-                lake_sdf_texture: lake_sdf_texture.clone(),
-                lake_params,
-                ocean_sdf_texture: ocean_sdf_texture.clone(),
                 metric_params,
                 ..default()
             }))
@@ -439,9 +382,6 @@ pub fn spawn_terrain(
                 biome_params,
                 heightmap_texture: heightmap_texture.clone(),
                 heightmap_params,
-                lake_sdf_texture: lake_sdf_texture.clone(),
-                lake_params,
-                ocean_sdf_texture: ocean_sdf_texture.clone(),
                 metric_params,
                 ..default()
             }))
@@ -712,25 +652,25 @@ fn spawn_building_sprite(
     }
 }
 
-// Converts sdf data into a bevy Image texture
-pub fn create_sdf_texture_from_data(
-    sdf_data: &TerrainChunkSdfData,
+/// Distance to the sea in red, to the lakes in green.
+fn create_shore_texture(
+    sea: &TerrainChunkSdfData,
+    lake: &TerrainChunkSdfData,
     images: &mut Assets<Image>,
 ) -> Handle<Image> {
-    let res = sdf_data.resolution as u32;
-
-    let image = Image::new(
+    let res = sea.resolution as u32;
+    let mut image = Image::new(
         Extent3d {
             width: res,
             height: res,
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,
-        sdf_data.values.clone(),
-        TextureFormat::R8Unorm,
-        default(),
+        sea.values.iter().zip(&lake.values).flat_map(|(s, l)| [*s, *l]).collect(),
+        TextureFormat::Rg8Unorm,
+        RenderAssetUsages::RENDER_WORLD,
     );
-
+    image.sampler = bevy::image::ImageSampler::linear();
     images.add(image)
 }
 
@@ -817,12 +757,6 @@ pub fn setup_default_terrain_material(
 
     let _default_material = materials.add(TerrainMaterial {
         sdf_texture: dummy_texture,
-        sdf_params: SdfParams {
-            beach_start: 0.,
-            beach_end: 0.2,
-            has_coast: 0.0,
-            _padding: 0.0,
-        },
         ..default()
     });
 }

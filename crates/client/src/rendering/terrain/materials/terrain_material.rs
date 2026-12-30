@@ -4,22 +4,22 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
 use bevy::sprite_render::{AlphaMode2d, Material2d};
-use shared::constants::CHUNK_SIZE;
+use shared::constants::{CHUNK_SIZE, SHORE_REACH};
+
+use crate::rendering::river::ART_METRES_PER_UNIT;
 
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
 pub struct TerrainMaterial {
+    /// Distance to the sea (R) and to the lakes (G), positive on land.
     #[texture(0)]
     #[sampler(1)]
     pub sdf_texture: Handle<Image>,
-
-    #[uniform(2)]
-    pub sand_color: LinearRgba,
 
     #[uniform(3)]
     pub grass_color: LinearRgba,
 
     #[uniform(4)]
-    pub sdf_params: SdfParams,
+    pub shore_params: ShoreParams,
 
     // Road bindings (matching terrain_signed_sdf.wgsl)
     #[texture(5)]
@@ -59,22 +59,8 @@ pub struct TerrainMaterial {
     #[uniform(17)]
     pub heightmap_params: HeightmapParams,
 
-    // Lake SDF texture (R8: 0=deep lake, 128=shore, 255=deep land)
-    #[texture(18)]
-    #[sampler(19, sampler_type = "filtering")]
-    pub lake_sdf_texture: Handle<Image>,
-
-    #[uniform(20)]
-    pub lake_params: LakeParams,
-
     #[uniform(21)]
     pub debug_params: DebugParams,
-
-    /// Global ocean SDF texture — continuous across chunks, no seam artifacts.
-    /// Used for beach transition instead of per-chunk SDF.
-    #[texture(22)]
-    #[sampler(23, sampler_type = "filtering")]
-    pub ocean_sdf_texture: Handle<Image>,
 
     /// LL-B: metric scale for physical slope on the Ymir path.
     /// `metres_per_cell == 0.0` selects the legacy (Azgaar) shader slope path.
@@ -103,12 +89,26 @@ pub struct DebugParams {
     pub _padding3: f32,
 }
 
-#[derive(Clone, Copy, Default, ShaderType)]
-pub struct SdfParams {
-    pub beach_start: f32,
-    pub beach_end: f32,
-    pub has_coast: f32, // 1.0 if terrain has coast, 0.0 otherwise
-    pub _padding: f32,  // Unused, kept for vec4 alignment
+#[derive(Clone, Copy, ShaderType)]
+pub struct ShoreParams {
+    /// Scale of the drawings, see [`ART_METRES_PER_UNIT`].
+    pub metres_per_unit: f32,
+    /// Where the distance to the shore stops, in the same metres.
+    pub reach: f32,
+    /// 1.0 with a shore texture, 0.0 for bare land.
+    pub has_shore: f32,
+    pub _padding: f32,
+}
+
+impl Default for ShoreParams {
+    fn default() -> Self {
+        Self {
+            metres_per_unit: ART_METRES_PER_UNIT,
+            reach: SHORE_REACH * ART_METRES_PER_UNIT,
+            has_shore: 0.0,
+            _padding: 0.0,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default, ShaderType)]
@@ -164,14 +164,6 @@ impl Default for HeightmapParams {
     }
 }
 
-#[derive(Clone, Copy, Default, ShaderType)]
-pub struct LakeParams {
-    pub has_lake: f32,
-    pub _padding1: f32,
-    pub _padding2: f32,
-    pub _padding3: f32,
-}
-
 /// Informations de positionnement du chunk dans le monde
 /// Passées au shader pour que le bruit soit continu entre chunks
 #[derive(Clone, Copy, ShaderType)]
@@ -201,14 +193,8 @@ impl Default for TerrainMaterial {
     fn default() -> Self {
         Self {
             sdf_texture: Handle::default(),
-            sand_color: LinearRgba::new(0.76, 0.70, 0.50, 1.0),
             grass_color: LinearRgba::new(0.36, 0.52, 0.28, 1.0),
-            sdf_params: SdfParams {
-                beach_start: -0.1,
-                beach_end: 0.4,
-                has_coast: 0.0,
-                _padding: 0.0,
-            },
+            shore_params: ShoreParams::default(),
             road_sdf_texture: Handle::default(),
             road_params: RoadParams {
                 has_roads: 0.0,
@@ -224,10 +210,7 @@ impl Default for TerrainMaterial {
             biome_params: BiomeParams::default(),
             heightmap_texture: Handle::default(),
             heightmap_params: HeightmapParams::default(),
-            lake_sdf_texture: Handle::default(),
-            lake_params: LakeParams::default(),
             debug_params: DebugParams::default(),
-            ocean_sdf_texture: Handle::default(),
             metric_params: MetricParams::default(),
         }
     }

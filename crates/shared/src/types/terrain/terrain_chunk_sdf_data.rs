@@ -7,7 +7,7 @@ pub struct TerrainChunkSdfData {
 
     /// SDF values encoded as u8 (0-255)
     /// Stored in row-major order: index = y * resolution + x
-    /// 0 = water border, 255 = far inland
+    /// 0 = `SHORE_REACH` out in the water, 255 = as far inland
     pub values: Vec<u8>,
 }
 

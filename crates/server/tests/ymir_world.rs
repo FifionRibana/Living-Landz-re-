@@ -8,7 +8,8 @@ use server::world::components::BiomeMeshData;
 use server::world::resources::{WorldGlobalState, YmirMap};
 use server::world::systems::{build_ymir_globals, setup_grid_config};
 use shared::river_course::{Ground, trace_rivers};
-use shared::{BiomeTypeEnum, TerrainChunkId, TerrainGlobalData, constants::CHUNK_SIZE};
+use shared::constants::{CHUNK_SIZE, SHORE_REACH};
+use shared::{BiomeTypeEnum, TerrainChunkId, TerrainGlobalData};
 
 const POINT: f32 = 48.828125; // world units between two map points
 
@@ -98,18 +99,23 @@ fn chunk_shore_matches_the_map() {
     let (mut checked, mut wrong) = (0, 0);
     for y in 0..state.n_chunk_y {
         for x in 0..state.n_chunk_x {
-            let (sdf, mask) = state.generate_chunk_sdf_and_mask(&TerrainChunkId { x, y });
-            let resolution = sdf[0].resolution as usize;
-            for (i, &value) in sdf[0].values.iter().enumerate() {
-                let inside = Vec2::new((i % resolution) as f32, (i / resolution) as f32) + 0.5;
-                let inside = inside / resolution as f32 * CHUNK_SIZE;
+            let id = TerrainChunkId { x, y };
+            let (sea, mask) = (&state.chunk_shores(&id)[0], state.chunk_mask(&id));
+            let last = sea.resolution as usize - 1;
+            for (i, &value) in sea.values.iter().enumerate() {
+                // The first and last points sit on the edges of the chunk.
+                let inside = Vec2::new((i % (last + 1)) as f32, (i / (last + 1)) as f32) / last as f32;
+                let inside = (inside * CHUNK_SIZE).min(CHUNK_SIZE - 0.5);
                 let world = Vec2::new(x as f32, y as f32) * CHUNK_SIZE + inside;
                 if world.x >= terrain.world_width || world.y >= terrain.world_height {
                     continue;
                 }
                 let land = map.water_class[texel(&terrain, world)] != 1;
+                // The heights place the shore between two points of the map, so only
+                // look half a cell away from it.
+                let distance = (value as f32 / 127.5 - 1.0) * SHORE_REACH;
                 checked += 1;
-                wrong += (land != (value >= 128)) as usize;
+                wrong += (distance.abs() > 35.0 && land != (distance > 0.0)) as usize;
                 wrong += (land != (mask.get_pixel(inside.x as u32, inside.y as u32)[0] > 128)) as usize;
             }
         }

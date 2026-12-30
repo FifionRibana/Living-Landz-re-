@@ -4,7 +4,11 @@ use shared::grid::GridConfig;
 use shared::{TerrainChunkId, TerrainChunkSdfData, constants};
 
 use super::WorldMaps;
-use crate::world::components::TerrainMeshData;
+use crate::world::components::shore_distance;
+
+/// Heights that place the shore, as a share of the range of the map (some 10 m). Higher
+/// ground pulls no more, or a cliff would push the sea out of its own cells.
+const SHORE_RELIEF: f32 = 0.001;
 
 /// Pre-computed global data held in server memory.
 /// Source images + parameters for on-demand per-chunk generation.
@@ -33,10 +37,6 @@ pub struct WorldGlobalState {
 
     /// Scale factor
     pub scale: Vec2,
-
-    /// SDF parameters
-    pub sdf_resolution: usize,
-    pub max_distance: f32,
 
     /// Grid config for hex cell operations
     pub grid_config: Option<GridConfig>,
@@ -176,143 +176,61 @@ impl WorldGlobalState {
         self.effective_binary = Some(effective);
     }
 
-    /// Generate SDF data and binary mask for a single chunk.
-    /// Uses effective_binary (from enriched heightmap) when available,
-    /// falls back to source_binary_flipped with upscale.
-    /// Returns (SDF data, binary mask for contour detection).
-    pub fn generate_chunk_sdf_and_mask(
-        &self,
-        chunk_id: &TerrainChunkId,
-    ) -> (Vec<TerrainChunkSdfData>, ImageBuffer<Luma<u8>, Vec<u8>>) {
-        let res = self.sdf_resolution;
-        let chunk_w = constants::CHUNK_SIZE.x;
-        let chunk_h = constants::CHUNK_SIZE.y;
-        let Vec2 { x: world_w, y: world_h } = self.map_size;
-
-        // Chunk world bounds
-        let chunk_x = chunk_id.x as f32 * chunk_w;
-        let chunk_y = chunk_id.y as f32 * chunk_h;
-
-        // Extended bounds with overlap = max_distance.
-        // Snap to chunk grid so that two adjacent chunks share identical SDF
-        // values at their boundary (prevents seam/flicker artifacts).
-        let overlap_chunks_x = (self.max_distance / chunk_w).ceil();
-        let overlap_chunks_y = (self.max_distance / chunk_h).ceil();
-        let ext_chunk_x_min = (chunk_id.x as f32 - overlap_chunks_x).max(0.0) as i32;
-        let ext_chunk_y_min = (chunk_id.y as f32 - overlap_chunks_y).max(0.0) as i32;
-        let ext_chunk_x_max = ((chunk_id.x + 1) as f32 + overlap_chunks_x).min(self.n_chunk_x as f32) as i32;
-        let ext_chunk_y_max = ((chunk_id.y + 1) as f32 + overlap_chunks_y).min(self.n_chunk_y as f32) as i32;
-
-        let ext_x_min = ext_chunk_x_min as f32 * chunk_w;
-        let ext_y_min = ext_chunk_y_min as f32 * chunk_h;
-        let ext_x_max = ext_chunk_x_max as f32 * chunk_w;
-        let ext_y_max = ext_chunk_y_max as f32 * chunk_h;
-
-        // Choose binary source: smoothed for rendering, sharp fallback, legacy last
-        let (binary_img, pix_scale_x, pix_scale_y) = if let Some(ref eff) = self.effective_binary_smoothed {
-            let sx = world_w / eff.width() as f32;
-            let sy = world_h / eff.height() as f32;
-            (eff as &ImageBuffer<Luma<u8>, Vec<u8>>, sx, sy)
-        } else if let Some(ref eff) = self.effective_binary {
-            let sx = world_w / eff.width() as f32;
-            let sy = world_h / eff.height() as f32;
-            (eff as &ImageBuffer<Luma<u8>, Vec<u8>>, sx, sy)
-        } else {
-            (&self.source_binary_flipped, self.scale.x, self.scale.y)
+    /// Distance to the sea, then to the lakes, around one chunk, in world units.
+    /// Positive on land. See [`shore_distance`].
+    pub fn chunk_shores(&self, chunk_id: &TerrainChunkId) -> Vec<TerrainChunkSdfData> {
+        let origin = Vec2::new(chunk_id.x as f32, chunk_id.y as f32) * constants::CHUNK_SIZE;
+        let lakes = &self.source_lake_flipped;
+        let (lake_w, lake_h) = lakes.dimensions();
+        let lake_cell = self.map_size / Vec2::new(lake_w as f32, lake_h as f32);
+        let is_lake = |x: i32, y: i32| {
+            let x = x.clamp(0, lake_w as i32 - 1) as u32;
+            let y = y.clamp(0, lake_h as i32 - 1) as u32;
+            lakes.get_pixel(x, y)[0] > 128
         };
+        let lake = |x, y| if is_lake(x, y) { -1.0 } else { 1.0 };
 
-        let img_w = binary_img.width();
-        let img_h = binary_img.height();
-
-        let src_x_min = ((ext_x_min / pix_scale_x).floor() as u32).min(img_w);
-        let src_y_min = ((ext_y_min / pix_scale_y).floor() as u32).min(img_h);
-        let src_x_max = ((ext_x_max / pix_scale_x).ceil() as u32).min(img_w);
-        let src_y_max = ((ext_y_max / pix_scale_y).ceil() as u32).min(img_h);
-
-        let crop_w = src_x_max - src_x_min;
-        let crop_h = src_y_max - src_y_min;
-
-        if crop_w == 0 || crop_h == 0 {
-            let mut data = TerrainChunkSdfData::new(res as u8);
-            data.values = vec![0u8; res * res];
-            let mask = ImageBuffer::new(chunk_w as u32, chunk_h as u32);
-            return (vec![data], mask);
-        }
-
-        // Crop binary image
-        let crop: ImageBuffer<Luma<u8>, Vec<u8>> = ImageBuffer::from_fn(crop_w, crop_h, |x, y| {
-            *binary_img.get_pixel(src_x_min + x, src_y_min + y)
-        });
-
-        // For effective_binary (already high-res and clean 0/255), use directly as
-        // "upscaled" at 1 pixel = 1 world unit. For legacy source, upscale + threshold.
-        let (upscaled, up_origin_x, up_origin_y) = if self.effective_binary.is_some() {
-            // Effective binary: 1 pixel ≈ pix_scale world units.
-            // The crop is already at the right resolution.
-            let origin_x = src_x_min as f32 * pix_scale_x;
-            let origin_y = src_y_min as f32 * pix_scale_y;
-            (crop, origin_x, origin_y)
-        } else {
-            let upscaled = TerrainMeshData::resize_image(&crop, &self.scale, 178);
-            let origin_x = src_x_min as f32 * self.scale.x;
-            let origin_y = src_y_min as f32 * self.scale.y;
-            (upscaled, origin_x, origin_y)
-        };
-
-        // World units per pixel of `upscaled` (the legacy upscale is 1 px = 1 unit).
-        let pixel_size = if self.effective_binary.is_some() {
-            Vec2::new(pix_scale_x, pix_scale_y)
-        } else {
-            Vec2::ONE
-        };
-        let up_origin = Vec2::new(up_origin_x, up_origin_y);
-
-        // Local SDF is exactly (ext_chunks_w * res) × (ext_chunks_h * res)
-        let ext_chunks_w = (ext_chunk_x_max - ext_chunk_x_min) as usize;
-        let ext_chunks_h = (ext_chunk_y_max - ext_chunk_y_min) as usize;
-        let local_sdf_w = ext_chunks_w * res;
-        let local_sdf_h = ext_chunks_h * res;
-
-        let local_sdf = generate_local_sdf(
-            &upscaled,
-            local_sdf_w,
-            local_sdf_h,
-            // The crop starts on a whole pixel, the SDF on a chunk.
-            (Vec2::new(ext_x_min, ext_y_min) - up_origin) / pixel_size,
-            Vec2::new(chunk_w, chunk_h) / res as f32 / pixel_size,
-            pixel_size,
-            self.max_distance,
-        );
-
-        // Extract chunk's 64×64 SDF from the local SDF.
-        // Because we snapped to chunk grid, the offset is exactly N chunks * res pixels.
-        let sdf_start_x = (chunk_id.x - ext_chunk_x_min) as usize * res;
-        let sdf_start_y = (chunk_id.y - ext_chunk_y_min) as usize * res;
-
-        let mut chunk_sdf_values = Vec::with_capacity(res * res);
-        for sy in 0..res {
-            for sx in 0..res {
-                let gx = sdf_start_x + sx;
-                let gy = sdf_start_y + sy;
-                if gx < local_sdf_w && gy < local_sdf_h {
-                    chunk_sdf_values.push(local_sdf[gy * local_sdf_w + gx]);
-                } else {
-                    chunk_sdf_values.push(0);
-                }
+        let mask = self.effective_binary.as_ref().unwrap_or(&self.source_binary_flipped);
+        let (w, h) = mask.dimensions();
+        let cell = self.map_size / Vec2::new(w as f32, h as f32);
+        let heights = self
+            .enriched_heightmap
+            .as_ref()
+            .filter(|_| (w, h) == (self.enriched_heightmap_width, self.enriched_heightmap_height));
+        // Land above 0, like the height, which places the shore between two cells.
+        let sea = |x: i32, y: i32| {
+            let x = x.clamp(0, w as i32 - 1) as u32;
+            let y = y.clamp(0, h as i32 - 1) as u32;
+            let height = heights.map_or(0.0, |data| {
+                let i = (y * w + x) as usize * 2;
+                u16::from_le_bytes([data[i], data[i + 1]]) as f32 / 65535.0 - self.water_threshold_norm
+            });
+            let on_lake = || {
+                let p = (Vec2::new(x as f32, y as f32) + 0.5) * cell / lake_cell;
+                is_lake(p.x as i32, p.y as i32)
+            };
+            if mask.get_pixel(x, y)[0] > 128 || on_lake() {
+                height.clamp(SHORE_RELIEF * 0.1, SHORE_RELIEF)
+            } else {
+                height.clamp(-SHORE_RELIEF, -SHORE_RELIEF * 0.1)
             }
-        }
+        };
+        vec![
+            shore_distance(sea, cell, origin),
+            shore_distance(lake, lake_cell, origin),
+        ]
+    }
 
-        let mut sdf_data = TerrainChunkSdfData::new(res as u8);
-        sdf_data.values = chunk_sdf_values;
-
-        // Extract chunk binary mask from crop (for contour detection).
-        let mask = ImageBuffer::from_fn(chunk_w as u32, chunk_h as u32, |x, y| {
-            let world = Vec2::new(chunk_x + x as f32 + 0.5, chunk_y + y as f32 + 0.5);
-            let pixel = (world - up_origin) / pixel_size;
-            upscaled.get_pixel_checked(pixel.x as u32, pixel.y as u32).copied().unwrap_or(Luma([0]))
-        });
-
-        (vec![sdf_data], mask)
+    /// Land of one chunk, one pixel per world unit, for its outline.
+    pub fn chunk_mask(&self, chunk_id: &TerrainChunkId) -> ImageBuffer<Luma<u8>, Vec<u8>> {
+        let mask = self.effective_binary.as_ref().unwrap_or(&self.source_binary_flipped);
+        let to_pixel = Vec2::new(mask.width() as f32, mask.height() as f32) / self.map_size;
+        let size = constants::CHUNK_SIZE;
+        let origin = Vec2::new(chunk_id.x as f32, chunk_id.y as f32) * size;
+        ImageBuffer::from_fn(size.x as u32, size.y as u32, |x, y| {
+            let p = (origin + Vec2::new(x as f32, y as f32) + 0.5) * to_pixel;
+            mask.get_pixel_checked(p.x as u32, p.y as u32).copied().unwrap_or(Luma([0]))
+        })
     }
 
     /// Check if a chunk has any land (quick sample from effective binary or source image)
@@ -360,89 +278,4 @@ impl WorldGlobalState {
             false
         }
     }
-}
-
-/// Compute SDF on a local image crop. Same algorithm as generate_global_sdf
-/// but operates on a local patch. SDF texel (0, 0) starts at image position
-/// `origin`; each texel covers `texel_size` pixels, each pixel `pixel_size` units.
-fn generate_local_sdf(
-    image: &ImageBuffer<Luma<u8>, Vec<u8>>,
-    sdf_width: usize,
-    sdf_height: usize,
-    origin: Vec2,
-    texel_size: Vec2,
-    pixel_size: Vec2,
-    max_distance: f32,
-) -> Vec<u8> {
-    use rayon::prelude::*;
-
-    let world_to_img_x = 1.0 / pixel_size.x;
-    let world_to_img_y = 1.0 / pixel_size.y;
-
-    let search_radius = ((max_distance * world_to_img_x.max(world_to_img_y)) as i32).max(1);
-
-    let total_pixels = sdf_width * sdf_height;
-
-    (0..total_pixels)
-        .into_par_iter()
-        .map(|idx| {
-            let sx = idx % sdf_width;
-            let sy = idx / sdf_width;
-
-            let img_x = (origin.x + (sx as f32 + 0.5) * texel_size.x) as i32;
-            let img_y = (origin.y + (sy as f32 + 0.5) * texel_size.y) as i32;
-
-            let current_is_land = if img_x >= 0
-                && img_x < image.width() as i32
-                && img_y >= 0
-                && img_y < image.height() as i32
-            {
-                image.get_pixel(img_x as u32, img_y as u32)[0] > 30
-            } else {
-                false
-            };
-
-            let mut min_dist_sq = i32::MAX;
-
-            for dy in -search_radius..=search_radius {
-                for dx in -search_radius..=search_radius {
-                    let nx = img_x + dx;
-                    let ny = img_y + dy;
-
-                    if nx < 0
-                        || nx >= image.width() as i32
-                        || ny < 0
-                        || ny >= image.height() as i32
-                    {
-                        continue;
-                    }
-
-                    let neighbor_is_land = image.get_pixel(nx as u32, ny as u32)[0] > 30;
-
-                    if neighbor_is_land != current_is_land {
-                        let dist_sq = dx * dx + dy * dy;
-                        min_dist_sq = min_dist_sq.min(dist_sq);
-                    }
-                }
-            }
-
-            let min_dist_pixels = (min_dist_sq as f32).sqrt();
-            let min_dist_world = min_dist_pixels / world_to_img_x.max(world_to_img_y);
-
-            let min_dist = if min_dist_sq == i32::MAX {
-                max_distance
-            } else {
-                min_dist_world.min(max_distance)
-            };
-
-            let signed_dist = if current_is_land {
-                min_dist
-            } else {
-                -min_dist
-            };
-
-            let normalized = (signed_dist / max_distance).clamp(-1.0, 1.0);
-            ((normalized + 1.0) * 0.5 * 255.0) as u8
-        })
-        .collect()
 }

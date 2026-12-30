@@ -1,10 +1,11 @@
 #import bevy_sprite::mesh2d_vertex_output::VertexOutput
+#import "shaders/rendu_carte.wgsl"::{plage, berge_lac, sur, lin}
 
+// Distance to the sea (r) and to the lakes (g), positive on land.
 @group(2) @binding(0) var sdf_texture: texture_2d<f32>;
 @group(2) @binding(1) var sdf_sampler: sampler;
-@group(2) @binding(2) var<uniform> sand_color: vec4<f32>;
 @group(2) @binding(3) var<uniform> grass_color: vec4<f32>;
-@group(2) @binding(4) var<uniform> params: vec4<f32>;
+@group(2) @binding(4) var<uniform> shore_params: vec4<f32>; // x = drawing metres per unit, y = metres where the distance stops, z = has_shore
 @group(2) @binding(5) var road_sdf_texture: texture_2d<f32>;
 @group(2) @binding(6) var road_sdf_sampler: sampler;
 @group(2) @binding(7) var<uniform> road_params: vec4<f32>;
@@ -18,12 +19,7 @@
 @group(2) @binding(15) var heightmap_texture: texture_2d<f32>;
 @group(2) @binding(16) var heightmap_sampler: sampler;
 @group(2) @binding(17) var<uniform> heightmap_params: vec4<f32>; // x=has, y=azimuth, z=altitude, w=strength
-@group(2) @binding(18) var lake_sdf_texture: texture_2d<f32>;
-@group(2) @binding(19) var lake_sdf_sampler: sampler;
-@group(2) @binding(20) var<uniform> lake_terrain_params: vec4<f32>; // x = has_lake
 @group(2) @binding(21) var<uniform> debug_params: vec4<f32>; // x = slope_debug_enabled
-@group(2) @binding(22) var ocean_sdf_texture: texture_2d<f32>;
-@group(2) @binding(23) var ocean_sdf_sampler: sampler;
 // LL-B: metric scale for physical slope on the Ymir path. x=0 on the Azgaar path.
 @group(2) @binding(24) var<uniform> metric_params: vec4<f32>; // x=metres_per_cell, y=metres_per_height_unit, z=sea_level_norm, w=cliff_threshold_deg
 
@@ -560,92 +556,34 @@ fn painterly_vegetation(world_pos: vec2<f32>, base_green: vec3<f32>) -> vec3<f32
 }
 
 // ============================================================================
-// TRANSITION PLAGE MULTI-ZONES
-// Sable mouillé → sable sec → transition herbue → végétation
-// Avec bords irréguliers painterly
+// SHORES
 // ============================================================================
 
-fn painterly_beach_transition(
-    sdf_signed: f32,
-    world_pos: vec2<f32>,
-    beach_start: f32,
-    beach_end: f32,
-    vegetation_color: vec3<f32>,
-    base_sand: vec3<f32>,
-    shrink_factor: f32,
-) -> vec3<f32> {
-    
-    // Noise amplitudes scaled for global ocean SDF (max_distance=50 world units,
-    // sdf range ±1.0 = ±50 world units). Previously calibrated for per-chunk SDF
-    // with max_distance=150 — multiply by 3.
-
-    // Large undulations (break straight segments over ~200-400 world units)
-    let coast_warp = fbm_rotated(world_pos * 0.04 + vec2<f32>(123.4, 567.8), 3);
-    let large_offset = (coast_warp - 0.5) * 0.25 / shrink_factor;
-
-    // Detail noise (break at ~50-100 world units)
-    let edge_noise = fbm_rotated(world_pos * 0.075, 4);
-    let edge_offset = (edge_noise - 0.5) * 0.35 / shrink_factor;
-
-    // Bruit secondaire pour les taches de végétation dans le sable
-    let patch_noise = fbm(world_pos * 0.04 + vec2<f32>(200.0, 100.0), 3);
-
-    // SDF perturbée par le bruit (bords organiques à deux échelles)
-    let sdf_noisy = sdf_signed + large_offset + edge_offset;
-
-    // ---- Zone 1 : Sable mouillé (très proche de l'eau) ----
-    let wet_noise = fbm(world_pos * 0.05 + vec2<f32>(88.8, 44.4), 2);
-    let wet_end = beach_start + (beach_end - beach_start) * 0.45 + (wet_noise - 0.5) * 0.08 / shrink_factor;
-    let wet_t = smoothstep(beach_start - 0.02 / shrink_factor, wet_end, sdf_noisy);
-
-    // ---- Zone 2 : Sable sec ----
-    let dry_end = beach_start + (beach_end - beach_start) * 0.7;
-    let dry_t = smoothstep(wet_end, dry_end, sdf_noisy);
-
-    // ---- Zone 3 : Transition sable-herbe (moucheté) ----
-    let grass_start = dry_end;
-    let grass_end = beach_end + 0.08 / shrink_factor;
-    let grass_t = smoothstep(grass_start, grass_end, sdf_noisy);
-    
-    // Couleur sable mouillé = sable de base assombri
-    let wet_sand = base_sand * 0.65 + vec3<f32>(0.02, 0.03, 0.05);
-    
-    // Construction progressive de la couleur
-    var color = mix(wet_sand, base_sand, wet_t);
-    color = mix(color, SAND_GRASS_MIX, dry_t * 0.4);
-    
-    // Zone de transition : taches de végétation dans le sable
-    // Le bruit crée des "touffes" irrégulières
-    let tuft_mask = smoothstep(0.45, 0.65, patch_noise) * grass_t;
-    color = mix(color, vegetation_color * 0.85, tuft_mask);
-    
-    // Transition finale vers la végétation pleine
-    color = mix(color, vegetation_color, grass_t * (1.0 - tuft_mask) * 0.9 + tuft_mask);
-    
-    // Micro-variation de teinte sur le sable (grains, coquillages, algues)
-    let sand_detail = fbm(world_pos * 0.1, 2);
-    let in_sand = 1.0 - grass_t;
-    color += vec3<f32>(
-        (sand_detail - 0.5) * 0.04 * in_sand,
-        (sand_detail - 0.5) * 0.02 * in_sand,
-        (sand_detail - 0.5) * 0.01 * in_sand
-    );
-    
-    return color;
+/// Distance to the sea (x) and to the lakes (y), in drawing metres, positive on land.
+fn sample_shores(uv: vec2<f32>) -> vec2<f32> {
+    // The first and last points of the grid sit on the edges of the chunk.
+    let points = vec2<f32>(textureDimensions(sdf_texture));
+    let d = textureSample(sdf_texture, sdf_sampler, (uv * (points - 1.0) + 0.5) / points).rg;
+    return (d * 2.0 - 1.0) * shore_params.y;
 }
 
-// ============================================================================
-// AMBIENT OCCLUSION APPROXIMATIF VIA SDF
-// Les zones proches des côtes/bordures sont légèrement assombries
-// ============================================================================
+/// Grey pebbles in the cold, pale sand in the heat, blond sand elsewhere.
+fn biome_sand(biome_id: u32) -> vec3<f32> {
+    switch biome_id {
+        case 11u, 12u, 14u, 15u: { return lin(152.0, 150.0, 140.0); }
+        case 3u, 4u, 6u, 7u: { return lin(218.0, 204.0, 172.0); }
+        default: { return lin(202.0, 184.0, 150.0); }
+    }
+}
 
-fn sdf_ambient_occlusion(sdf_signed: f32, shrink_factor: f32) -> f32 {
-    // AO douce : les zones très proches de la frontière terre/eau sont plus sombres
-    // Simule l'ombre dans le "creux" côtier
-    let dist_to_edge = abs(sdf_signed);
-    // Scaled for global ocean SDF (max_distance=50, x3 vs per-chunk)
-    let ao = smoothstep(0.0, 0.12 / shrink_factor, dist_to_edge);
-    return 0.90 + ao * 0.10;
+/// Beach and lake bank over the ground. `flatness`: 0 on a steep shore, which keeps
+/// its rock down to the water.
+fn paint_shores(ground: vec3<f32>, shores: vec2<f32>, world_pos: vec2<f32>, global_uv: vec2<f32>, flatness: f32) -> vec3<f32> {
+    let p = vec2<f32>(world_pos.x, -world_pos.y) * shore_params.x;
+    let biome = textureSampleLevel(biome_texture, biome_sampler, global_uv, 0.0);
+    let sand = mix(biome_sand(u32(biome.r * 15.0 + 0.5)), biome_sand(u32(biome.g * 15.0 + 0.5)), biome.b);
+    let layer = sur(plage(p, -shores.x, 25.0 * flatness, sand), berge_lac(p, shores.y, flatness));
+    return layer.rgb + ground * (1.0 - layer.a);
 }
 
 // ============================================================================
@@ -756,15 +694,7 @@ fn is_on_road(
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    // shrink_factor tightens the beach band (beach width ∝ 1/shrink). 10.0 suits
-    // Azgaar's ×4-upscaled enriched heightmap. On the Ymir path the ocean SDF is
-    // now continuous across the coast (sea level is calibrated to the vector
-    // coastline server-side), so a smaller factor simply widens the sand strip
-    // predictably. 5.0 ≈ a few-hex beach; tunable. Gated on metric_params.x (Ymir).
-    let shrink_factor = select(10.0, 10.0, metric_params.x > 0.0);
-    let beach_start = params.x / (3.0 * shrink_factor);
-    let beach_end = params.y * (0.4) / shrink_factor;
-    let has_coast = params.z;
+    let has_shore = shore_params.z > 0.5;
     let has_biome = biome_params.x;
     
     #ifdef VERTEX_COLORS
@@ -784,6 +714,11 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // Global UVs for biome and heightmap (world-space, 0-1 over entire map)
     let world_total = vec2<f32>(biome_params.z, biome_params.w);
     let global_uv = world_pos / world_total;
+
+    var shores = vec2<f32>(shore_params.y);
+    if (has_shore) {
+        shores = sample_shores(in.uv);
+    }
 
     // === Debug visualisation (driven by DebugOverlayState via debug_params) ===
     // debug_params.x = base mode  (0=off, 1=slope, 2=altitude, 3=heightmap, 4=biomes, 5=sdf, 6=shoreline)
@@ -860,9 +795,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             }
             // --- 5: SDF coastal ---
             case 5u: {
-                if (has_coast > 0.5) {
-                    let sdf_raw = textureSample(sdf_texture, sdf_sampler, uv_corrected).r;
-                    let sdf = (sdf_raw - 0.5) * 2.0;
+                if (has_shore) {
+                    let sdf = min(shores.x, shores.y) / shore_params.y;
                     if (sdf < 0.0) {
                         debug_color = mix(vec3<f32>(0.10, 0.20, 0.50), vec3<f32>(0.80, 0.90, 1.00), sdf + 1.0);
                     } else {
@@ -879,27 +813,17 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
                     debug_color = vec3<f32>(0.25, 0.25, 0.25);
                 }
 
-                // Blue: beach transition zone (per-chunk SDF between beach_start and beach_end)
-                if (has_coast > 0.5) {
-                    let sdf_raw = textureSample(sdf_texture, sdf_sampler, uv_corrected).r;
-                    let sdf_s = (sdf_raw - 0.5) * 2.0;
-                    let in_beach = smoothstep(beach_start - 0.05, beach_start, sdf_s)
-                                 * (1.0 - smoothstep(beach_end, beach_end + 0.05, sdf_s));
-                    debug_color = mix(debug_color, vec3<f32>(0.3, 0.6, 0.9), in_beach * 0.7);
-                }
+                // Blue: where a flat shore has its beach
+                debug_color = mix(debug_color, vec3<f32>(0.3, 0.6, 0.9), 0.7 * step(0.0, shores.x) * step(shores.x, 25.0));
 
                 // Red: coastal plain — land with very low height (< 0.02 ~ 50m)
                 if (height > metric_params.z && height < 0.02) {
                     debug_color = mix(debug_color, vec3<f32>(0.85, 0.2, 0.2), 0.7);
                 }
 
-                // Yellow: SDF says inland but height ~ 0 — the gap zone
-                if (has_coast > 0.5) {
-                    let sdf_raw2 = textureSample(sdf_texture, sdf_sampler, uv_corrected).r;
-                    let sdf_s2 = (sdf_raw2 - 0.5) * 2.0;
-                    if (sdf_s2 > beach_end && height < 0.005) {
-                        debug_color = vec3<f32>(0.9, 0.85, 0.15);
-                    }
+                // Yellow: far inland but height ~ 0 — the gap zone
+                if (shores.x > 25.0 && height < 0.005) {
+                    debug_color = vec3<f32>(0.9, 0.85, 0.15);
                 }
 
                 // Contour lines at height intervals
@@ -934,30 +858,19 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // Rock appears on steep slopes. Ymir path: slope_magnitude is true tan(θ), so
     // threshold in DEGREES around metric_params.w (cliff_threshold_deg). Azgaar
     // path (unitless): keep the original 0.04–0.10 calibration.
+    // The beach needs a gentle slope, and the lake its mud.
     var rock_factor: f32;
+    var flatness: f32;
     if (metric_params.x > 0.0) {
         let slope_deg = degrees(atan(slope_magnitude));
         let cliff_deg = metric_params.w;
         rock_factor = smoothstep(cliff_deg * 0.7, cliff_deg, slope_deg);
+        flatness = 1.0 - smoothstep(3.0, 14.0, slope_deg);
     } else {
         rock_factor = smoothstep(0.04, 0.10, slope_magnitude);
+        flatness = 1.0 - smoothstep(0.01, 0.06, slope_magnitude);
     }
 
-    // === Lake: discard water, render bank ===
-    var lake_bank_factor = 0.0;
-    if lake_terrain_params.x > 0.5 {
-        let lake_sdf_raw = textureSample(lake_sdf_texture, lake_sdf_sampler, global_uv).r;
-        let lake_sdf = (lake_sdf_raw - 0.5) * 2.0; // -1=deep lake, 0=shore, +1=land
-
-        // Discard well inside the lake (leave overlap for blending with lake shader)
-        if lake_sdf < -0.45 {
-            discard;
-        }
-
-        // Bank factor: 1.0 at water edge, fades into land
-        lake_bank_factor = 1.0 - smoothstep(-0.10, 0.40, lake_sdf);
-    }
-    
     // ---- Sample biome and compute vegetation ----
     var vegetation: vec3<f32>;
     
@@ -968,96 +881,20 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
         vegetation = painterly_vegetation(world_pos, grass_color.rgb);
     }
     
-    // ---- Chunk sans côte : 100% végétation ----
-    if has_coast < 0.5 {
-        // Blend rock on steep slopes
-        let rock_color = painterly_rock(world_pos, slope_dir);
-        var color = mix(vegetation, rock_color, rock_factor);
-
-        // Appliquer les routes même sur les chunks sans côte
-        let has_roads = road_params.x;
-        if (has_roads > 0.5) {
-            color = render_road(
-                uv_corrected, world_pos, color,
-                road_sdf_texture, road_sdf_sampler,
-                road_color_light.rgb, road_color_dark.rgb, road_color_tracks.rgb,
-                road_params.y, road_params.z, road_params.w
-            );
-        }
-
-        color = apply_heightmap_effects(color, global_uv, world_pos);
-
-        return vec4<f32>(color, vertex_alpha);
-    }
-    
-    // ---- Chunk côtier : use GLOBAL ocean SDF for seamless beach transition ----
-    // The per-chunk SDF (sdf_texture) has seam artifacts at chunk boundaries.
-    // The global ocean SDF is continuous across the whole world.
-    let ocean_sdf_raw = textureSample(ocean_sdf_texture, ocean_sdf_sampler, global_uv).r;
-    let sdf_signed = (ocean_sdf_raw - 0.5) * 2.0;
-
-    // Ymir path: past the beach band (well into water) the terrain has nothing to
-    // draw — discard so the ocean shader shows through instead of the biome color.
-    if (metric_params.x > 0.0 && sdf_signed < beach_start) {
-        discard;
+    var color = mix(vegetation, painterly_rock(world_pos, slope_dir), rock_factor);
+    if (has_shore) {
+        color = paint_shores(color, shores, world_pos, global_uv, flatness);
     }
 
-    // Attenuate rock in beach zone so gentle coasts keep their sand transition
-    let beach_mask = smoothstep(beach_end, beach_start, sdf_signed);
-    let effective_rock = rock_factor * (1.0 - beach_mask);
-    let rock_color = painterly_rock(world_pos, slope_dir);
-    let veg_or_rock = mix(vegetation, rock_color, effective_rock);
-
-    // Transition plage painterly (sable mouillé → sec → touffes → végétation)
-    var final_color = painterly_beach_transition(
-        sdf_signed,
-        world_pos,
-        beach_start,
-        beach_end,
-        veg_or_rock,
-        sand_color.rgb * 0.92,
-        shrink_factor,
-    );
-    
-    // Ambient occlusion côtière
-    let ao = sdf_ambient_occlusion(sdf_signed, shrink_factor);
-    final_color *= ao;
-
-    // ---- Routes ----
     let has_roads = road_params.x;
     if (has_roads > 0.5) {
-        final_color = render_road(
-            uv_corrected, world_pos, final_color,
+        color = render_road(
+            uv_corrected, world_pos, color,
             road_sdf_texture, road_sdf_sampler,
             road_color_light.rgb, road_color_dark.rgb, road_color_tracks.rgb,
             road_params.y, road_params.z, road_params.w
         );
     }
 
-    final_color = apply_heightmap_effects(final_color, global_uv, world_pos);
-
-    // === Lake bank effect — sandy/muddy shore ===
-    if lake_bank_factor > 0.01 {
-        // Noise for organic bank shape
-        let bank_noise = fbm(world_pos * 0.025, 4);
-        let bank_detail = fbm(world_pos * 0.08, 3);
-
-        // Sandy bank color — mix of sand and mud
-        let sand_bank = vec3<f32>(0.62, 0.56, 0.42);
-        let mud_bank = vec3<f32>(0.35, 0.30, 0.22);
-        let wet_bank = vec3<f32>(0.28, 0.26, 0.20);
-
-        // Dry bank (further from water) → sandy
-        // Wet bank (near water) → dark muddy
-        let wetness = smoothstep(0.15, -0.02, lake_bank_factor - bank_noise * 0.1);
-        let dry_color = mix(sand_bank, mud_bank, bank_detail);
-        let bank_color = mix(dry_color, wet_bank, wetness);
-
-        // Blend: strong near water, fading into vegetation.
-        // Attenuate on steep slopes — cliffs show rock, not sand/mud.
-        let bank_strength = lake_bank_factor * (0.7 + bank_noise * 0.3) * (1.0 - rock_factor);
-        final_color = mix(final_color, bank_color, bank_strength);
-    }
-
-    return vec4<f32>(final_color, vertex_alpha);
+    return vec4<f32>(apply_heightmap_effects(color, global_uv, world_pos), vertex_alpha);
 }
