@@ -525,7 +525,12 @@ pub fn spawn_building(
 
         let size = Vec2::new(1.0, image_size.y / image_size.x) * 2.0 * HEX_SIZE;
         let [a, b, blend] = biome_at(&world_cache, position);
+        // The drawing is centred a little above the middle of the cell, its foot.
+        const ABOVE: f32 = 8.0;
+        let (w, h) = (size.x / 2.0, size.y / 2.0);
+        let corners = [[w, h], [-w, h], [-w, -h], [w, -h]].map(|[x, y]| [x, y, -ABOVE - y]);
         let quad = Mesh::from(Rectangle::from_size(size))
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, corners.to_vec())
             .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[a, b, blend, 1.0]; 4]);
         let material = material_of.entry(image.id()).or_insert_with(|| {
             materials.add(TreeMaterial {
@@ -540,7 +545,7 @@ pub fn spawn_building(
             name,
             Mesh2d(meshes.add(quad)),
             MeshMaterial2d(material.clone()),
-            Transform::from_xyz(position.x, position.y + 8.0, depth),
+            Transform::from_xyz(position.x, position.y + ABOVE, depth),
             Building { id },
         ));
     }
@@ -859,6 +864,8 @@ pub fn build_tree_atlas(
 
 struct TreeQuad {
     pos: Vec2,
+    /// Height of the foot of the trunk on the map.
+    foot: f32,
     size: f32,
     /// Ground under the trunk, see [`biome_at`].
     biome: [f32; 3],
@@ -890,9 +897,9 @@ fn in_water(terrain: &TerrainChunkData, pos: Vec2) -> bool {
     })
 }
 
-/// Build a tree mesh for a single chunk's buildings, neither in water nor on a cliff.
+/// Build a tree mesh for a single chunk's buildings, where the ground lets them grow.
 /// Returns None if the chunk has no trees.
-/// Vertex Z = -world_y * 0.0001 for depth-buffer Y-sorting (same as building sprites).
+/// Vertex Z tells where the foot is, see ground_depth.wgsl.
 fn build_tree_mesh_for_chunk(
     buildings: &[&BuildingData],
     grid_config: &GridConfig,
@@ -968,6 +975,7 @@ fn build_tree_mesh_for_chunk(
 
             quads.push(TreeQuad {
                 pos,
+                foot: pos.y + foot.y,
                 size,
                 biome,
                 uvs: sub_uvs,
@@ -981,7 +989,7 @@ fn build_tree_mesh_for_chunk(
     }
 
     // Sort by Y ascending for front-to-back draw (optimal early-Z rejection)
-    quads.sort_by(|a, b| a.pos.y.partial_cmp(&b.pos.y).unwrap_or(std::cmp::Ordering::Equal));
+    quads.sort_by(|a, b| a.foot.partial_cmp(&b.foot).unwrap_or(std::cmp::Ordering::Equal));
 
     let mut positions: Vec<[f32; 3]> = Vec::with_capacity(quads.len() * 4);
     let mut uvs_out: Vec<[f32; 2]> = Vec::with_capacity(quads.len() * 4);
@@ -992,14 +1000,14 @@ fn build_tree_mesh_for_chunk(
         let base_idx = positions.len() as u32;
         let half = quad.size / 2.0;
 
-        // Z = -world_y * 0.0001 for depth-buffer Y-sorting
-        // Matches building sprite convention (lines 503/545/568)
-        let z = -quad.pos.y * 0.0001;
+        // See ground_depth.wgsl.
+        let z = |y: f32| quad.foot - y;
+        let (low, high) = (quad.pos.y - half, quad.pos.y + half);
 
-        positions.push([quad.pos.x - half, quad.pos.y - half, z]);
-        positions.push([quad.pos.x + half, quad.pos.y - half, z]);
-        positions.push([quad.pos.x + half, quad.pos.y + half, z]);
-        positions.push([quad.pos.x - half, quad.pos.y + half, z]);
+        positions.push([quad.pos.x - half, low, z(low)]);
+        positions.push([quad.pos.x + half, low, z(low)]);
+        positions.push([quad.pos.x + half, high, z(high)]);
+        positions.push([quad.pos.x - half, high, z(high)]);
 
         // The shader reads the biome and the height in the image.
         let [a, b, blend] = quad.biome;
