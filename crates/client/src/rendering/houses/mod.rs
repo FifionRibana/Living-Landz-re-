@@ -3,6 +3,9 @@
 #![allow(dead_code)]
 
 mod atlas;
+mod fold;
+#[cfg(test)]
+mod samples;
 
 /// A number from 0 to 1, the same on every machine: the sequence of a library generator
 /// may change from one version to the next.
