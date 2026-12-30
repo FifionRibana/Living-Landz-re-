@@ -37,7 +37,7 @@ use shared::protocol::messages::{
     LoginSuccessMsg, LordCreateErrorMsg, LordCreatedMsg, LordDataMsg, MoveUnitToSlotMsg,
     OrganizationAtCellMsg, OrganizationLiquidatedMsg, PlayerOrganizationDataMsg,
     PopulationChangedMsg, RequestInventoryMsg, RequestOrganizationAtCellMsg,
-    RoadChunkSdfUpdateMsg, TerrainChunkDataMsg, TerritoryBorderSdfUpdateMsg,
+    RoadChunkSdfUpdateMsg, StreetsUpdateMsg, TerrainChunkDataMsg, TerritoryBorderSdfUpdateMsg,
     TerritoryContourUpdateMsg, UnitPositionUpdatedMsg, UnitProfessionChangedMsg,
     UnitSlotUpdatedMsg, UnitWorkStatusUpdateMsg,
 };
@@ -272,7 +272,7 @@ impl Plugin for GameClientPlugin {
             (
                 receive_unit_profession_changed,
                 receive_unit_work_status_update,
-                receive_road_chunk_sdf_update,
+                (receive_road_chunk_sdf_update, receive_streets_update),
                 receive_territory_contour_update,
                 receive_territory_border_sdf_update,
                 receive_hamlet_founded,
@@ -946,6 +946,7 @@ fn process_pending_terrain_chunks(
                 Vec<shared::UnitData>,
                 Option<shared::RoadChunkSdfData>,
                 Vec<shared::protocol::TerritoryContourChunkData>,
+                Vec<shared::StreetData>,
             ),
             _,
         ) = match bincode::decode_from_slice(&decompressed, bincode::config::standard()) {
@@ -967,6 +968,7 @@ fn process_pending_terrain_chunks(
             unit_data,
             road_sdf,
             contours,
+            streets,
         ) = payload;
 
         let terrain_already_loaded =
@@ -999,6 +1001,7 @@ fn process_pending_terrain_chunks(
         // Always update buildings/units/contours — they can change after terrain is loaded
         // (e.g. new building constructed, unit moved in)
         cache.insert_buildings(&building_data);
+        cache.insert_streets(msg.chunk_id, streets);
 
         for unit in &unit_data {
             let cell = unit.current_cell;
@@ -1500,6 +1503,18 @@ fn receive_road_chunk_sdf_update(
                     }
                 }
             }
+        }
+    }
+}
+
+fn receive_streets_update(
+    mut receivers: Query<&mut MessageReceiver<StreetsUpdateMsg>>,
+    mut cache: Option<ResMut<WorldCache>>,
+) {
+    let Some(cache) = &mut cache else { return };
+    for mut receiver in receivers.iter_mut() {
+        for msg in receiver.receive() {
+            cache.insert_streets(msg.chunk_id, msg.streets);
         }
     }
 }

@@ -1891,6 +1891,8 @@ impl ActionProcessor {
             chunks
         );
 
+        self.send_streets(&chunks).await;
+
         // Régénérer le SDF pour chaque chunk affecté
         for (chunk_x, chunk_y) in chunks {
             let chunk_id = shared::TerrainChunkId {
@@ -1898,6 +1900,26 @@ impl ActionProcessor {
                 y: chunk_y,
             };
             self.regenerate_and_send_road_sdf(&chunk_id).await;
+        }
+    }
+
+    /// Sends the streets of these chunks and of their neighbours, whose houses follow them too.
+    async fn send_streets(&self, chunks: &[(i32, i32)]) {
+        let around: std::collections::HashSet<_> = chunks
+            .iter()
+            .flat_map(|(x, y)| (-1..=1).flat_map(move |i| (-1..=1).map(move |j| (x + i, y + j))))
+            .collect();
+        for (x, y) in around {
+            match self.db_tables.road_segments.load_road_segments_with_neighbors(x, y).await {
+                Ok(segments) => {
+                    let chunk_id = shared::TerrainChunkId { x, y };
+                    let streets = crate::road::streets_around(segments, &chunk_id);
+                    self.bridge_sender.send(
+                        crate::networking::server::bridge::BridgeEvent::BroadcastStreetsUpdate { chunk_id, streets },
+                    );
+                }
+                Err(e) => tracing::error!("Failed to load the streets of chunk ({x},{y}): {e}"),
+            }
         }
     }
 

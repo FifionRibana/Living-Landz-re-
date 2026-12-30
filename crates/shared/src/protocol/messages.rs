@@ -7,7 +7,7 @@ use crate::protocol::{
 };
 use crate::{
     ActionStatusEnum, ActionTypeEnum, BuildingTypeEnum, OrganizationSummary, ProfessionEnum,
-    ResourceSpecificTypeEnum, RoadChunkSdfData, SlotPosition, TerritoryBorderChunkSdfData,
+    ResourceSpecificTypeEnum, RoadChunkSdfData, SlotPosition, StreetData, TerritoryBorderChunkSdfData,
     TerrainChunkId, UnitData,
 };
 
@@ -213,6 +213,14 @@ pub struct RoadChunkSdfUpdateMsg {
     pub terrain_name: String,
     pub chunk_id: TerrainChunkId,
     pub road_sdf_data: RoadChunkSdfData,
+}
+
+/// The streets of a chunk and of two cells around it, all of them: they replace the former
+/// ones. Apart from the picture of the roads, which weighs 4 MB.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct StreetsUpdateMsg {
+    pub chunk_id: TerrainChunkId,
+    pub streets: Vec<StreetData>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

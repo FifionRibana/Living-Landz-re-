@@ -16,7 +16,7 @@ use crate::protocol::{
         OrganizationAtCellMsg, PlayerOrganizationDataMsg, PopulationChangedMsg,
         RequestInventoryMsg,
         RequestOrganizationAtCellMsg,
-        RoadChunkSdfUpdateMsg,
+        RoadChunkSdfUpdateMsg, StreetsUpdateMsg,
         TerritoryBorderCellsMsg, TerritoryBorderSdfUpdateMsg, TerritoryContourUpdateMsg,
         UnitPositionUpdatedMsg, UnitProfessionChangedMsg, UnitSlotUpdatedMsg,
         UnitWorkStatusUpdateMsg,
@@ -108,6 +108,8 @@ impl Plugin for ProtocolPlugin {
         app.register_message::<UnitWorkStatusUpdateMsg>()
             .add_direction(NetworkDirection::ServerToClient);
         app.register_message::<RoadChunkSdfUpdateMsg>()
+            .add_direction(NetworkDirection::ServerToClient);
+        app.register_message::<StreetsUpdateMsg>()
             .add_direction(NetworkDirection::ServerToClient);
         app.register_message::<TerritoryContourUpdateMsg>()
             .add_direction(NetworkDirection::ServerToClient);

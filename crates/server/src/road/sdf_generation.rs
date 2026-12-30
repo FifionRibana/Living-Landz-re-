@@ -243,7 +243,7 @@ fn compute_pixel_sdf(
             let (dist, t, _len) = sdf_segment(world_pos, prev_pt, curr_pt);
 
             // Largeur effective basée sur l'importance
-            let width = config.base_width + segment.importance as f32 * config.width_per_importance;
+            let width = config.half_width(segment.importance);
 
             // Distance signée (négatif = à l'intérieur)
             let signed_dist = dist - width;

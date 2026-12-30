@@ -20,7 +20,7 @@ use shared::protocol::{
         OrganizationAtCellMsg, PlayerOrganizationDataMsg, PopulationChangedMsg,
         RequestInventoryMsg,
         RequestOrganizationAtCellMsg,
-        RoadChunkSdfUpdateMsg,
+        RoadChunkSdfUpdateMsg, StreetsUpdateMsg,
         TerritoryBorderCellsMsg, TerritoryBorderSdfUpdateMsg,
         TerritoryContourUpdateMsg, UnitPositionUpdatedMsg, UnitProfessionChangedMsg,
         UnitSlotUpdatedMsg, UnitWorkStatusUpdateMsg,
@@ -485,6 +485,14 @@ pub fn poll_bridge_events(
                 // NOTE: broadcasts to all clients — room-based targeting planned for later
                 if let Err(e) = msg_sender.send::<_, ReliableGameChannel>(&msg, srv, &NetworkTarget::All) {
                     tracing::error!("Failed to broadcast RoadChunkSdfUpdateMsg: {:?}", e);
+                }
+            }
+
+            BridgeEvent::BroadcastStreetsUpdate { chunk_id, streets } => {
+                let Some(srv) = srv else { continue; };
+                let msg = StreetsUpdateMsg { chunk_id, streets };
+                if let Err(e) = msg_sender.send::<_, ReliableGameChannel>(&msg, srv, &NetworkTarget::All) {
+                    tracing::error!("Failed to broadcast StreetsUpdateMsg: {:?}", e);
                 }
             }
 

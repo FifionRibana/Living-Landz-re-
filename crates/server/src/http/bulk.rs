@@ -13,7 +13,7 @@ use shared::protocol::{TerritoryContourChunkData, ColorData};
 use shared::GameState;
 
 use crate::database::client::DatabaseTables;
-use crate::road::{RoadConfig, compute_intersections, generate_road_sdf};
+use crate::road::{RoadConfig, compute_intersections, generate_road_sdf, streets_around};
 use crate::world::resources::WorldGlobalState;
 
 // ─── State ──────────────────────────────────────────────────────────
@@ -82,7 +82,8 @@ pub async fn terrain_chunks(
             let unit_data = db.units.load_chunk_units(cid).await.unwrap_or_default();
             let road_sdf = load_road_sdf(&db, &cid).await;
             let contours = load_territory_contours(&db, &cid).await;
-            (cid, terrain_result, cell_data, building_data, unit_data, road_sdf, contours)
+            let streets = load_streets(&db, &cid).await;
+            (cid, terrain_result, cell_data, building_data, unit_data, road_sdf, contours, streets)
         });
     }
 
@@ -92,7 +93,7 @@ pub async fn terrain_chunks(
     let mut chunks_data: Vec<(TerrainChunkId, Vec<u8>)> = Vec::with_capacity(total);
     let mut to_generate: Vec<TerrainChunkId> = Vec::new();
 
-    for (cid, mut terrain_result, cell_data, building_data, unit_data, road_sdf, contours) in loaded {
+    for (cid, mut terrain_result, cell_data, building_data, unit_data, road_sdf, contours, streets) in loaded {
         // Chunks saved before the lakes had their own distance.
         if let Ok((Some(terrain_data), _)) = &mut terrain_result
             && terrain_data.sdf_data.len() == 1
@@ -101,11 +102,11 @@ pub async fn terrain_chunks(
         }
         match terrain_result {
             Ok((Some(terrain_data), Some(biome_data))) => {
-                let compressed = encode_terrain_chunk(&terrain_data, &biome_data, &cell_data, &building_data, &unit_data, &road_sdf, &contours);
+                let compressed = encode_terrain_chunk(&terrain_data, &biome_data, &cell_data, &building_data, &unit_data, &road_sdf, &contours, &streets);
                 chunks_data.push((cid, compressed));
             }
             Ok((Some(terrain_data), None)) => {
-                let compressed = encode_terrain_chunk(&terrain_data, &[], &cell_data, &building_data, &unit_data, &road_sdf, &contours);
+                let compressed = encode_terrain_chunk(&terrain_data, &[], &cell_data, &building_data, &unit_data, &road_sdf, &contours, &streets);
                 chunks_data.push((cid, compressed));
             }
             Ok((None, _)) => {
@@ -124,7 +125,8 @@ pub async fn terrain_chunks(
         let unit_data = db_tables.units.load_chunk_units(*chunk_id).await.unwrap_or_default();
         let road_sdf = load_road_sdf(db_tables, chunk_id).await;
         let contours = load_territory_contours(db_tables, chunk_id).await;
-        let compressed = encode_terrain_chunk(&terrain_data, &[], &cell_data, &building_data, &unit_data, &road_sdf, &contours);
+        let streets = load_streets(db_tables, chunk_id).await;
+        let compressed = encode_terrain_chunk(&terrain_data, &[], &cell_data, &building_data, &unit_data, &road_sdf, &contours, &streets);
         chunks_data.push((*chunk_id, compressed));
     }
 
@@ -161,8 +163,9 @@ fn encode_terrain_chunk(
     unit_data: &[shared::UnitData],
     road_sdf: &Option<shared::RoadChunkSdfData>,
     contours: &Vec<TerritoryContourChunkData>,
+    streets: &Vec<shared::StreetData>,
 ) -> Vec<u8> {
-    let payload = (terrain_data, biome_data, cell_data, building_data, unit_data, road_sdf, contours);
+    let payload = (terrain_data, biome_data, cell_data, building_data, unit_data, road_sdf, contours, streets);
     let raw = bincode::encode_to_vec(&payload, bincode::config::standard())
         .expect("Failed to encode terrain chunk payload");
     shared::protocol::bulk_compress::compress(&raw)
@@ -179,6 +182,16 @@ async fn load_road_sdf(
             Some(generate_road_sdf(&road_segments, &intersections, &config, chunk_id.x, chunk_id.y))
         }
         _ => None,
+    }
+}
+
+async fn load_streets(db_tables: &DatabaseTables, chunk_id: &TerrainChunkId) -> Vec<shared::StreetData> {
+    match db_tables.road_segments.load_road_segments_with_neighbors(chunk_id.x, chunk_id.y).await {
+        Ok(segments) => streets_around(segments, chunk_id),
+        Err(e) => {
+            tracing::error!("Failed to load the streets of chunk ({},{}): {}", chunk_id.x, chunk_id.y, e);
+            Vec::new()
+        }
     }
 }
 
