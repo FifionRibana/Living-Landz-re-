@@ -15,7 +15,11 @@ mod ui;
 
 #[cfg(feature = "showcase")]
 fn main() {
-    ui::showcase::run();
+    if std::env::args().any(|arg| arg == "--houses") {
+        rendering::houses::showcase::run();
+    } else {
+        ui::showcase::run();
+    }
 }
 
 #[cfg(not(feature = "showcase"))]

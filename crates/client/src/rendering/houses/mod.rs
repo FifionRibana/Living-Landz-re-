@@ -1,11 +1,14 @@
 //! Houses folded from an atlas of flat pieces, see docs/maisons/regles.md.
-// Lot 2 puts them on the map; until then only the tests use them.
-#![allow(dead_code)]
+// Lot 2 puts them on the map; until then only the showcase and the tests use them.
+#![cfg_attr(not(feature = "showcase"), allow(dead_code))]
 
 mod atlas;
 mod fold;
-#[cfg(test)]
+mod material;
+#[cfg(any(test, feature = "showcase"))]
 mod samples;
+#[cfg(feature = "showcase")]
+pub mod showcase;
 
 /// A number from 0 to 1, the same on every machine: the sequence of a library generator
 /// may change from one version to the next.
