@@ -695,7 +695,7 @@ impl ActionProcessor {
                                             let skip_resources =
                                                 self.dev_config.skip_resource_check();
 
-                                            let mut ingredients_ok = skip_resources;
+                                            let mut ingredients_ok = true;
                                             if !skip_resources {
                                                 for ingredient in &recipe.ingredients {
                                                     let needed =
