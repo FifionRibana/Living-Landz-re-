@@ -24,6 +24,8 @@ pub fn setup_cell_panel(mut commands: Commands) {
         },
         // No BackgroundColor — the CellSceneDisplay sprite provides the background
         DespawnOnExit(GameView::Cell),
+        // Under the header, the sheets and the people.
+        GlobalZIndex(-1),
         CellViewPanel,
         Pickable {
             should_block_lower: false,
