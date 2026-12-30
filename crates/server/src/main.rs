@@ -302,7 +302,7 @@ fn setup_lightyear_server(mut commands: Commands) {
 
     let netcode_cfg = server::NetcodeConfig {
         protocol_id: shared::protocol::netcode_config::PROTOCOL_ID,
-        private_key: shared::protocol::netcode_config::private_key(),
+        private_key: *http::auth::NETCODE_KEY,
         ..Default::default()
     };
 

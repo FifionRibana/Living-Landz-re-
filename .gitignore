@@ -8,3 +8,4 @@ assets/maps
 
 *.one
 docs/direction/**/captures
+.env
