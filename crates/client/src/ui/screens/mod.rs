@@ -31,6 +31,7 @@ pub mod frame;
 pub mod header;
 pub mod map;
 pub mod orders;
+pub mod people;
 pub mod person;
 pub mod region;
 pub mod sheet;
@@ -73,6 +74,9 @@ impl Plugin for ScreensPlugin {
                         time::update,
                         events::update,
                         region::update,
+                    ),
+                    (
+                        people::update,
                     ),
                     orders::ask_stock,
                 )
