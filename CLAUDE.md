@@ -45,4 +45,5 @@ Sous Linux, ajoute `--features bevy/x11`.
 - KISS : du code court, sans abstraction pour plus tard. Noms et commentaires en anglais, textes affichés en français.
 - Commits `FEAT: …` ou `FIX: …`, un sujet chacun. Rendu et interface séparés. Compile et teste avant.
 - Pas de storage buffer dans les shaders. Aucune entité ni matériau par case quand un lot suffit.
+- `.env` reste hors de Git ; `.env.example` en donne la forme.
 - `assets/maps` et les dossiers `captures/` restent hors de Git.

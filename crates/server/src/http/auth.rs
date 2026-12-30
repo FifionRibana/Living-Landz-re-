@@ -1,14 +1,18 @@
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::Json;
 use base64::Engine;
-use lightyear::netcode::ConnectToken;
+use lightyear::netcode::{ConnectToken, Key, generate_key};
 use serde::{Deserialize, Serialize};
 
 use crate::auth::password;
 use crate::database::client::DatabaseTables;
+
+/// Signs the tokens that let a player in. The login and the game run in this same process, so a key
+/// drawn at each start is enough, and nobody else ever needs it.
+pub static NETCODE_KEY: LazyLock<Key> = LazyLock::new(generate_key);
 
 // ─── State ───────────────────────────────────────────────────────────
 
@@ -64,7 +68,7 @@ fn generate_token(
         game_server_addr,
         shared::protocol::netcode_config::PROTOCOL_ID,
         player_id as u64,
-        shared::protocol::netcode_config::private_key(),
+        *NETCODE_KEY,
     )
     .generate()
     .map_err(|e| {
