@@ -103,6 +103,11 @@ class TestLoadSeedData:
         food = next(n.id for n in data.needs if n.slug == "food")
         assert all(bool(g.food_group) == (g.need_id == food) for g in data.item_needs)
 
+    def test_traits(self) -> None:
+        data = load_seed_data(DATA_DIR)
+        kinds = [t.kind for t in data.traits]
+        assert [kinds.count(k) for k in ("trait", "affliction", "virtue")] == [14, 8, 3]
+
     def test_translations_resolved_to_ids(self) -> None:
         data = load_seed_data(DATA_DIR)
         wood_fr = next(

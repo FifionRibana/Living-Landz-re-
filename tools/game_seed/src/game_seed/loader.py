@@ -217,6 +217,17 @@ class ItemNeed:
 
 
 @dataclass
+class TraitDef:
+    """A trait of birth, an affliction with the need that cures it, or a virtue."""
+
+    id: int
+    slug: str
+    kind: str
+    name: str
+    cure_need_id: int | None
+
+
+@dataclass
 class TreeTypeDef:
     id: int
     slug: str
@@ -261,6 +272,7 @@ class SeedData:
     profession_skills: list[ProfessionSkills] = field(default_factory=list)
     needs: list[NeedDef] = field(default_factory=list)
     item_needs: list[ItemNeed] = field(default_factory=list)
+    traits: list[TraitDef] = field(default_factory=list)
 
     # Enum-mirror reference tables (no slug column in DB; mirror Rust enums)
     languages: list[LookupEntry] = field(default_factory=list)
@@ -548,6 +560,7 @@ def _parse_people(
             ("skill_family", raw.get("skill_families", [])),
             ("skill", raw_skills),
             ("need", raw.get("needs", [])),
+            ("trait", raw.get("traits", [])),
         )
         for row in rows
         for lang, key in (("fr", "name_fr"), ("en", "name"))
@@ -557,8 +570,8 @@ def _parse_people(
 
 def _parse_needs(
     raw: dict[str, Any], resolver: SlugResolver
-) -> tuple[list[NeedDef], list[ItemNeed]]:
-    """Parse the needs of people.json. The items must be known."""
+) -> tuple[list[NeedDef], list[ItemNeed], list[TraitDef]]:
+    """Parse the needs and the traits of people.json. The items must be known."""
     columns = NeedDef.__dataclass_fields__
     needs = []
     for need in raw.get("needs", []):
@@ -573,7 +586,17 @@ def _parse_needs(
         )
         for row in raw.get("item_needs", [])
     ]
-    return needs, item_needs
+    traits = [
+        TraitDef(
+            id=row["id"],
+            slug=row["slug"],
+            kind=row["kind"],
+            name=row["name"],
+            cure_need_id=resolver.resolve("need", row.get("cure")),
+        )
+        for row in raw.get("traits", [])
+    ]
+    return needs, item_needs, traits
 
 
 # ── Tree parsing ─────────────────────────────────────────────
@@ -754,7 +777,7 @@ def load_seed_data(data_dir: Path) -> SeedData:
     # 2. Items
     items_raw = _load_json(data_dir / "items.json")
     items = _parse_items(items_raw, resolver)
-    needs, item_needs = _parse_needs(people_raw, resolver)
+    needs, item_needs, traits = _parse_needs(people_raw, resolver)
 
     # 3. Buildings (need item slugs for construction costs)
     buildings_raw = _load_json(data_dir / "buildings.json")
@@ -792,6 +815,7 @@ def load_seed_data(data_dir: Path) -> SeedData:
         profession_skills=profession_skills,
         needs=needs,
         item_needs=item_needs,
+        traits=traits,
         languages=languages,
         biome_types=biome_types,
         action_specific_types=action_specific_types,

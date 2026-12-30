@@ -69,6 +69,14 @@ def validate_seed_data(data: SeedData) -> list[str]:
         if good.amount <= 0:
             errors.append(f"Item {good.item_id}: amount={good.amount} for a need")
 
+    _check_duplicates(errors, "traits", [t.id for t in data.traits])
+    _check_duplicates(errors, "traits (slugs)", [t.slug for t in data.traits])
+    for t in data.traits:
+        if t.kind not in ("trait", "affliction", "virtue"):
+            errors.append(f"Trait '{t.slug}': kind={t.kind!r}")
+        if (t.kind == "affliction") != (t.cure_need_id is not None):
+            errors.append(f"Trait '{t.slug}': only an affliction has a cure, always")
+
     _check_duplicates(errors, "tree_types", [t.id for t in data.tree_types])
     _check_duplicates(errors, "tree_types (slugs)", [t.slug for t in data.tree_types])
     _check_duplicates(errors, "tree_types (names)", [t.name for t in data.tree_types])

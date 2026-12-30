@@ -143,5 +143,32 @@
   {"item": "wood", "need": "warmth", "amount": 1},
   {"item": "fabric", "need": "clothing", "amount": 1},
   {"item": "leather", "need": "clothing", "amount": 1}
- ]
+ ],
+  "traits": [
+    {"id": 1, "slug": "brave", "kind": "trait", "name": "Brave", "name_fr": "Courageux"},
+    {"id": 2, "slug": "lazy", "kind": "trait", "name": "Lazy", "name_fr": "Paresseux"},
+    {"id": 3, "slug": "curious", "kind": "trait", "name": "Curious", "name_fr": "Curieux"},
+    {"id": 4, "slug": "stubborn", "kind": "trait", "name": "Stubborn", "name_fr": "Têtu"},
+    {"id": 5, "slug": "sociable", "kind": "trait", "name": "Sociable", "name_fr": "Sociable"},
+    {"id": 6, "slug": "solitary", "kind": "trait", "name": "Solitary", "name_fr": "Solitaire"},
+    {"id": 7, "slug": "glutton", "kind": "trait", "name": "Glutton", "name_fr": "Gourmand"},
+    {"id": 8, "slug": "sober", "kind": "trait", "name": "Sober", "name_fr": "Sobre"},
+    {"id": 9, "slug": "patient", "kind": "trait", "name": "Patient", "name_fr": "Patient"},
+    {"id": 10, "slug": "carrying_voice", "kind": "trait", "name": "Carrying voice", "name_fr": "Voix qui porte"},
+    {"id": 11, "slug": "hardy", "kind": "trait", "name": "Hardy", "name_fr": "Robuste"},
+    {"id": 12, "slug": "frail", "kind": "trait", "name": "Frail", "name_fr": "Fragile"},
+    {"id": 13, "slug": "meticulous", "kind": "trait", "name": "Meticulous", "name_fr": "Minutieux"},
+    {"id": 14, "slug": "homesick", "kind": "trait", "name": "Homesick", "name_fr": "Casanier"},
+    {"id": 21, "slug": "haunted", "kind": "affliction", "name": "Haunted", "name_fr": "Hantise", "cure": "faith"},
+    {"id": 22, "slug": "melancholy", "kind": "affliction", "name": "Melancholy", "name_fr": "Mélancolie", "cure": "leisure"},
+    {"id": 23, "slug": "wrath", "kind": "affliction", "name": "Wrath", "name_fr": "Colère", "cure": "faith"},
+    {"id": 24, "slug": "drunkenness", "kind": "affliction", "name": "Drunkenness", "name_fr": "Ivrognerie", "cure": "care"},
+    {"id": 25, "slug": "insomnia", "kind": "affliction", "name": "Insomnia", "name_fr": "Insomnie", "cure": "care"},
+    {"id": 26, "slug": "distrust", "kind": "affliction", "name": "Distrust", "name_fr": "Méfiance", "cure": "leisure"},
+    {"id": 27, "slug": "despair", "kind": "affliction", "name": "Despair", "name_fr": "Abattement", "cure": "faith"},
+    {"id": 28, "slug": "obsession", "kind": "affliction", "name": "Obsession", "name_fr": "Obsession", "cure": "leisure"},
+    {"id": 31, "slug": "hardened", "kind": "virtue", "name": "Hardened", "name_fr": "Endurci"},
+    {"id": 32, "slug": "resolute", "kind": "virtue", "name": "Resolute", "name_fr": "Résolu"},
+    {"id": 33, "slug": "inspired", "kind": "virtue", "name": "Inspired", "name_fr": "Inspiré"}
+  ]
 }

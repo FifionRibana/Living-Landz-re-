@@ -24,6 +24,7 @@ from game_seed.loader import (
     SeedData,
     SkillDef,
     SkillLink,
+    TraitDef,
     TranslationEntry,
     TreeTypeDef,
 )
@@ -151,6 +152,7 @@ class Seeder:
                 report["resources.item_needs"] = self._seed_item_needs(
                     cur, data.item_needs
                 )
+                report["units.traits"] = self._seed_traits(cur, data.traits)
 
                 # Relations
                 report["buildings.construction_costs"] = (
@@ -409,6 +411,19 @@ class Seeder:
             [(r.item_id, r.need_id, r.amount, r.food_group) for r in rows],
         )
         return {"upserted": len(rows)}
+
+    def _seed_traits(
+        self, cur: psycopg.Cursor[Any], traits: list[TraitDef]
+    ) -> TableStats:
+        for t in traits:
+            cur.execute(
+                "INSERT INTO units.traits (id, slug, kind, name, cure_need_id) "
+                "VALUES (%s, %s, %s, %s, %s) ON CONFLICT (id) DO UPDATE SET "
+                "slug = EXCLUDED.slug, kind = EXCLUDED.kind, name = EXCLUDED.name, "
+                "cure_need_id = EXCLUDED.cure_need_id",
+                (t.id, t.slug, t.kind, t.name, t.cure_need_id),
+            )
+        return {"upserted": len(traits)}
 
     # ── Trees ────────────────────────────────────────────────
 
