@@ -51,6 +51,7 @@ pub struct ActionProcessor {
     // Cache des actions actives en mémoire pour éviter les requêtes DB constantes
     active_actions: Arc<RwLock<HashMap<u64, ActionInfo>>>,
     bridge_sender: Arc<BridgeSender>,
+    map_name: String,
 }
 
 impl ActionProcessor {
@@ -60,6 +61,7 @@ impl ActionProcessor {
         grid_config: Arc<GridConfig>,
         dev_config: Arc<DevConfig>,
         bridge_sender: Arc<BridgeSender>,
+        map_name: String,
     ) -> Self {
         Self {
             db_tables,
@@ -68,6 +70,7 @@ impl ActionProcessor {
             dev_config,
             active_actions: Arc::new(RwLock::new(HashMap::new())),
             bridge_sender,
+            map_name,
         }
     }
 
@@ -1951,7 +1954,7 @@ impl ActionProcessor {
                 // Envoyer la mise à jour de la SDF à tous les joueurs du chunk
                 self.bridge_sender.send(
                     crate::networking::server::bridge::BridgeEvent::BroadcastRoadChunkSdfUpdate {
-                        terrain_name: "Gaulyia".to_string(),
+                        terrain_name: self.map_name.clone(),
                         chunk_id: *chunk_id,
                         road_sdf_data: road_sdf,
                     },
