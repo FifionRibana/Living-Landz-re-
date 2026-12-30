@@ -1,0 +1,59 @@
+// Houses, folded by rendering/houses/fold.rs.
+//
+//   color.rgb = light, linear
+//   color.a   = 0 for what keeps its colours, 0.5 for the roofs and the plain faces, 1 for
+//               the walls, whose lit windows keep theirs
+//   normal    = the biomes of the ground under the house, as in tree_atlas.wgsl
+
+#import bevy_sprite::mesh2d_vertex_output::VertexOutput
+#import "shaders/ground_depth.wgsl"::{Vertex, standing}
+#import "shaders/rendu_carte.wgsl"::{accorder, vers_oklab}
+#import "shaders/biomes.wgsl"::{biome_blend, biome_ground}
+
+struct House {
+    @builtin(instance_index) instance_index: u32,
+    @location(0) position: vec3<f32>,
+    @location(1) ground: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(4) color: vec4<f32>,
+}
+
+struct Params {
+    metres_per_unit: f32,
+    tint: f32,
+    // 0 from very far away.
+    shown: f32,
+    _pad: f32,
+}
+
+@group(#{MATERIAL_BIND_GROUP}) @binding(0) var atlas: texture_2d<f32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(1) var atlas_sampler: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(2) var<uniform> params: Params;
+
+@vertex
+fn vertex(in: House) -> VertexOutput {
+    var out = standing(Vertex(in.instance_index, in.position, in.uv, in.color));
+    out.world_normal = in.ground;
+    return out;
+}
+
+@fragment
+fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
+    let piece = textureSample(atlas, atlas_sampler, in.uv).rgb;
+    let own = piece * in.color.rgb;
+
+    let ground = mix(
+        biome_ground(u32(in.world_normal.x * 15.0 + 0.5)),
+        biome_ground(u32(in.world_normal.y * 15.0 + 0.5)),
+        biome_blend(in.world_normal.z),
+    );
+    // The recipes use a y axis pointing down.
+    let p = vec2(in.world_position.x, -in.world_position.y) * params.metres_per_unit;
+    let tuned = accorder(own, ground, p, params.tint, 0.078);
+
+    // No wall is as yellow as a lit window.
+    let window = vers_oklab(piece);
+    let lit = smoothstep(0.075, 0.085, window.z) * step(0.6, window.x) * step(0.75, in.color.a);
+    let keeps = max(lit, step(in.color.a, 0.25));
+    return vec4(mix(tuned, own, keeps), params.shown);
+}

@@ -97,6 +97,11 @@ pub struct Weather {
 }
 
 impl Weather {
+    /// Whether snow falls. The roofs follow it until the server tells where snow lies.
+    pub fn snows(self) -> bool {
+        self.sky().flakes > 0.0
+    }
+
     fn sky(self) -> Sky {
         let sky = PLAIN.toward(KINDS[self.kind].1, self.strength);
         Sky { night: if self.night { 1.0 } else { 0.0 }, ..sky }

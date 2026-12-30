@@ -213,6 +213,7 @@ fn main() {
             grid_config_arc.clone(),
             dev_config_arc.clone(),
             bridge_sender_arc.clone(),
+            map_name.clone(),
         ));
 
         if let Err(e) = action_processor.load_active_actions().await {

@@ -23,6 +23,7 @@ use crate::rendering::terrain::materials::{
     BiomeParams, ChunkInfo, HeightmapParams, MetricParams, RoadParams, ShoreParams, TreeMaterial,
 };
 use crate::rendering::cliff::is_steep;
+use crate::rendering::houses::{self, BuiltGround};
 use crate::rendering::river::ART_METRES_PER_UNIT;
 use crate::rendering::water::{WaterMaterial, spawn_chunk_water};
 use crate::state::resources::{ConnectionStatus, WorldCache};
@@ -144,15 +145,10 @@ pub fn spawn_terrain(
     world_cache_opt: Option<Res<WorldCache>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut terrain_materials: ResMut<Assets<TerrainMaterial>>,
-    mut tree_materials: ResMut<Assets<TreeMaterial>>,
     mut water_materials: ResMut<Assets<WaterMaterial>>,
     mut images: ResMut<Assets<Image>>,
     terrains: Query<&Terrain>,
-    tree_meshes: Query<&TreeChunkMesh>,
     camera: Query<&Transform, With<MainCamera>>,
-    tree_atlas: Res<TreeAtlas>,
-    grid_config: Res<GridConfig>,
-    mut shared_tree_material: Local<Option<MeshMaterial2d<TreeMaterial>>>,
 ) {
     let Some(world_cache) = world_cache_opt else {
         return;
@@ -411,53 +407,59 @@ pub fn spawn_terrain(
             });
         }
 
-        // Spawn per-chunk tree mesh (if not already spawned)
-        let already_has_trees = tree_meshes.iter().any(|tm| tm.chunk_id == terrain.id);
-        if !already_has_trees {
-            if let Some(atlas_image) = &tree_atlas.atlas_image {
-                let tree_material = shared_tree_material
-                    .get_or_insert_with(|| {
-                        MeshMaterial2d(tree_materials.add(TreeMaterial {
-                            texture: atlas_image.clone(),
-                            metres_per_unit: ART_METRES_PER_UNIT,
-                            tint: 0.38,
-                            cutoff: 0.5,
-                        }))
-                    })
-                    .clone();
-
-                let chunk_buildings = world_cache.buildings_for_chunk(&terrain.id);
-                if let Some(tree_mesh) =
-                    build_tree_mesh_for_chunk(&chunk_buildings, &grid_config, &tree_atlas, |p| {
-                        let steep = world_cache.get_terrain_global().is_some_and(|map| is_steep(map, p));
-                        (biome_at(&world_cache, p), !steep && !in_water(terrain, p))
-                    })
-                {
-                    let quad_count = tree_mesh
-                        .attribute(Mesh::ATTRIBUTE_POSITION)
-                        .map(|a| a.len() / 4)
-                        .unwrap_or(0);
-                    info!(
-                        "🌲 TreeMesh ({},{}) spawned: {} quads",
-                        terrain.id.x, terrain.id.y, quad_count
-                    );
-                    commands.spawn((
-                        Name::new(format!(
-                            "TreeMesh_{}_{}",
-                            terrain.id.x, terrain.id.y
-                        )),
-                        Mesh2d(meshes.add(tree_mesh)),
-                        tree_material,
-                        Transform::from_translation(Vec3::ZERO),
-                        TreeChunkMesh {
-                            chunk_id: terrain.id,
-                        },
-                    ));
-                }
-            }
-        }
-
         spawned_this_frame += 1;
+    }
+}
+
+/// One mesh of trees per chunk of terrain. A chunk without a tree has its entity too, so
+/// that it is not tried again.
+pub fn spawn_trees(
+    mut commands: Commands,
+    world_cache: Option<Res<WorldCache>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<TreeMaterial>>,
+    terrains: Query<&Terrain>,
+    tree_meshes: Query<&TreeChunkMesh>,
+    tree_atlas: Res<TreeAtlas>,
+    grid_config: Res<GridConfig>,
+    built_ground: Res<BuiltGround>,
+    mut material: Local<Option<Handle<TreeMaterial>>>,
+) {
+    let (Some(world_cache), Some(atlas_image)) = (world_cache, &tree_atlas.atlas_image) else {
+        return;
+    };
+    let done: HashSet<_> = tree_meshes.iter().map(|trees| trees.chunk_id).collect();
+    let material = material.get_or_insert_with(|| {
+        materials.add(TreeMaterial {
+            texture: atlas_image.clone(),
+            metres_per_unit: ART_METRES_PER_UNIT,
+            tint: 0.38,
+            cutoff: 0.5,
+        })
+    });
+    for chunk in terrains.iter().filter(|t| !done.contains(&t.id)).take(3) {
+        let Some(terrain) = world_cache.get_terrain(&chunk.name, &chunk.id) else {
+            continue;
+        };
+        let mesh = build_tree_mesh_for_chunk(
+            &world_cache.buildings_for_chunk(&chunk.id),
+            &grid_config,
+            &tree_atlas,
+            |p| {
+                let steep = world_cache.get_terrain_global().is_some_and(|map| is_steep(map, p));
+                let can_grow = !steep && !in_water(terrain, p) && !built_ground.contains(p);
+                (biome_at(&world_cache, p), can_grow)
+            },
+        );
+        let mut trees = commands.spawn((
+            Name::new(format!("TreeMesh_{}_{}", chunk.id.x, chunk.id.y)),
+            Transform::default(),
+            Visibility::default(),
+            TreeChunkMesh { chunk_id: chunk.id },
+        ));
+        if let Some(mesh) = mesh {
+            trees.insert((Mesh2d(meshes.add(mesh)), MeshMaterial2d(material.clone())));
+        }
     }
 }
 
@@ -494,7 +496,9 @@ pub fn spawn_building(
             BuildingSpecific::Entertainment(data) => Some(data.entertainment_type.to_building_type()),
             BuildingSpecific::Cult(data) => Some(data.cult_type.to_building_type()),
             BuildingSpecific::Commerce(data) => Some(data.commerce_type.to_building_type()),
-            // Residential, defense, etc.
+            // The dwellings are drawn by rendering/houses.
+            _ if houses::level(base.building_type_id).is_some() => continue,
+            // Defense, etc.
             _ => BuildingTypeEnum::from_id(base.building_type_id),
         };
 
@@ -525,7 +529,12 @@ pub fn spawn_building(
 
         let size = Vec2::new(1.0, image_size.y / image_size.x) * 2.0 * HEX_SIZE;
         let [a, b, blend] = biome_at(&world_cache, position);
+        // The drawing is centred a little above the middle of the cell, its foot.
+        const ABOVE: f32 = 8.0;
+        let (w, h) = (size.x / 2.0, size.y / 2.0);
+        let corners = [[w, h], [-w, h], [-w, -h], [w, -h]].map(|[x, y]| [x, y, -ABOVE - y]);
         let quad = Mesh::from(Rectangle::from_size(size))
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, corners.to_vec())
             .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[a, b, blend, 1.0]; 4]);
         let material = material_of.entry(image.id()).or_insert_with(|| {
             materials.add(TreeMaterial {
@@ -540,7 +549,7 @@ pub fn spawn_building(
             name,
             Mesh2d(meshes.add(quad)),
             MeshMaterial2d(material.clone()),
-            Transform::from_xyz(position.x, position.y + 8.0, depth),
+            Transform::from_xyz(position.x, position.y + ABOVE, depth),
             Building { id },
         ));
     }
@@ -859,6 +868,8 @@ pub fn build_tree_atlas(
 
 struct TreeQuad {
     pos: Vec2,
+    /// Height of the foot of the trunk on the map.
+    foot: f32,
     size: f32,
     /// Ground under the trunk, see [`biome_at`].
     biome: [f32; 3],
@@ -867,7 +878,7 @@ struct TreeQuad {
 }
 
 /// Biome texel under a point: first id, second id (both over 15) and their blend.
-fn biome_at(cache: &WorldCache, pos: Vec2) -> [f32; 3] {
+pub fn biome_at(cache: &WorldCache, pos: Vec2) -> [f32; 3] {
     let Some(map) = cache.get_terrain_global() else {
         return [5.0 / 15.0, 5.0 / 15.0, 0.0];
     };
@@ -880,7 +891,7 @@ fn biome_at(cache: &WorldCache, pos: Vec2) -> [f32; 3] {
 
 /// Whether a point of the chunk, or just past it, is in the sea or in a lake, or at the
 /// very edge: 7 units, half the step of the grid.
-fn in_water(terrain: &TerrainChunkData, pos: Vec2) -> bool {
+pub fn in_water(terrain: &TerrainChunkData, pos: Vec2) -> bool {
     let origin = Vec2::new(terrain.id.x as f32, terrain.id.y as f32) * CHUNK_SIZE;
     let uv = ((pos - origin) / CHUNK_SIZE).clamp(Vec2::ZERO, Vec2::ONE);
     terrain.sdf_data.iter().any(|sdf| {
@@ -890,9 +901,9 @@ fn in_water(terrain: &TerrainChunkData, pos: Vec2) -> bool {
     })
 }
 
-/// Build a tree mesh for a single chunk's buildings, neither in water nor on a cliff.
+/// Build a tree mesh for a single chunk's buildings, where the ground lets them grow.
 /// Returns None if the chunk has no trees.
-/// Vertex Z = -world_y * 0.0001 for depth-buffer Y-sorting (same as building sprites).
+/// Vertex Z tells where the foot is, see ground_depth.wgsl.
 fn build_tree_mesh_for_chunk(
     buildings: &[&BuildingData],
     grid_config: &GridConfig,
@@ -968,6 +979,7 @@ fn build_tree_mesh_for_chunk(
 
             quads.push(TreeQuad {
                 pos,
+                foot: pos.y + foot.y,
                 size,
                 biome,
                 uvs: sub_uvs,
@@ -981,7 +993,7 @@ fn build_tree_mesh_for_chunk(
     }
 
     // Sort by Y ascending for front-to-back draw (optimal early-Z rejection)
-    quads.sort_by(|a, b| a.pos.y.partial_cmp(&b.pos.y).unwrap_or(std::cmp::Ordering::Equal));
+    quads.sort_by(|a, b| a.foot.partial_cmp(&b.foot).unwrap_or(std::cmp::Ordering::Equal));
 
     let mut positions: Vec<[f32; 3]> = Vec::with_capacity(quads.len() * 4);
     let mut uvs_out: Vec<[f32; 2]> = Vec::with_capacity(quads.len() * 4);
@@ -992,14 +1004,14 @@ fn build_tree_mesh_for_chunk(
         let base_idx = positions.len() as u32;
         let half = quad.size / 2.0;
 
-        // Z = -world_y * 0.0001 for depth-buffer Y-sorting
-        // Matches building sprite convention (lines 503/545/568)
-        let z = -quad.pos.y * 0.0001;
+        // See ground_depth.wgsl.
+        let z = |y: f32| quad.foot - y;
+        let (low, high) = (quad.pos.y - half, quad.pos.y + half);
 
-        positions.push([quad.pos.x - half, quad.pos.y - half, z]);
-        positions.push([quad.pos.x + half, quad.pos.y - half, z]);
-        positions.push([quad.pos.x + half, quad.pos.y + half, z]);
-        positions.push([quad.pos.x - half, quad.pos.y + half, z]);
+        positions.push([quad.pos.x - half, low, z(low)]);
+        positions.push([quad.pos.x + half, low, z(low)]);
+        positions.push([quad.pos.x + half, high, z(high)]);
+        positions.push([quad.pos.x - half, high, z(high)]);
 
         // The shader reads the biome and the height in the image.
         let [a, b, blend] = quad.biome;

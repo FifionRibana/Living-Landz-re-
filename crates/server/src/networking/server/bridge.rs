@@ -117,6 +117,10 @@ pub enum BridgeEvent {
         chunk_id: TerrainChunkId,
         road_sdf_data: shared::RoadChunkSdfData,
     },
+    BroadcastStreetsUpdate {
+        chunk_id: TerrainChunkId,
+        streets: Vec<shared::StreetData>,
+    },
     BroadcastTerritoryContourUpdate {
         chunk_id: TerrainChunkId,
         contours: Vec<shared::protocol::TerritoryContourChunkData>,

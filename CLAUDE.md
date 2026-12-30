@@ -7,6 +7,7 @@ MMO de stratégie sur carte hexagonale, en Rust et **Bevy 0.18.1** (le `Cargo.to
 - `crates/shared` : types, messages, grille.
 
 La direction du rendu et de l'interface est dans `docs/direction/`. Commence par `PROMPT.md`. `interface/charte.md` l'emporte sur les captures.
+Les maisons sont décrites dans `docs/maisons/regles.md`.
 
 ## Commandes
 
@@ -19,6 +20,7 @@ La direction du rendu et de l'interface est dans `docs/direction/`. Commence par
 | `cargo client-ymir` | Lance le client |
 | `cargo vitrine` | Montre l'interface sans serveur, flèches pour changer d'écran |
 | `cargo vitrine -- --images` | Enregistre chaque écran dans `target/vitrine` |
+| `cargo vitrine -- --houses` | Montre douze maisons du kit, la molette zoome (`--images` les enregistre) |
 
 `clear` efface les cases, les arbres et l'exploration de **toutes** les cartes.
 

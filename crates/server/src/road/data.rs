@@ -1,5 +1,5 @@
 use bevy::prelude::*;
-use shared::{constants, RoadSegmentData, RoadType, grid::GridCell};
+use shared::{constants, RoadCategory, RoadType, StreetData, TerrainChunkId, grid::GridCell};
 
 // ============================================================================
 // CONFIGURATION GLOBALE
@@ -96,11 +96,18 @@ impl Default for RoadConfig {
     }
 }
 
+impl RoadConfig {
+    /// From the middle of a road to its edge, in world units.
+    pub fn half_width(&self, importance: u8) -> f32 {
+        self.base_width + importance as f32 * self.width_per_importance
+    }
+}
+
 // ============================================================================
 // DONNÉES DES ROUTES (côté serveur)
 // ============================================================================
 
-/// Un segment de route côté serveur (version étendue de RoadSegmentData)
+/// Un segment de route côté serveur
 #[derive(Clone, Debug)]
 pub struct RoadSegment {
     /// ID du segment (provient de la DB)
@@ -127,36 +134,38 @@ pub struct RoadSegment {
 }
 
 impl RoadSegment {
-    /// Convertit vers le format réseau
-    pub fn to_network_data(&self) -> RoadSegmentData {
-        RoadSegmentData {
-            id: self.id,
-            start_cell: self.start_cell,
-            end_cell: self.end_cell,
-            points: self.points.iter().map(|p| p.to_array()).collect(),
-            importance: self.importance,
-            road_type: self.road_type.clone(),
-        }
-    }
-
-    /// Crée depuis le format réseau
-    pub fn from_network_data(data: &RoadSegmentData) -> Self {
-        // Reconstruire cell_path à partir de start et end
-        let cell_path = if data.start_cell == data.end_cell {
-            vec![data.start_cell]
-        } else {
-            vec![data.start_cell, data.end_cell]
-        };
-
-        Self {
-            id: data.id,
-            start_cell: data.start_cell,
-            end_cell: data.end_cell,
-            cell_path,
-            points: data.points.iter().map(|&p| Vec2::from(p)).collect(),
-            importance: data.importance,
-            road_type: data.road_type.clone(),
-        }
+    /// The pieces of street for the network, one per pair of cells. The line goes through the
+    /// centre of every cell: it is cut at the point closest to each.
+    fn streets(&self, config: &RoadConfig) -> Vec<StreetData> {
+        let mut from = 0;
+        self.cell_path
+            .windows(2)
+            .enumerate()
+            .filter_map(|(i, cells)| {
+                let to = if i + 2 == self.cell_path.len() {
+                    self.points.len().checked_sub(1)?
+                } else {
+                    let center = cell_center(&cells[1]);
+                    let ahead = self.points.iter().enumerate().skip(from + 1);
+                    ahead.min_by(|(_, a), (_, b)| {
+                        a.distance_squared(center).total_cmp(&b.distance_squared(center))
+                    })?.0
+                };
+                let mut points: Vec<[f32; 2]> = self.points.get(from..=to)?.iter().map(|p| p.to_array()).collect();
+                from = to;
+                let mut cells = [cells[0], cells[1]];
+                if (cells[1].q, cells[1].r) < (cells[0].q, cells[0].r) {
+                    cells.reverse();
+                    points.reverse();
+                }
+                (points.len() > 1).then(|| StreetData {
+                    cells,
+                    points,
+                    width: 2.0 * config.half_width(self.importance),
+                    paved: self.road_type.category != RoadCategory::DirtPath,
+                })
+            })
+            .collect()
     }
 
     /// Retourne la direction au départ du segment (normalisée)
@@ -177,6 +186,28 @@ impl RoadSegment {
             Vec2::X
         }
     }
+}
+
+/// The streets in a chunk and up to two cells around it: the houses near its edge depend on
+/// them.
+pub fn streets_around(mut segments: Vec<RoadSegment>, chunk: &TerrainChunkId) -> Vec<StreetData> {
+    let config = RoadConfig::default();
+    let around = Rect::from_corners(Vec2::ZERO, constants::CHUNK_SIZE).inflate(3.0 * constants::HEX_SIZE);
+    let origin = Vec2::new(chunk.x as f32, chunk.y as f32) * constants::CHUNK_SIZE;
+
+    // Two segments may share a pair of cells: the oldest one wins, for every chunk alike.
+    segments.sort_by_key(|segment| segment.id);
+    let mut streets: Vec<StreetData> = segments.iter().flat_map(|segment| segment.streets(&config)).collect();
+    streets.sort_by_key(|street| street.cells.map(|cell| (cell.q, cell.r)));
+    streets.dedup_by_key(|street| street.cells);
+    streets.retain(|street| street.points.iter().any(|p| around.contains(Vec2::from(*p) - origin)));
+    streets
+}
+
+fn cell_center(cell: &GridCell) -> Vec2 {
+    hexx::HexLayout::flat()
+        .with_scale(constants::HEX_RATIO * constants::HEX_SIZE)
+        .hex_to_world_pos(cell.to_hex())
 }
 
 // ============================================================================
@@ -252,4 +283,59 @@ pub struct Intersection {
 
     /// Importance maximale des routes connectées
     pub importance: u8,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::road::generate_path_spline;
+
+    fn segment(id: i64, path: &[(i32, i32)]) -> RoadSegment {
+        let cell_path: Vec<GridCell> = path.iter().map(|&(q, r)| GridCell { q, r }).collect();
+        let centers: Vec<Vec2> = cell_path.iter().map(cell_center).collect();
+        RoadSegment {
+            id,
+            start_cell: cell_path[0],
+            end_cell: cell_path[cell_path.len() - 1],
+            points: generate_path_spline(&centers, 8),
+            cell_path,
+            importance: 1,
+            road_type: RoadType::default(),
+        }
+    }
+
+    const ORIGIN: TerrainChunkId = TerrainChunkId { x: 0, y: 0 };
+
+    #[test]
+    fn a_street_is_cut_at_the_cells() {
+        let streets = streets_around(vec![segment(1, &[(5, 1), (4, 2), (3, 3), (3, 4)])], &ORIGIN);
+        assert_eq!(streets.len(), 3);
+        for street in &streets {
+            assert_eq!(street.points.len(), 9);
+            for (cell, end) in street.cells.iter().zip([street.points[0], street.points[8]]) {
+                assert!(cell_center(cell).distance(end.into()) < 0.01);
+            }
+            assert!((street.cells[0].q, street.cells[0].r) < (street.cells[1].q, street.cells[1].r));
+        }
+    }
+
+    #[test]
+    fn a_longer_street_keeps_the_pieces_far_from_its_end() {
+        let path = [(3, 3), (4, 3), (5, 2), (6, 2), (7, 1)];
+        let short = streets_around(vec![segment(1, &path[..4])], &ORIGIN);
+        let long = streets_around(vec![segment(2, &path)], &ORIGIN);
+        assert_eq!(short[..2], long[..2]);
+        assert_ne!(short[2], long[2]);
+    }
+
+    #[test]
+    fn two_chunks_agree_on_the_streets_between_them() {
+        // Along the edge between the chunks 0 and 1, twice on the same pair.
+        let segments = vec![segment(2, &[(16, 0), (17, -1)]), segment(1, &[(15, 1), (16, 0), (17, -1), (18, -1)])];
+        let left = streets_around(segments.clone(), &ORIGIN);
+        let right = streets_around(segments, &TerrainChunkId { x: 1, y: 0 });
+        assert_eq!(left, right);
+        assert_eq!(left.len(), 3);
+        assert!(streets_around(vec![segment(1, &[(16, 0), (17, -1)])], &TerrainChunkId { x: 3, y: 0 }).is_empty());
+    }
 }

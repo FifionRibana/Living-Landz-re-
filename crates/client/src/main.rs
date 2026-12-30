@@ -15,7 +15,11 @@ mod ui;
 
 #[cfg(feature = "showcase")]
 fn main() {
-    ui::showcase::run();
+    if std::env::args().any(|arg| arg == "--houses") {
+        rendering::houses::showcase::run();
+    } else {
+        ui::showcase::run();
+    }
 }
 
 #[cfg(not(feature = "showcase"))]
@@ -83,7 +87,7 @@ fn main() {
             rendering::terrain::TerrainPlugin,
             rendering::water::WaterPlugin,
             rendering::river::RiverPlugin,
-            rendering::cliff::CliffPlugin,
+            (rendering::cliff::CliffPlugin, rendering::houses::HousesPlugin),
             rendering::weather::WeatherPlugin,
             rendering::territory::TerritoryBorderPlugin,
             rendering::mist::MistPlugin,

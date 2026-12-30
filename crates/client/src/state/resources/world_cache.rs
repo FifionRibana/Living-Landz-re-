@@ -1,6 +1,6 @@
 use bevy::prelude::*;
 use shared::{
-    BiomeChunkData, BiomeChunkId, BuildingData, LakeData, OceanData, TerrainChunkData,
+    BiomeChunkData, BiomeChunkId, BuildingData, LakeData, OceanData, StreetData, TerrainChunkData,
     TerrainChunkId, TerrainGlobalData,
     grid::{CellData, GridCell},
 };
@@ -15,6 +15,8 @@ pub struct WorldCache {
     biomes: BiomeCache,
     cells: CellCache,
     buildings: BuildingCache,
+    /// The streets of each chunk and of two cells around it.
+    streets: HashMap<TerrainChunkId, Vec<StreetData>>,
     ocean: OceanCache,
     lake: LakeCache,
     terrain_global: TerrainGlobalCache,
@@ -226,6 +228,7 @@ impl BuildingCache {
         });
 
         if !removed_ids.is_empty() {
+            self.dirty = true;
             warn!("📦 Unloaded {} buildings", removed_ids.len());
         }
 
@@ -550,6 +553,10 @@ impl WorldCache {
         self.terrains.loaded.values()
     }
 
+    pub fn get_terrain(&self, name: &str, id: &TerrainChunkId) -> Option<&TerrainChunkData> {
+        self.terrains.loaded.get(&TerrainChunkData::storage_key(name, *id))
+    }
+
     pub fn is_terrain_loaded(&self, name: &str, id: &TerrainChunkId) -> bool {
         self.terrains.is_loaded(name, id)
     }
@@ -635,6 +642,18 @@ impl WorldCache {
         self.buildings.insert_buildings(buildings);
     }
 
+    /// Replaces the streets of a chunk. Its houses are placed again if they changed.
+    pub fn insert_streets(&mut self, chunk: TerrainChunkId, streets: Vec<StreetData>) {
+        if self.streets_for_chunk(&chunk) != streets {
+            self.streets.insert(chunk, streets);
+            self.buildings.dirty = true;
+        }
+    }
+
+    pub fn streets_for_chunk(&self, chunk: &TerrainChunkId) -> &[StreetData] {
+        self.streets.get(chunk).map_or(&[], Vec::as_slice)
+    }
+
     pub fn loaded_buildings(&self) -> impl Iterator<Item = &BuildingData> {
         self.buildings.loaded.values()
     }
@@ -661,11 +680,17 @@ impl WorldCache {
         center: &TerrainChunkId,
         max_distance: i32,
     ) -> (Vec<i64>, Vec<BuildingData>) {
+        self.streets
+            .retain(|id, _| (id.x - center.x).abs() <= max_distance && (id.y - center.y).abs() <= max_distance);
         self.buildings.unload_distant(center, max_distance)
     }
 
     pub fn is_buildings_dirty(&self) -> bool {
         self.buildings.dirty
+    }
+
+    pub fn mark_buildings_dirty(&mut self) {
+        self.buildings.dirty = true;
     }
 
     pub fn clear_buildings_dirty(&mut self) {

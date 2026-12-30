@@ -51,6 +51,7 @@ pub struct ActionProcessor {
     // Cache des actions actives en mémoire pour éviter les requêtes DB constantes
     active_actions: Arc<RwLock<HashMap<u64, ActionInfo>>>,
     bridge_sender: Arc<BridgeSender>,
+    map_name: String,
 }
 
 impl ActionProcessor {
@@ -60,6 +61,7 @@ impl ActionProcessor {
         grid_config: Arc<GridConfig>,
         dev_config: Arc<DevConfig>,
         bridge_sender: Arc<BridgeSender>,
+        map_name: String,
     ) -> Self {
         Self {
             db_tables,
@@ -68,6 +70,7 @@ impl ActionProcessor {
             dev_config,
             active_actions: Arc::new(RwLock::new(HashMap::new())),
             bridge_sender,
+            map_name,
         }
     }
 
@@ -1351,8 +1354,9 @@ impl ActionProcessor {
             segments_to_merge.len()
         );
 
-        // Supprimer tous les anciens segments
-        for old_segment in &segments_to_merge {
+        // Supprimer tous les anciens segments, sauf celui dont le fusionné a repris la ligne
+        // parce qu'il a les mêmes extrémités
+        for old_segment in segments_to_merge.iter().filter(|s| s.id != merged_id) {
             if let Err(e) = self
                 .db_tables
                 .road_segments
@@ -1435,8 +1439,8 @@ impl ActionProcessor {
                 &current.clone().start_cell
             };
 
-            // Inverser le segment si nécessaire pour maintenir l'ordre
-            let ordered_segment = if current.end_cell == current_cell {
+            // The chain ends at the connection: a segment that starts there is turned around.
+            let ordered_segment = if current.start_cell == current_cell {
                 // Inverser le segment
                 RoadSegment {
                     id: current.id,
@@ -1887,6 +1891,8 @@ impl ActionProcessor {
             chunks
         );
 
+        self.send_streets(&chunks).await;
+
         // Régénérer le SDF pour chaque chunk affecté
         for (chunk_x, chunk_y) in chunks {
             let chunk_id = shared::TerrainChunkId {
@@ -1894,6 +1900,26 @@ impl ActionProcessor {
                 y: chunk_y,
             };
             self.regenerate_and_send_road_sdf(&chunk_id).await;
+        }
+    }
+
+    /// Sends the streets of these chunks and of their neighbours, whose houses follow them too.
+    async fn send_streets(&self, chunks: &[(i32, i32)]) {
+        let around: std::collections::HashSet<_> = chunks
+            .iter()
+            .flat_map(|(x, y)| (-1..=1).flat_map(move |i| (-1..=1).map(move |j| (x + i, y + j))))
+            .collect();
+        for (x, y) in around {
+            match self.db_tables.road_segments.load_road_segments_with_neighbors(x, y).await {
+                Ok(segments) => {
+                    let chunk_id = shared::TerrainChunkId { x, y };
+                    let streets = crate::road::streets_around(segments, &chunk_id);
+                    self.bridge_sender.send(
+                        crate::networking::server::bridge::BridgeEvent::BroadcastStreetsUpdate { chunk_id, streets },
+                    );
+                }
+                Err(e) => tracing::error!("Failed to load the streets of chunk ({x},{y}): {e}"),
+            }
         }
     }
 
@@ -1951,7 +1977,7 @@ impl ActionProcessor {
                 // Envoyer la mise à jour de la SDF à tous les joueurs du chunk
                 self.bridge_sender.send(
                     crate::networking::server::bridge::BridgeEvent::BroadcastRoadChunkSdfUpdate {
-                        terrain_name: "Gaulyia".to_string(),
+                        terrain_name: self.map_name.clone(),
                         chunk_id: *chunk_id,
                         road_sdf_data: road_sdf,
                     },

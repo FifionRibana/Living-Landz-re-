@@ -1,5 +1,6 @@
 pub mod cliff;
 pub mod debug_voronoi;
+pub mod houses;
 pub mod mist;
 pub mod river;
 pub mod terrain;

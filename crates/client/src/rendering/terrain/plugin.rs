@@ -56,6 +56,7 @@ impl Plugin for TerrainPlugin {
         app.add_systems(
             Update,
             (
+                systems::spawn_trees,
                 ymir_cliffs::draw_ymir_cliffs_gizmos,
                 ymir_rivers::draw_ymir_rivers_gizmos,
             )

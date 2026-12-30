@@ -21,6 +21,10 @@ pub struct TreeMaterial {
 }
 
 impl Material2d for TreeMaterial {
+    fn vertex_shader() -> ShaderRef {
+        "shaders/tree_atlas.wgsl".into()
+    }
+
     fn fragment_shader() -> ShaderRef {
         "shaders/tree_atlas.wgsl".into()
     }
