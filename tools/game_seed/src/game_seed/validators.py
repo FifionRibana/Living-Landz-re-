@@ -12,6 +12,8 @@ from game_seed.loader import SeedData
 
 logger = logging.getLogger(__name__)
 
+STATS = {"vigor", "dexterity", "perception", "mind", "will", "presence"}
+
 
 def validate_seed_data(data: SeedData) -> list[str]:
     """Validate all cross-references in the resolved seed data.
@@ -43,6 +45,21 @@ def validate_seed_data(data: SeedData) -> list[str]:
         errors, "building_types (slugs)", [b.slug for b in data.building_types]
     )
     _check_duplicates(errors, "harvest_yields", [h.id for h in data.harvest_yields])
+
+    _check_duplicates(errors, "skills", [s.id for s in data.skills])
+    _check_duplicates(errors, "skills (slugs)", [s.slug for s in data.skills])
+    _check_duplicates(errors, "skills (names)", [s.name for s in data.skills])
+    _check_duplicates(
+        errors, "skill_links", [(link.skill_a, link.skill_b) for link in data.skill_links]
+    )
+    for skill in data.skills:
+        if not set(skill.stats) <= STATS or len(skill.stats) not in (2, 3):
+            errors.append(f"Skill '{skill.slug}': stats={skill.stats!r}")
+    for link in data.skill_links:
+        if link.strength not in ("strong", "medium", "weak"):
+            errors.append(f"Skill link {link.skill_a}-{link.skill_b}: {link.strength!r}")
+        if link.skill_a == link.skill_b:
+            errors.append(f"Skill {link.skill_a} is linked to itself")
 
     _check_duplicates(errors, "tree_types", [t.id for t in data.tree_types])
     _check_duplicates(errors, "tree_types (slugs)", [t.slug for t in data.tree_types])
@@ -158,6 +175,8 @@ def validate_seed_data(data: SeedData) -> list[str]:
                     f"HarvestYield id={hy.id}: "
                     f"required_profession_id={hy.required_profession_id} unknown"
                 )
+        if hy.skill_id not in skill_ids:
+            errors.append(f"HarvestYield id={hy.id}: skill_id={hy.skill_id} unknown")
         if hy.required_tool_item_id is not None:
             if hy.required_tool_item_id not in item_ids:
                 errors.append(

@@ -48,7 +48,7 @@ class TestLoadSeedData:
         )
         assert recipe is not None
         assert recipe.result_item_id == 30  # ironSword
-        assert recipe.required_skill_id == 5  # blacksmithing
+        assert recipe.required_skill_id == 101  # smithing
         assert recipe.required_building_type_id == 240  # forge
         # Check ingredients resolved
         iron = next(
@@ -81,6 +81,19 @@ class TestLoadSeedData:
         assert wood_harvest.result_item_id == 1  # wood item
         assert wood_harvest.required_profession_id == 13  # lumberjack
         assert wood_harvest.required_tool_item_id == 21  # ironAxe
+
+    def test_people(self) -> None:
+        data = load_seed_data(DATA_DIR)
+        assert len(data.skill_families) == 8
+        assert len(data.skills) == 33
+        assert sum(s.family_id is None for s in data.skills) == 5
+        assert len(data.skill_links) == 46
+        assert {t.profession_id for t in data.profession_skills} == {
+            p.id for p in data.professions
+        }
+        # Every recipe asks for a skill of the wheel.
+        wheel = {s.id for s in data.skills if s.family_id is not None}
+        assert {r.required_skill_id for r in data.recipes} <= wheel
 
     def test_translations_resolved_to_ids(self) -> None:
         data = load_seed_data(DATA_DIR)

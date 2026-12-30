@@ -35,6 +35,8 @@ pub const WISE_AGE: f64 = 50.0;
 /// Level of the basic gestures of any adult, then of a settler.
 pub const BASIC_LEVEL: f64 = 2.0;
 pub const SETTLER_BASIC_LEVEL: f64 = 4.0;
+/// A settler has at least this in vigor and will.
+pub const SETTLER_LEAST: i32 = 8;
 /// The player's character has this in every statistic.
 pub const LORD_STAT: i32 = 11;
 
@@ -51,7 +53,6 @@ pub const SLOWEST: f64 = 0.25;
 /// Quality of an ordinary tool or material, from 0 to 100.
 pub const ORDINARY_QUALITY: f64 = 50.0;
 
-/// Hours of a training session, before the factor of the development mode.
-pub const TRAINING_HOURS: f64 = 1.0;
-/// Crafting and harvesting last this many times what the data say: orders repeat by themselves.
-pub const WORK_DURATION_FACTOR: i64 = 20;
+/// Hours of a training session, before the factor of the development mode. Sessions follow one
+/// another until a new order.
+pub const TRAINING_HOURS: f64 = 0.25;

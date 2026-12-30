@@ -18,6 +18,8 @@ pub struct HarvestYield {
     pub quality_min: f32,
     pub quality_max: f32,
     pub required_profession_id: Option<i16>,
+    /// The skill it takes (units.skills).
+    pub skill_id: Option<i16>,
     pub required_tool_item_id: Option<i32>,
     pub tool_bonus_quantity: i32,
     pub duration_seconds: i32,

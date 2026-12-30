@@ -1,7 +1,7 @@
 use bevy::prelude::*;
 use shared::{
     EquipmentSlotEnum, FullItemData, ItemDefinition, ItemInstance, ItemTypeEnum, Recipe,
-    RecipeIngredient, ResourceCategoryEnum, SkillEnum, WorldPosition,
+    RecipeIngredient, ResourceCategoryEnum, WorldPosition,
 };
 use sqlx::{PgPool, Row, types::chrono};
 use std::collections::HashMap;
@@ -307,9 +307,7 @@ impl ResourcesTable {
             description: row.get("description"),
             result_item_id: row.get("result_item_id"),
             result_quantity: row.get("result_quantity"),
-            required_skill: row
-                .get::<Option<i16>, _>("required_skill_id")
-                .and_then(SkillEnum::from_id),
+            required_skill_id: row.get("required_skill_id"),
             required_skill_level: row.get("required_skill_level"),
             craft_duration_seconds: row.get("craft_duration_seconds"),
             required_building_type_id: row.get("required_building_type_id"),

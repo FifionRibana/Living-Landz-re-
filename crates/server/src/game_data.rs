@@ -32,7 +32,7 @@ pub fn build_game_data_payload(game_state: &GameState, dev_config: &DevConfig) -
             name: recipe.name.clone(),
             result_item_id: recipe.result_item_id,
             result_quantity: recipe.result_quantity,
-            required_skill_id: recipe.required_skill.as_ref().map(|s| s.to_id()),
+            required_skill_id: recipe.required_skill_id,
             required_skill_level: recipe.required_skill_level,
             craft_duration_seconds: recipe.craft_duration_seconds,
             required_building_type_id: recipe.required_building_type_id,

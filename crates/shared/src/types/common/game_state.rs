@@ -2,6 +2,7 @@ use bevy::prelude::*;
 use sqlx::{PgPool, Row};
 use std::collections::HashMap;
 
+use crate::people::{Catalogue, Link, Skill, Stat, Trade};
 use crate::{
     BuildingCategory, BuildingSpecificType, BuildingType, ConstructionCost, HarvestYield,
     ItemDefinition, Recipe, RecipeIngredient, ResourceCategory, ResourceSpecificType, ResourceType,
@@ -25,6 +26,8 @@ pub struct GameState {
     pub tree_species: Vec<TreeSpecies>,
     /// Which species grow in a biome, and how much: biome id → (species id, weight).
     pub biome_tree_weights: HashMap<i16, Vec<(i16, f32)>>,
+    /// The skills and the trades.
+    pub people: Catalogue,
 
     // Economic cache
     pub item_definitions: Vec<ItemDefinition>,
@@ -46,6 +49,7 @@ impl GameState {
             resource_types: Vec::new(),
             tree_species: Vec::new(),
             biome_tree_weights: HashMap::new(),
+            people: Catalogue::default(),
             item_definitions: Vec::new(),
             recipes: Vec::new(),
             construction_costs: HashMap::new(),
@@ -135,6 +139,35 @@ impl GameState {
             self.biome_tree_weights.entry(biome).or_default().push((species, weight));
         }
 
+        // --- Skills and trades ---
+        let skills: Vec<(i16, String, Option<i16>, Option<i16>, Vec<String>)> = sqlx::query_as(
+            "SELECT id, slug, family_id, base_skill_id, stats FROM units.skills
+             WHERE archived = FALSE ORDER BY id",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let links: Vec<(i16, i16, String)> =
+            sqlx::query_as("SELECT skill_a, skill_b, strength FROM units.skill_links")
+                .fetch_all(&self.pool)
+                .await?;
+        let trades: Vec<(i16, Option<i16>, Option<i16>)> =
+            sqlx::query_as("SELECT id, main_skill_id, second_skill_id FROM units.professions")
+                .fetch_all(&self.pool)
+                .await?;
+        self.people = Catalogue::new(
+            skills.into_iter().map(|(id, slug, family, base, stats)| Skill {
+                id,
+                slug,
+                family,
+                stats: stats.iter().filter_map(|slug| Stat::from_slug(slug)).collect(),
+                base,
+            }),
+            links
+                .into_iter()
+                .filter_map(|(a, b, strength)| Some((a, b, Link::from_slug(&strength)?))),
+            trades.into_iter().map(|(id, main, second)| (id, Trade { main, second })),
+        );
+
         // --- Item definitions ---
         let item_rows = sqlx::query(
             r#"SELECT id, name, item_type_id, category_id, weight_kg, volume_liters,
@@ -210,9 +243,7 @@ impl GameState {
                 description: rrow.get("description"),
                 result_item_id: rrow.get("result_item_id"),
                 result_quantity: rrow.get("result_quantity"),
-                required_skill: rrow
-                    .get::<Option<i16>, _>("required_skill_id")
-                    .and_then(crate::SkillEnum::from_id),
+                required_skill_id: rrow.get("required_skill_id"),
                 required_skill_level: rrow.get("required_skill_level"),
                 craft_duration_seconds: rrow.get("craft_duration_seconds"),
                 required_building_type_id: rrow.get("required_building_type_id"),
@@ -244,7 +275,7 @@ impl GameState {
         // --- Harvest yields ---
         let yield_rows = sqlx::query(
             r#"SELECT id, resource_specific_type_id, result_item_id, base_quantity,
-                      quality_min, quality_max, required_profession_id,
+                      quality_min, quality_max, required_profession_id, skill_id,
                       required_tool_item_id, tool_bonus_quantity, duration_seconds
                FROM resources.harvest_yields"#,
         )
@@ -262,6 +293,7 @@ impl GameState {
                 quality_min: yr.try_get::<f64, _>("quality_min").unwrap_or(0.5) as f32,
                 quality_max: yr.try_get::<f64, _>("quality_max").unwrap_or(1.0) as f32,
                 required_profession_id: yr.get("required_profession_id"),
+                skill_id: yr.get("skill_id"),
                 required_tool_item_id: yr.get("required_tool_item_id"),
                 tool_bonus_quantity: yr.try_get("tool_bonus_quantity").unwrap_or(0),
                 duration_seconds: yr.get("duration_seconds"),
