@@ -2,7 +2,7 @@ use bevy::prelude::*;
 use bevy::tasks::IoTaskPool;
 use shared::exploration::voronoi;
 use shared::grid::{GridCell, GridConfig};
-use shared::voronoi::hex_distance;
+use shared::voronoi::zone_seed;
 use std::collections::HashMap;
 
 use crate::camera::MainCamera;
@@ -15,23 +15,12 @@ use crate::ui::debug::DebugOverlayState;
 #[derive(Resource, Default)]
 pub struct OrgVoronoiDebug {
     pub enabled: bool,
-    pub seeds: Vec<(i64, GridCell)>,
     pub loaded: bool,
 }
 
 #[derive(Resource, Default)]
 pub struct MistVoronoiDebug {
     pub enabled: bool,
-}
-
-#[derive(Resource)]
-pub struct OrgVoronoiReceiver {
-    rx: std::sync::Mutex<std::sync::mpsc::Receiver<Vec<(i64, GridCell)>>>,
-}
-
-#[derive(Resource, Clone)]
-pub struct OrgVoronoiSender {
-    tx: std::sync::mpsc::Sender<Vec<(i64, GridCell)>>,
 }
 
 #[derive(Resource)]
@@ -45,12 +34,6 @@ pub struct TerritoryCellsSender {
 }
 
 pub fn init_voronoi_debug_channels(app: &mut App) {
-    let (tx, rx) = std::sync::mpsc::channel();
-    app.insert_resource(OrgVoronoiReceiver {
-        rx: std::sync::Mutex::new(rx),
-    });
-    app.insert_resource(OrgVoronoiSender { tx });
-
     let (tc_tx, tc_rx) = std::sync::mpsc::channel();
     app.insert_resource(TerritoryCellsReceiver {
         rx: std::sync::Mutex::new(tc_rx),
@@ -96,7 +79,6 @@ pub fn toggle_org_voronoi_debug(
     mut org_debug: ResMut<OrgVoronoiDebug>,
     debug_state: Res<DebugOverlayState>,
     http_client: Res<HttpBulkClient>,
-    sender: Res<OrgVoronoiSender>,
     tc_sender: Res<TerritoryCellsSender>,
     player_info: Res<crate::state::resources::PlayerInfo>,
 ) {
@@ -105,54 +87,14 @@ pub fn toggle_org_voronoi_debug(
     //     org_debug.enabled = !org_debug.enabled;
     // }
 
-    // Also trigger data load when panel enables domain voronoi or domain hexes
-    let needs_data = (org_debug.enabled || debug_state.voronoi_domains || debug_state.domain_hexes)
+    // Load the domain's cells when the panel shows them
+    let needs_data = (org_debug.enabled || debug_state.domain_hexes)
         && !org_debug.loaded;
 
     if needs_data {
-            // Fetch voronoi seeds
-            let client = http_client.client.clone();
-            let base_url = http_client.base_url.clone();
-            let sender = sender.clone();
-
-            IoTaskPool::get()
-                .spawn(async_compat::Compat::new(async move {
-                    match client
-                        .get(format!("{}/api/debug/voronoi-seeds", base_url))
-                        .send()
-                        .await
-                    {
-                        Ok(response) => match response.json::<Vec<serde_json::Value>>().await {
-                            Ok(json) => {
-                                let seeds: Vec<(i64, GridCell)> = json
-                                    .iter()
-                                    .filter_map(|v| {
-                                        Some((
-                                            v.get("zone_id")?.as_i64()?,
-                                            GridCell {
-                                                q: v.get("q")?.as_i64()? as i32,
-                                                r: v.get("r")?.as_i64()? as i32,
-                                            },
-                                        ))
-                                    })
-                                    .collect();
-                                bevy::log::info!(
-                                    "Loaded {} org voronoi seeds from server",
-                                    seeds.len()
-                                );
-                                let _ = sender.tx.send(seeds);
-                            }
-                            Err(e) => {
-                                bevy::log::error!("Failed to parse voronoi seeds JSON: {}", e)
-                            }
-                        },
-                        Err(e) => bevy::log::error!("Failed to fetch voronoi seeds: {}", e),
-                    }
-                }))
-                .detach();
-
             // Fetch territory cells for the player's org (if any)
             if let Some(ref org) = player_info.organization {
+                org_debug.loaded = true;
                 let client2 = http_client.client.clone();
                 let base_url2 = http_client.base_url.clone();
                 let tc_sender = tc_sender.clone();
@@ -198,18 +140,6 @@ pub fn toggle_org_voronoi_debug(
     }
 }
 
-pub fn poll_org_voronoi_seeds(
-    receiver: Res<OrgVoronoiReceiver>,
-    mut org_debug: ResMut<OrgVoronoiDebug>,
-) {
-    if let Ok(rx) = receiver.rx.lock() {
-        while let Ok(seeds) = rx.try_recv() {
-            org_debug.seeds = seeds;
-            org_debug.loaded = true;
-        }
-    }
-}
-
 pub fn poll_territory_cells(
     receiver: Res<TerritoryCellsReceiver>,
     mut debug_cells: ResMut<TerritoryDebugCells>,
@@ -228,7 +158,7 @@ pub fn draw_org_voronoi_debug(
     grid_config: Res<GridConfig>,
     camera_query: Query<&Transform, With<MainCamera>>,
 ) {
-    if (!org_debug.enabled && !debug_state.voronoi_domains) || org_debug.seeds.is_empty() {
+    if !org_debug.enabled && !debug_state.voronoi_domains {
         return;
     }
     let Ok(camera_tf) = camera_query.single() else {
@@ -239,7 +169,6 @@ pub fn draw_org_voronoi_debug(
     let center_hex = grid_config.layout.world_pos_to_hex(camera_pos);
     let view_radius = 30;
 
-    // For each visible cell, find the closest org seed → assign zone_id
     let mut cell_zones: HashMap<GridCell, i64> = HashMap::new();
 
     for dq in -view_radius..=view_radius {
@@ -249,18 +178,8 @@ pub fn draw_org_voronoi_debug(
                 r: center_hex.y + dr,
             };
 
-            let mut min_dist = i32::MAX;
-            let mut closest_zone = 0i64;
-
-            for (zone_id, seed_cell) in &org_debug.seeds {
-                let dist = hex_distance(cell, *seed_cell);
-                if dist < min_dist {
-                    min_dist = dist;
-                    closest_zone = *zone_id;
-                }
-            }
-
-            cell_zones.insert(cell, closest_zone);
+            let seed = zone_seed(cell);
+            cell_zones.insert(cell, seed.q as i64 * 1_000_003 + seed.r as i64);
         }
     }
 

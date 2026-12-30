@@ -43,7 +43,6 @@ impl Plugin for TerrainPlugin {
                     debug::draw_outline_points,
                     debug::update_chunk_debug_text,
                     debug_voronoi::toggle_org_voronoi_debug,
-                    debug_voronoi::poll_org_voronoi_seeds,
                     debug_voronoi::poll_territory_cells,
                     debug_voronoi::draw_org_voronoi_debug,
                     debug_voronoi::toggle_mist_voronoi_debug,

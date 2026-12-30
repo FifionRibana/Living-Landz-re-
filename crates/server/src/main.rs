@@ -183,9 +183,6 @@ fn main() {
             world::systems::load_or_generate_world_globals(&map_name, &db_tables, source_kind).await;
         tracing::info!("✓ World globals loaded");
 
-        // ── Voronoi zones (regenerate if missing) ──
-        world::systems::ensure_voronoi_zones(&db_tables, &world_global_state).await;
-
         // ── Territory contours (regenerate if missing after --clear) ──
         world::systems::ensure_territory_contours(&db_tables).await;
 
