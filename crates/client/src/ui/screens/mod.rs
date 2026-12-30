@@ -34,6 +34,7 @@ pub mod map;
 pub mod orders;
 pub mod people;
 pub mod person;
+pub mod production;
 pub mod region;
 pub mod sheet;
 pub mod time;
@@ -79,6 +80,7 @@ impl Plugin for ScreensPlugin {
                     (
                         people::update,
                         domain::update,
+                        production::update,
                     ),
                     orders::ask_stock,
                 )

@@ -9,11 +9,3 @@ pub struct MessagesPanel;
 
 #[derive(Component)]
 pub struct SettingsPanel;
-
-#[derive(Component)]
-pub struct InventoryPanel;
-
-#[derive(Component)]
-pub struct InventoryItemRow {
-    pub item_id: i32,
-}

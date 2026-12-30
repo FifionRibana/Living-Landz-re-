@@ -2,8 +2,6 @@ mod settings;
 pub use settings::*;
 mod messages;
 pub use messages::*;
-mod inventory;
-pub use inventory::*;
 pub mod components;
 
 pub mod auth;
