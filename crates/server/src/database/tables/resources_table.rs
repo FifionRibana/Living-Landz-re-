@@ -3,7 +3,7 @@ use shared::{
     EquipmentSlotEnum, FullItemData, ItemDefinition, ItemInstance, ItemTypeEnum, Recipe,
     RecipeIngredient, ResourceCategoryEnum, WorldPosition,
 };
-use sqlx::{PgPool, Row, types::chrono};
+use sqlx::{PgConnection, PgPool, Row, types::chrono};
 use std::collections::HashMap;
 
 #[derive(Resource, Clone)]
@@ -526,68 +526,7 @@ impl ResourcesTable {
         Ok(summary)
     }
 
-    /// Consomme N instances d'un item_id pour une unité (FIFO : les plus anciens d'abord)
-    pub async fn consume_items(
-        &self,
-        unit_id: u64,
-        item_id: i32,
-        quantity: i32,
-    ) -> Result<Vec<u64>, String> {
-        let rows = sqlx::query(
-            r#"
-            SELECT id FROM resources.item_instances
-            WHERE owner_unit_id = $1 AND item_id = $2
-            ORDER BY created_at ASC
-            LIMIT $3
-            "#,
-        )
-        .bind(unit_id as i64)
-        .bind(item_id)
-        .bind(quantity as i64)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(|e| format!("Failed to find items to consume: {}", e))?;
 
-        if rows.len() < quantity as usize {
-            return Err(format!(
-                "Not enough items: need {} of item_id {}, have {}",
-                quantity,
-                item_id,
-                rows.len()
-            ));
-        }
-
-        let mut deleted_ids = Vec::new();
-        for row in &rows {
-            let instance_id: i64 = row.get("id");
-            sqlx::query("DELETE FROM resources.item_instances WHERE id = $1")
-                .bind(instance_id)
-                .execute(&self.pool)
-                .await
-                .map_err(|e| format!("Failed to delete item instance {}: {}", instance_id, e))?;
-            deleted_ids.push(instance_id as u64);
-        }
-
-        Ok(deleted_ids)
-    }
-
-    /// Crée N instances d'un item pour une unité (bulk)
-    pub async fn create_items_for_unit(
-        &self,
-        unit_id: u64,
-        item_id: i32,
-        quantity: i32,
-        quality: f32,
-    ) -> Result<Vec<u64>, String> {
-        let mut created_ids = Vec::new();
-        for _ in 0..quantity {
-            let id = self
-                .create_item_instance(item_id, quality, Some(unit_id), None)
-                .await?;
-            created_ids.push(id);
-        }
-        Ok(created_ids)
-    }
 
     // ============ FULL ITEM DATA ============
 
@@ -601,4 +540,51 @@ impl ResourcesTable {
             instance,
         })
     }
+}
+
+/// Take the oldest instances of an item away from their owner. Gives their mean quality, from 0
+/// to 1, or nothing when there are not enough: the transaction must then be dropped.
+pub async fn consume_items(
+    db: &mut PgConnection,
+    unit_id: u64,
+    item_id: i32,
+    quantity: i32,
+) -> Result<Option<f64>, sqlx::Error> {
+    let (count, quality): (i64, Option<f64>) = sqlx::query_as(
+        "WITH gone AS (
+             DELETE FROM resources.item_instances WHERE id IN (
+                 SELECT id FROM resources.item_instances
+                 WHERE owner_unit_id = $1 AND item_id = $2
+                 ORDER BY created_at, id LIMIT $3)
+             RETURNING quality)
+         SELECT count(*), avg(quality)::float8 FROM gone",
+    )
+    .bind(unit_id as i64)
+    .bind(item_id)
+    .bind(i64::from(quantity))
+    .fetch_one(db)
+    .await?;
+    Ok(quality.filter(|_| count == i64::from(quantity)))
+}
+
+/// Give someone new instances of an item. `quality` from 0 to 1.
+pub async fn create_items(
+    db: &mut PgConnection,
+    unit_id: u64,
+    item_id: i32,
+    quantity: i32,
+    quality: f64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO resources.item_instances
+             (item_id, quality, current_decay, last_decay_update, owner_unit_id)
+         SELECT $1, $2, 0, now(), $3 FROM generate_series(1, $4)",
+    )
+    .bind(item_id)
+    .bind(quality)
+    .bind(unit_id as i64)
+    .bind(quantity)
+    .execute(db)
+    .await?;
+    Ok(())
 }

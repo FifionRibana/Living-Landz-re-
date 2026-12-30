@@ -398,34 +398,6 @@ impl UnitsTable {
         Ok(())
     }
 
-    /// Met à jour la profession d'une unité (après formation)
-    pub async fn update_unit_profession(
-        &self,
-        unit_id: u64,
-        profession: ProfessionEnum,
-    ) -> Result<(), String> {
-        sqlx::query(
-            r#"
-            UPDATE units.units
-            SET profession_id = $2
-            WHERE id = $1
-            "#,
-        )
-        .bind(unit_id as i64)
-        .bind(profession.to_id())
-        .execute(&self.pool)
-        .await
-        .map_err(|e| format!("Failed to update unit profession: {}", e))?;
-
-        tracing::info!(
-            "Unit {} profession updated to {:?} (id={})",
-            unit_id,
-            profession,
-            profession.to_id()
-        );
-
-        Ok(())
-    }
 
     // ============ INVENTORY ============
 
@@ -720,19 +692,81 @@ impl UnitsTable {
         Ok(())
     }
 
-    /// Clear working_on for all units assigned to an action
-    pub async fn clear_units_working_on(&self, action_id: u64) -> Result<Vec<u64>, String> {
-        let rows = sqlx::query(
-            "UPDATE units.units SET working_on_action_id = NULL 
-             WHERE working_on_action_id = $1 
-             RETURNING id",
+
+    /// Those who are still tied to an action.
+    pub async fn working_on(&self, action_id: u64) -> Result<Vec<u64>, String> {
+        let ids: Vec<i64> = sqlx::query_scalar(
+            "SELECT id FROM units.units WHERE working_on_action_id = $1 ORDER BY id",
         )
         .bind(action_id as i64)
         .fetch_all(&self.pool)
         .await
-        .map_err(|e| format!("Failed to clear working_on: {}", e))?;
+        .map_err(|e| format!("Failed to load the people of an action: {e}"))?;
+        Ok(ids.into_iter().map(|id| id as u64).collect())
+    }
 
-        Ok(rows.iter().map(|r| r.get::<i64, _>("id") as u64).collect())
+    /// Untie people from their action, and apprentices from their master.
+    pub async fn free(&self, unit_ids: &[u64]) -> Result<(), sqlx::Error> {
+        let ids: Vec<i64> = unit_ids.iter().map(|&id| id as i64).collect();
+        sqlx::query("UPDATE units.units SET working_on_action_id = NULL WHERE id = ANY($1)")
+            .bind(&ids)
+            .execute(&self.pool)
+            .await?;
+        sqlx::query(
+            "UPDATE units.mentorships SET ended_at = now()
+             WHERE apprentice_id = ANY($1) AND ended_at IS NULL",
+        )
+        .bind(&ids)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Whether a unit obeys a player: their own, or one of the domain their lord leads.
+    pub async fn belongs_to(&self, unit_id: u64, player_id: u64) -> bool {
+        let found: Result<bool, _> = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM units.units WHERE id = $1 AND player_id = $2)
+                 OR EXISTS (SELECT FROM organizations.members om
+                            JOIN organizations.organizations o ON o.id = om.organization_id
+                            JOIN units.units lord ON lord.id = o.leader_unit_id
+                            WHERE om.unit_id = $1 AND lord.player_id = $2 AND lord.is_lord)",
+        )
+        .bind(unit_id as i64)
+        .bind(player_id as i64)
+        .fetch_one(&self.pool)
+        .await;
+        found.unwrap_or(false)
+    }
+
+    pub async fn ids_on_cell(&self, cell: &GridCell) -> Result<Vec<u64>, String> {
+        let ids: Vec<i64> = sqlx::query_scalar(
+            "SELECT id FROM units.units WHERE current_cell_q = $1 AND current_cell_r = $2",
+        )
+        .bind(cell.q)
+        .bind(cell.r)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|e| format!("Failed to load the people of a cell: {e}"))?;
+        Ok(ids.into_iter().map(|id| id as u64).collect())
+    }
+
+    /// Take up another trade. The one before stays in memory.
+    pub async fn change_profession(
+        &self,
+        unit_id: u64,
+        profession: ProfessionEnum,
+    ) -> Result<(), String> {
+        let change = async {
+            let mut tx = self.pool.begin().await?;
+            sqlx::query("UPDATE units.units SET profession_id = $2 WHERE id = $1")
+                .bind(unit_id as i64)
+                .bind(profession.to_id())
+                .execute(&mut *tx)
+                .await?;
+            super::start_trade(&mut tx, unit_id, profession).await?;
+            tx.commit().await
+        };
+        change.await.map_err(|e: sqlx::Error| format!("Failed to change a profession: {e}"))
     }
 
     /// Whether there is at least one unit, and all of them stand on the cell.
@@ -750,22 +784,4 @@ impl UnitsTable {
         !ids.is_empty() && there.is_ok_and(|there| there == ids.len() as i64)
     }
 
-    /// Check if any of the given units are already working
-    pub async fn get_busy_units(&self, unit_ids: &[u64]) -> Result<Vec<u64>, String> {
-        if unit_ids.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        let ids: Vec<i64> = unit_ids.iter().map(|&id| id as i64).collect();
-        let rows = sqlx::query(
-            "SELECT id FROM units.units 
-             WHERE id = ANY($1) AND working_on_action_id IS NOT NULL",
-        )
-        .bind(&ids)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(|e| format!("Failed to check busy units: {}", e))?;
-
-        Ok(rows.iter().map(|r| r.get::<i64, _>("id") as u64).collect())
-    }
 }

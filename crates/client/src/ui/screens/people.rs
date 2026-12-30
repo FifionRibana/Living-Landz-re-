@@ -397,7 +397,10 @@ impl People {
             note(p, theme, Key::Nobody);
             return;
         };
-        let open = trainable_professions(&person.job);
+        // Their own trade first: they can go on practising it.
+        let own = (person.job != ProfessionEnum::Unknown).then_some(person.job);
+        let mut open: Vec<_> = own.into_iter().collect();
+        open.extend(trainable_professions(&person.job));
         let others = (1..=18).filter_map(ProfessionEnum::from_id);
         let trades: Vec<_> = open
             .iter()
@@ -464,7 +467,7 @@ impl People {
                 if shown >= open.len() {
                     let from = Key::CannotLearn.with(person.job.to_name_fr().to_lowercase());
                     p.spawn(theme.text(from, theme::MUTED));
-                } else if person.task.is_some() {
+                } else if person.task.as_ref().is_some_and(|task| task.work.is_none()) {
                     note(p, theme, Key::Busy);
                 } else {
                     p.spawn(row(0.0)).with_children(|p| {

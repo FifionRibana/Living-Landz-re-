@@ -737,8 +737,12 @@ pub fn under_way(p: &mut ChildSpawnerCommands, kit: &mut Kit, theme: &Theme, tas
     end_now(p, theme, task);
 }
 
-/// Debug: the button that ends an action.
+/// The button that stops a work, and the one that ends an action at once: debug only.
 pub fn end_now(p: &mut ChildSpawnerCommands, theme: &Theme, task: &Task) {
+    if let Some(action) = task.work {
+        button(p, theme, ButtonLook::Quiet, None, Key::Stop.fr(), 0.0)
+            .insert((Order::Stop(action), Tooltip(Key::StopWork.into())));
+    }
     if let Some(action) = task.token {
         button(p, theme, ButtonLook::Quiet, None, Key::Token.fr(), 0.0)
             .insert((Order::Finish(action), Tooltip(Key::EndNow.into())));

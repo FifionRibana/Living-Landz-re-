@@ -360,7 +360,7 @@ impl GameState {
             })
     }
 
-    fn get_translation(
+    pub fn get_translation(
         &self,
         entity_type: &str,
         entity_id: i32,

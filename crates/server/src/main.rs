@@ -20,6 +20,7 @@ mod population;
 mod road;
 mod units;
 mod utils;
+mod work;
 mod world;
 
 // Convenience aliases for the new lightyear module

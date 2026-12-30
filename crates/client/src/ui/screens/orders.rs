@@ -34,6 +34,8 @@ pub enum Order {
     Dissolve,
     /// Debug: how many times faster the actions to come run.
     Speed(u64),
+    /// Stop a work, which would repeat.
+    Stop(u64),
     /// Debug: end an action now.
     Finish(u64),
 }
@@ -51,6 +53,7 @@ pub(super) struct Orders<'w> {
     trainings: MessageWriter<'w, SendActionTrainUnit>,
     ends: MessageWriter<'w, SendLiquidateOrganization>,
     debug: MessageWriter<'w, SendDebugTime>,
+    stops: MessageWriter<'w, SendStopWork>,
 }
 
 pub(super) fn send(
@@ -98,6 +101,10 @@ pub(super) fn send(
                 orders
                     .debug
                     .write(SendDebugTime(DebugTimeMsg::Speed(factor)));
+                continue;
+            }
+            Order::Stop(action) => {
+                orders.stops.write(SendStopWork(action));
                 continue;
             }
             Order::Finish(action) => {
@@ -158,6 +165,7 @@ pub(super) fn send(
             | Order::Train(_)
             | Order::Dissolve
             | Order::Speed(_)
+            | Order::Stop(_)
             | Order::Finish(_) => {}
         }
         nav.page = Page::Overview;

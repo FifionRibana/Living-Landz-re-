@@ -33,7 +33,7 @@ use shared::protocol::messages::{
     DebugCreateOrganizationMsg, DebugDeleteOrganizationMsg, DebugErrorMsg,
     DebugOrganizationCreatedMsg, DebugOrganizationDeletedMsg, DebugSpawnUnitMsg,
     DebugUnitSpawnedMsg, DestroyBuildingMsg, ExplorationPatchMsg, FoundHamletMsg, GameDataMsg,
-    HamletFoundedMsg, InventoryDataMsg, InventoryUpdateMsg, DebugTimeMsg, LiquidateOrganizationMsg,
+    HamletFoundedMsg, InventoryDataMsg, InventoryUpdateMsg, DebugTimeMsg, StopWorkMsg, LiquidateOrganizationMsg,
     LoginSuccessMsg, LordCreateErrorMsg, LordCreatedMsg, LordDataMsg, MoveUnitToSlotMsg,
     OrganizationAtCellMsg, OrganizationLiquidatedMsg, PlayerOrganizationDataMsg,
     PopulationChangedMsg, RequestInventoryMsg, RequestOrganizationAtCellMsg,
@@ -131,6 +131,9 @@ pub struct SendLiquidateOrganization;
 pub struct SendDebugTime(pub DebugTimeMsg);
 
 #[derive(Message, Clone)]
+pub struct SendStopWork(pub u64);
+
+#[derive(Message, Clone)]
 pub struct SendMoveUnitToSlot {
     pub unit_id: u64,
     pub cell: GridCell,
@@ -217,6 +220,7 @@ impl Plugin for GameClientPlugin {
             .add_message::<SendDestroyBuilding>()
             .add_message::<SendLiquidateOrganization>()
             .add_message::<SendDebugTime>()
+            .add_message::<SendStopWork>()
             .add_message::<SendMoveUnitToSlot>()
             .add_message::<SendAssignUnitToSlot>()
             .add_message::<SendDebugCreateOrganization>()
@@ -248,7 +252,7 @@ impl Plugin for GameClientPlugin {
                     send_debug_delete_organization,
                     send_debug_spawn_unit,
                     send_destroy_building,
-                    (send_liquidate_organization, send_debug_time),
+                    (send_liquidate_organization, send_debug_time, send_stop_work),
                     receive_lord_created,
                     receive_lord_create_error,
                 ),
@@ -449,6 +453,10 @@ fn receive_action_status(
             );
 
             if let Some(ref mut tracker) = action_tracker {
+                if msg.status == shared::ActionStatusEnum::Cancelled {
+                    tracker.remove_action(msg.action_id);
+                    continue;
+                }
                 let current_time = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .unwrap()
@@ -472,6 +480,10 @@ fn receive_action_status(
                     unit_ids: msg.unit_ids.clone(),
                 });
 
+                // A work repeats by itself: only its end is worth a word, and the server says why.
+                if msg.action_type.is_work() {
+                    continue;
+                }
                 match msg.status {
                     shared::ActionStatusEnum::Pending => {
                         notifications
@@ -1758,6 +1770,17 @@ fn send_liquidate_organization(
     for _event in events.read() {
         if let Some(mut sender) = senders.iter_mut().next() {
             sender.send::<ReliableGameChannel>(LiquidateOrganizationMsg);
+        }
+    }
+}
+
+fn send_stop_work(
+    mut events: MessageReader<SendStopWork>,
+    mut senders: Query<&mut MessageSender<StopWorkMsg>>,
+) {
+    for event in events.read() {
+        if let Some(mut sender) = senders.iter_mut().next() {
+            sender.send::<ReliableGameChannel>(StopWorkMsg { action_id: event.0 });
         }
     }
 }

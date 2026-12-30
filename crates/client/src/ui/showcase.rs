@@ -319,6 +319,7 @@ fn tasks(theme: &Theme) -> Vec<Task> {
         .filter(|(_, person)| !person.3.is_empty())
         .map(|(i, (_, _, place, name, end, done))| Task {
             token: None,
+            work: Some(i as u64),
             name: (*name).into(),
             icon: "production",
             done: *done,

@@ -320,6 +320,10 @@ pub enum ActionRequest {
     DebugSpeed {
         factor: u64,
     },
+    StopWork {
+        player_id: u64,
+        action_id: u64,
+    },
     DebugFinish {
         player_id: u64,
         action_id: u64,

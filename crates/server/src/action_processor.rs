@@ -3,7 +3,6 @@ use shared::{
     ActionStatusEnum, ActionTypeEnum, TerrainChunkId,
     grid::{GridCell, GridConfig},
 };
-use sqlx::Row;
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
@@ -11,7 +10,7 @@ use std::{
 use tokio::sync::RwLock;
 
 use crate::road::RoadSegment;
-use crate::{database::client::DatabaseTables, units::PortraitGenerator};
+use crate::{database::client::DatabaseTables, database::tables::consume_items};
 use crate::{dev::DevConfig, networking::server::bridge::BridgeSender};
 use shared::GameState;
 
@@ -40,17 +39,26 @@ pub struct ActionInfo {
     pub start_time: u64,
     pub duration_ms: u64,
     pub completion_time: u64,
-    // TODO: Add action_name and unit_ids fields
+    /// What the player reads.
+    pub name: Option<String>,
+    /// Those who are busy with it.
+    pub unit_ids: Vec<u64>,
+}
+
+impl ActionInfo {
+    pub fn is_active(&self) -> bool {
+        matches!(self.status, ActionStatusEnum::Pending | ActionStatusEnum::InProgress)
+    }
 }
 
 pub struct ActionProcessor {
-    db_tables: Arc<DatabaseTables>,
-    game_state: Arc<GameState>,
+    pub(crate) db_tables: Arc<DatabaseTables>,
+    pub(crate) game_state: Arc<GameState>,
     grid_config: Arc<GridConfig>,
-    dev_config: Arc<DevConfig>,
+    pub(crate) dev_config: Arc<DevConfig>,
     // Cache des actions actives en mémoire pour éviter les requêtes DB constantes
-    active_actions: Arc<RwLock<HashMap<u64, ActionInfo>>>,
-    bridge_sender: Arc<BridgeSender>,
+    pub(crate) active_actions: Arc<RwLock<HashMap<u64, ActionInfo>>>,
+    pub(crate) bridge_sender: Arc<BridgeSender>,
     map_name: String,
 }
 
@@ -77,37 +85,17 @@ impl ActionProcessor {
     /// Charge les actions actives depuis la base de données au démarrage
     pub async fn load_active_actions(&self) -> Result<(), String> {
         let actions = self.db_tables.actions.load_active_actions().await?;
-
-        let mut active_actions = self.active_actions.write().await;
-
-        for (
-            action_id,
-            player_id,
-            chunk_id,
-            cell,
-            action_type,
-            status,
-            start_time,
-            duration_ms,
-            completion_time,
-        ) in actions
-        {
-            let action_info = ActionInfo {
-                action_id,
-                player_id,
-                chunk_id,
-                cell,
-                action_type,
-                status,
-                start_time,
-                duration_ms,
-                completion_time,
-            };
-
-            active_actions.insert(action_id, action_info);
+        let (active, finished): (Vec<_>, Vec<_>) =
+            actions.into_iter().partition(ActionInfo::is_active);
+        tracing::info!("Loaded {} active actions", active.len());
+        self.active_actions
+            .write()
+            .await
+            .extend(active.into_iter().map(|info| (info.action_id, info)));
+        // The server stopped between two rounds.
+        for info in finished {
+            self.repeat_work(&info).await;
         }
-
-        tracing::info!("Loaded {} active actions", active_actions.len());
         Ok(())
     }
 
@@ -205,8 +193,8 @@ impl ActionProcessor {
                         status: ActionStatusEnum::InProgress,
                         action_type: action_info.action_type,
                         completion_time: action_info.completion_time,
-                        action_name: None,
-                        unit_ids: vec![],
+                        action_name: action_info.name.clone(),
+                        unit_ids: action_info.unit_ids.clone(),
                     },
                 );
 
@@ -254,6 +242,8 @@ impl ActionProcessor {
     async fn process_completed_actions(&self, current_time: u64) {
         let mut active_actions = self.active_actions.write().await;
         let mut to_complete = Vec::new();
+        let mut finished_works = Vec::new();
+        let mut failed_works = Vec::new();
 
         // Trouver les actions InProgress qui sont terminées
         for (action_id, action_info) in active_actions.iter() {
@@ -274,6 +264,21 @@ impl ActionProcessor {
         // Mettre à jour les actions terminées
         for action_id in to_complete {
             if let Some(action_info) = active_actions.get_mut(&action_id) {
+                if action_info.action_type.is_work() {
+                    match self.finish_work(action_info).await {
+                        Ok(()) => {
+                            action_info.status = ActionStatusEnum::Completed;
+                            finished_works.push(action_info.clone());
+                            self.send_status(action_info);
+                        }
+                        Err(reason) => {
+                            failed_works.push(action_id);
+                            self.stopped(action_info, &reason);
+                        }
+                    }
+                    continue;
+                }
+
                 action_info.status = ActionStatusEnum::Completed;
 
                 // Mettre à jour la DB via la table
@@ -309,9 +314,7 @@ impl ActionProcessor {
                                 Ok(Some(lord_unit_id)) => {
                                     for cost in costs {
                                         match self
-                                            .db_tables
-                                            .resources
-                                            .consume_items(
+                                            .take_materials(
                                                 lord_unit_id,
                                                 cost.item_id,
                                                 cost.quantity,
@@ -400,75 +403,6 @@ impl ActionProcessor {
                     // On régénère pour le chunk et ses voisins pour gérer les routes diagonales
                     self.regenerate_road_sdf_for_chunk_and_neighbors(&action_info.chunk_id)
                         .await;
-                }
-
-                // Si c'est une action TrainUnit, mettre à jour la profession de l'unité
-                if action_info.action_type == ActionTypeEnum::TrainUnit {
-                    match self.db_tables.actions.load_train_unit_data(action_id).await {
-                        Ok(Some((unit_id, target_profession))) => {
-                            // Update profession in DB
-                            if let Err(e) = self
-                                .db_tables
-                                .units
-                                .update_unit_profession(unit_id, target_profession)
-                                .await
-                            {
-                                tracing::error!(
-                                    "Failed to update unit {} profession: {}",
-                                    unit_id,
-                                    e
-                                );
-                            } else {
-                                tracing::info!(
-                                    "Unit {} trained to {:?} (action {})",
-                                    unit_id,
-                                    target_profession,
-                                    action_id
-                                );
-
-                                // Regenerate avatar for new profession
-                                let unit = self.db_tables.units.load_unit(unit_id).await.ok();
-                                let new_avatar_url = if let Some(ref u) = unit {
-                                    let avatar_url = PortraitGenerator::generate_portrait_url(
-                                        &u.gender,
-                                        u.portrait_variant_id.as_deref().unwrap_or("02m"),
-                                        target_profession,
-                                    );
-                                    // Update avatar in DB
-                                    let _ = sqlx::query(
-                                        "UPDATE units.units SET avatar_url = $1 WHERE id = $2",
-                                    )
-                                    .bind(&avatar_url)
-                                    .bind(unit_id as i64)
-                                    .execute(&self.db_tables.pool)
-                                    .await;
-                                    Some(avatar_url)
-                                } else {
-                                    None
-                                };
-
-                                // Notify the player
-                                self.bridge_sender.send(
-                                    crate::networking::server::bridge::BridgeEvent::SendUnitProfessionChanged {
-                                        player_id: action_info.player_id,
-                                        unit_id,
-                                        new_profession: target_profession,
-                                        new_avatar_url,
-                                    },
-                                );
-                            }
-                        }
-                        Ok(None) => {
-                            tracing::error!("No train_unit data found for action {}", action_id);
-                        }
-                        Err(e) => {
-                            tracing::error!(
-                                "Failed to load train_unit data for action {}: {}",
-                                action_id,
-                                e
-                            );
-                        }
-                    }
                 }
 
                 // Si c'est une action MoveUnit, mettre à jour la position de l'unité
@@ -572,321 +506,6 @@ impl ActionProcessor {
                     }
                 }
 
-                // ================================================================
-                // HARVEST RESOURCE — Crée des items dans l'inventaire du Lord
-                // ================================================================
-                if action_info.action_type == ActionTypeEnum::HarvestResource {
-                    match self.db_tables.actions.load_harvest_data(action_id).await {
-                        Ok(Some((_player_id, resource_type))) => {
-                            // Read harvest yields from GameState cache
-                            let yields = self.game_state.harvest_yields_for(resource_type.to_id());
-
-                            if yields.is_empty() {
-                                tracing::error!(
-                                    "No harvest yields defined for resource type {:?} (action {})",
-                                    resource_type,
-                                    action_id
-                                );
-                            } else {
-                                match self.find_lord_unit_id(action_info.player_id).await {
-                                    Ok(Some(lord_unit_id)) => {
-                                        for hy in &yields {
-                                            let quality = (hy.quality_min + hy.quality_max) / 2.0;
-                                            let quantity = hy.base_quantity;
-
-                                            match self
-                                                .db_tables
-                                                .resources
-                                                .create_items_for_unit(
-                                                    lord_unit_id,
-                                                    hy.result_item_id,
-                                                    quantity,
-                                                    quality,
-                                                )
-                                                .await
-                                            {
-                                                Ok(created_ids) => {
-                                                    tracing::info!(
-                                                        "Harvest completed (action {}): created {} x item {} for unit {}",
-                                                        action_id,
-                                                        created_ids.len(),
-                                                        hy.result_item_id,
-                                                        lord_unit_id
-                                                    );
-
-                                                    let new_total = self
-                                                            .db_tables
-                                                            .resources
-                                                            .count_item_for_unit(
-                                                                lord_unit_id,
-                                                                hy.result_item_id,
-                                                            )
-                                                            .await
-                                                            .unwrap_or(quantity);
-                                                    self.bridge_sender.send(
-                                                        crate::networking::server::bridge::BridgeEvent::SendInventoryUpdate {
-                                                            player_id: action_info.player_id,
-                                                            unit_id: lord_unit_id,
-                                                            item_id: hy.result_item_id,
-                                                            quantity_delta: quantity,
-                                                            new_total,
-                                                        },
-                                                    );
-                                                }
-                                                Err(e) => {
-                                                    tracing::error!(
-                                                        "Failed to create harvest items for action {}: {}",
-                                                        action_id,
-                                                        e
-                                                    );
-                                                }
-                                            }
-                                        }
-                                    }
-                                    Ok(None) => {
-                                        tracing::error!(
-                                            "No lord found for player {} (action {})",
-                                            action_info.player_id,
-                                            action_id
-                                        );
-                                    }
-                                    Err(e) => {
-                                        tracing::error!(
-                                            "Failed to find lord for player {}: {}",
-                                            action_info.player_id,
-                                            e
-                                        );
-                                    }
-                                }
-                            }
-                        }
-                        Ok(None) => {
-                            tracing::error!("No harvest data for action {}", action_id);
-                        }
-                        Err(e) => {
-                            tracing::error!(
-                                "Failed to load harvest data for action {}: {}",
-                                action_id,
-                                e
-                            );
-                        }
-                    }
-                }
-
-                // ================================================================
-                // CRAFT RESOURCE — Consomme des ingrédients, crée le résultat
-                // ================================================================
-                if action_info.action_type == ActionTypeEnum::CraftResource {
-                    match self.db_tables.actions.load_craft_data(action_id).await {
-                        Ok(Some((_player_id, recipe_id_str, quantity))) => {
-                            // Charger la recette — par ID numérique ou par slug
-                            let recipe = match recipe_id_str.parse::<i32>() {
-                                Ok(numeric_id) => {
-                                    self.db_tables.resources.load_recipe(numeric_id).await
-                                }
-                                Err(_) => {
-                                    self.db_tables
-                                        .resources
-                                        .load_recipe_by_slug(&recipe_id_str)
-                                        .await
-                                }
-                            };
-                            match recipe {
-                                Ok(recipe) => {
-                                    match self.find_lord_unit_id(action_info.player_id).await {
-                                        Ok(Some(lord_unit_id)) => {
-                                            let skip_resources =
-                                                self.dev_config.skip_resource_check();
-
-                                            let mut ingredients_ok = true;
-                                            if !skip_resources {
-                                                for ingredient in &recipe.ingredients {
-                                                    let needed =
-                                                        ingredient.quantity * quantity as i32;
-                                                    let have = self
-                                                        .db_tables
-                                                        .resources
-                                                        .count_item_for_unit(
-                                                            lord_unit_id,
-                                                            ingredient.item_id,
-                                                        )
-                                                        .await
-                                                        .unwrap_or(0);
-
-                                                    if have < needed {
-                                                        tracing::error!(
-                                                            "Craft action {}: not enough item {} (need {}, have {})",
-                                                            action_id,
-                                                            ingredient.item_id,
-                                                            needed,
-                                                            have
-                                                        );
-                                                        ingredients_ok = false;
-                                                        break;
-                                                    }
-                                                }
-                                            }
-
-                                            if ingredients_ok {
-                                                if !skip_resources {
-                                                    for ingredient in &recipe.ingredients {
-                                                        let needed =
-                                                            ingredient.quantity * quantity as i32;
-                                                        if let Err(e) = self
-                                                            .db_tables
-                                                            .resources
-                                                            .consume_items(
-                                                                lord_unit_id,
-                                                                ingredient.item_id,
-                                                                needed,
-                                                            )
-                                                            .await
-                                                        {
-                                                            tracing::error!(
-                                                                "Failed to consume ingredient {} for action {}: {}",
-                                                                ingredient.item_id,
-                                                                action_id,
-                                                                e
-                                                            );
-                                                        } else {
-                                                            // Notify client that ingredient was consumed
-                                                            let remaining = self
-                                                                .db_tables
-                                                                .resources
-                                                                .count_item_for_unit(
-                                                                    lord_unit_id,
-                                                                    ingredient.item_id,
-                                                                )
-                                                                .await
-                                                                .unwrap_or(0);
-                                                            self.bridge_sender.send(
-                                                                crate::networking::server::bridge::BridgeEvent::SendInventoryUpdate {
-                                                                    player_id: action_info.player_id,
-                                                                    unit_id: lord_unit_id,
-                                                                    item_id: ingredient.item_id,
-                                                                    quantity_delta: -needed,
-                                                                    new_total: remaining,
-                                                                },
-                                                            );
-                                                        }
-                                                    }
-                                                }
-
-                                                let result_qty =
-                                                    recipe.result_quantity * quantity as i32;
-                                                let craft_quality = 0.8;
-                                                match self
-                                                    .db_tables
-                                                    .resources
-                                                    .create_items_for_unit(
-                                                        lord_unit_id,
-                                                        recipe.result_item_id,
-                                                        result_qty,
-                                                        craft_quality,
-                                                    )
-                                                    .await
-                                                {
-                                                    Ok(created_ids) => {
-                                                        tracing::info!(
-                                                            "Craft completed (action {}): {} x item {} for unit {}",
-                                                            action_id,
-                                                            created_ids.len(),
-                                                            recipe.result_item_id,
-                                                            lord_unit_id
-                                                        );
-
-                                                        let new_total = self
-                                                                    .db_tables
-                                                                    .resources
-                                                                    .count_item_for_unit(
-                                                                        lord_unit_id,
-                                                                        recipe.result_item_id,
-                                                                    )
-                                                                    .await
-                                                                    .unwrap_or(result_qty);
-                                                        self.bridge_sender.send(
-                                                            crate::networking::server::bridge::BridgeEvent::SendInventoryUpdate {
-                                                                player_id: action_info.player_id,
-                                                                unit_id: lord_unit_id,
-                                                                item_id: recipe.result_item_id,
-                                                                quantity_delta: result_qty,
-                                                                new_total,
-                                                            },
-                                                        );
-                                                    }
-                                                    Err(e) => {
-                                                        tracing::error!(
-                                                            "Failed to create craft result for action {}: {}",
-                                                            action_id,
-                                                            e
-                                                        );
-                                                    }
-                                                }
-                                            } else {
-                                                tracing::error!(
-                                                    "Craft action {} failed: missing ingredients",
-                                                    action_id
-                                                );
-                                            }
-                                        }
-                                        Ok(None) => {
-                                            tracing::error!(
-                                                "No lord found for player {} (craft action {})",
-                                                action_info.player_id,
-                                                action_id
-                                            );
-                                        }
-                                        Err(e) => {
-                                            tracing::error!("Failed to find lord for craft: {}", e);
-                                        }
-                                    }
-                                }
-                                Err(e) => {
-                                    tracing::error!(
-                                        "Failed to load recipe {} for action {}: {}",
-                                        recipe_id_str,
-                                        action_id,
-                                        e
-                                    );
-                                }
-                            }
-                        }
-                        Ok(None) => {
-                            tracing::error!("No craft data for action {}", action_id);
-                        }
-                        Err(e) => {
-                            tracing::error!(
-                                "Failed to load craft data for action {}: {}",
-                                action_id,
-                                e
-                            );
-                        }
-                    }
-                }
-
-                // Free units assigned to this action
-                match self.db_tables.units.clear_units_working_on(action_id).await {
-                    Ok(freed_unit_ids) => {
-                        for uid in &freed_unit_ids {
-                            self.bridge_sender.send(
-                                crate::networking::server::bridge::BridgeEvent::SendUnitWorkStatusUpdate {
-                                    player_id: action_info.player_id,
-                                    unit_id: *uid,
-                                    working_on_action_id: None,
-                                },
-                            );
-                        }
-                        tracing::info!(
-                            "Freed {} units from action {}",
-                            freed_unit_ids.len(),
-                            action_id
-                        );
-                    }
-                    Err(e) => {
-                        tracing::error!("Failed to free units from action {}: {}", action_id, e);
-                    }
-                }
-
                 // Envoyer notification au joueur qui a lancé l'action via lightyear bridge
                 self.bridge_sender.send(
                     crate::networking::server::bridge::BridgeEvent::SendActionStatus {
@@ -897,8 +516,8 @@ impl ActionProcessor {
                         status: ActionStatusEnum::Completed,
                         action_type: action_info.action_type,
                         completion_time: action_info.completion_time,
-                        action_name: None,
-                        unit_ids: vec![],
+                        action_name: action_info.name.clone(),
+                        unit_ids: action_info.unit_ids.clone(),
                     },
                 );
 
@@ -926,6 +545,16 @@ impl ActionProcessor {
 
         // Nettoyer les actions complétées du cache (optionnel)
         active_actions.retain(|_, action| action.status != ActionStatusEnum::Completed);
+        drop(active_actions);
+
+        for action_id in failed_works {
+            if let Err(e) = self.fail_action(action_id).await {
+                tracing::error!("Failed to end action {action_id}: {e}");
+            }
+        }
+        for info in finished_works {
+            self.repeat_work(&info).await;
+        }
     }
 
     /// Crée un bâtiment en construction pour une action BuildBuilding
@@ -2029,6 +1658,8 @@ impl ActionProcessor {
                 }
             }
 
+            self.free(action_info.player_id, &action_info.unit_ids).await;
+
             // Notifier le joueur via lightyear bridge
             self.bridge_sender.send(
                 crate::networking::server::bridge::BridgeEvent::SendActionStatus {
@@ -2051,11 +1682,13 @@ impl ActionProcessor {
             );
         }
 
+        active_actions.remove(&action_id);
+
         Ok(())
     }
 
     /// Trouve le Lord (unité principale) d'un joueur
-    async fn find_lord_unit_id(&self, player_id: u64) -> Result<Option<u64>, String> {
+    pub(crate) async fn find_lord_unit_id(&self, player_id: u64) -> Result<Option<u64>, String> {
         let row = sqlx::query_scalar::<_, i64>(
             "SELECT id FROM units.units WHERE player_id = $1 AND is_lord = TRUE LIMIT 1",
         )
@@ -2067,26 +1700,16 @@ impl ActionProcessor {
         Ok(row.map(|id| id as u64))
     }
 
-    /// Count active (Pending + InProgress) production actions on a cell.
-    pub async fn active_production_count_on_cell(&self, cell: &GridCell) -> usize {
-        let active_actions = self.active_actions.read().await;
-        active_actions
-            .values()
-            .filter(|a| {
-                a.cell == *cell
-                    && matches!(
-                        a.status,
-                        ActionStatusEnum::Pending | ActionStatusEnum::InProgress
-                    )
-                    && matches!(
-                        a.action_type,
-                        ActionTypeEnum::CraftResource
-                            | ActionTypeEnum::HarvestResource
-                            | ActionTypeEnum::TrainUnit
-                    )
-            })
-            .count()
+    /// The materials of a building, all of one kind or none.
+    async fn take_materials(&self, unit_id: u64, item_id: i32, quantity: i32) -> Result<(), String> {
+        let mut tx = self.db_tables.pool.begin().await.map_err(|e| e.to_string())?;
+        consume_items(&mut tx, unit_id, item_id, quantity)
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or("Not enough items")?;
+        tx.commit().await.map_err(|e| e.to_string())
     }
+
     /// Add an action from a lightyear RPC: insert in DB + add to in-memory cache.
     /// Equivalent to the `add_action_and_cache` helper in handlers.rs.
     pub async fn add_action_from_rpc(
@@ -2111,6 +1734,11 @@ impl ActionProcessor {
             start_time: action_data.base_data.start_time,
             duration_ms: action_data.base_data.duration_ms,
             completion_time,
+            name: None,
+            unit_ids: match &action_data.specific_data {
+                shared::SpecificAction::MoveUnit(a) => vec![a.unit_id],
+                _ => vec![],
+            },
         })
         .await;
 

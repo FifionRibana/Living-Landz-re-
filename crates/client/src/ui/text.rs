@@ -410,6 +410,8 @@ texts! {
     ActionSpeed => "Vitesse des actions",
     ActionSpeedNote => "Pour tout le serveur, sur les actions lancées ensuite. Le bouton « Token » d'une action la termine tout de suite.",
     Token => "Token",
+    Stop => "Arrêter",
+    StopWork => "Ce travail se répète tout seul jusqu'à un nouvel ordre",
     EndNow => "Terminer maintenant (débug)",
     Weather => "Météo",
     WeatherNote => "Le ciel seulement, et sur cet écran seulement : le serveur n'a pas encore de météo.",

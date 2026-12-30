@@ -66,6 +66,8 @@ pub enum ActionStatusEnum {
     Pending = 2,
     Completed = 3,
     Failed = 4,
+    /// Someone chose to stop it.
+    Cancelled = 5,
 }
 
 impl ActionStatusEnum {
@@ -79,6 +81,7 @@ impl ActionStatusEnum {
             2 => Some(Self::Pending),
             3 => Some(Self::Completed),
             4 => Some(Self::Failed),
+            5 => Some(Self::Cancelled),
             _ => None,
         }
     }
@@ -98,6 +101,11 @@ pub enum ActionTypeEnum {
 }
 
 impl ActionTypeEnum {
+    /// Crafting, harvesting, learning: these repeat by themselves until another order.
+    pub fn is_work(self) -> bool {
+        matches!(self, Self::CraftResource | Self::HarvestResource | Self::TrainUnit)
+    }
+
     pub fn to_id(self) -> i16 {
         self as i16
     }

@@ -12,4 +12,5 @@ pub mod networking;
 pub mod road;
 pub mod units;
 pub mod utils;
+pub mod work;
 pub mod world;

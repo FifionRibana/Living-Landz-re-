@@ -28,7 +28,7 @@ use shared::protocol::{
         DebugCreateOrganizationMsg, DebugDeleteOrganizationMsg, DebugSpawnUnitMsg,
         LordCreatedMsg, LordCreateErrorMsg,
         DestroyBuildingMsg, BuildingDestroyedMsg,
-        DebugTimeMsg, LiquidateOrganizationMsg, OrganizationLiquidatedMsg,
+        DebugTimeMsg, StopWorkMsg, LiquidateOrganizationMsg, OrganizationLiquidatedMsg,
     },
 };
 
@@ -111,6 +111,7 @@ impl Plugin for NetworkGamePlugin {
                     receive_destroy_building_messages,
                     receive_liquidate_organization_messages,
                     receive_debug_time_messages,
+                    receive_stop_work_messages,
                 ),
             );
     }
@@ -1177,6 +1178,21 @@ fn receive_destroy_building_messages(
             bridge.send_action(super::bridge::ActionRequest::DestroyBuilding {
                 player_id,
                 cell: msg.cell,
+            });
+        }
+    }
+}
+
+fn receive_stop_work_messages(
+    mut receivers: Query<(&mut MessageReceiver<StopWorkMsg>, &RemoteId)>,
+    bridge: Res<NetworkBridge>,
+) {
+    for (mut receiver, remote_id) in receivers.iter_mut() {
+        let player_id = remote_id.0.to_bits();
+        for msg in receiver.receive() {
+            bridge.send_action(super::bridge::ActionRequest::StopWork {
+                player_id,
+                action_id: msg.action_id,
             });
         }
     }

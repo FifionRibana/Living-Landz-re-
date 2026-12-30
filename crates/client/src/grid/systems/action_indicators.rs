@@ -120,7 +120,7 @@ fn spawn_action_indicator(
             Color::srgba_u8(80, 220, 80, 220), // green
             Color::srgba_u8(40, 40, 40, 160),
         ),
-        ActionStatusEnum::Failed => (
+        ActionStatusEnum::Failed | ActionStatusEnum::Cancelled => (
             Color::srgba_u8(220, 50, 50, 220), // red
             Color::srgba_u8(40, 40, 40, 160),
         ),
@@ -190,7 +190,7 @@ fn spawn_action_indicator(
 
     // Add status markers
     match status {
-        ActionStatusEnum::Pending | ActionStatusEnum::Failed => {
+        ActionStatusEnum::Pending | ActionStatusEnum::Failed | ActionStatusEnum::Cancelled => {
             entity.insert(PendingIndicator);
         }
         ActionStatusEnum::InProgress => {

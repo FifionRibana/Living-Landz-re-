@@ -388,6 +388,12 @@ pub struct BuildingDestroyedMsg {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct LiquidateOrganizationMsg;
 
+/// The player stops a work, which would otherwise repeat by itself.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct StopWorkMsg {
+    pub action_id: u64,
+}
+
 /// Client plays with the time of actions. The server listens in dev mode only.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub enum DebugTimeMsg {

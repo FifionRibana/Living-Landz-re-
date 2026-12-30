@@ -64,6 +64,8 @@ impl Person {
 pub struct Task {
     /// Its number, when it may be ended at once: dev mode only.
     pub token: Option<u64>,
+    /// Its number, when it repeats until the player stops it.
+    pub work: Option<u64>,
     pub name: String,
     pub icon: &'static str,
     /// In percent, so that a sheet is not drawn again for nothing.
@@ -161,6 +163,7 @@ impl Facts<'_> {
                 // Founding is not among the server's actions: it can't be ended.
                 token: (self.game.dev_mode && a.action_type != shared::ActionTypeEnum::FoundHamlet)
                     .then_some(a.action_id),
+                work: a.action_type.is_work().then_some(a.action_id),
                 name: a
                     .action_name
                     .clone()
