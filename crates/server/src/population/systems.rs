@@ -297,7 +297,7 @@ impl PopulationSystem {
         Err("No building with free slot in territory".to_string())
     }
 
-    /// Spawn a named unit (settler) in the organization
+    /// Spawn a named unit, a recruit without a trade, in the organization
     async fn spawn_named_unit(
         &self,
         org_id: u64,
@@ -307,7 +307,7 @@ impl PopulationSystem {
         building_type: BuildingTypeEnum,
     ) -> Result<shared::UnitData, String> {
         let (is_male, gender_str, profession) = {
-            let profession = ProfessionEnum::Settler;
+            let profession = ProfessionEnum::Unknown;
             use rand::Rng;
             let mut rng = rand::rng();
             let is_male: bool = rng.random_bool(0.5);
