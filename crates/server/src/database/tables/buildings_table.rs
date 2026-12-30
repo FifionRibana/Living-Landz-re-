@@ -356,6 +356,22 @@ impl BuildingsTable {
         Ok(())
     }
 
+    /// Whether people built something on a cell, finished or not. Trees do not count.
+    pub async fn is_built_on(&self, cell: shared::grid::GridCell) -> Result<bool, String> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (
+                SELECT 1 FROM buildings.buildings_base
+                WHERE cell_q = $1 AND cell_r = $2 AND category_id <> $3
+            )",
+        )
+        .bind(cell.q)
+        .bind(cell.r)
+        .bind(shared::BuildingCategoryEnum::Natural.to_id())
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|e| format!("Erreur DB: {e}"))
+    }
+
     /// Crée un nouveau bâtiment en construction
     pub async fn create_building(&self, building_data: &BuildingData) -> Result<(), String> {
         let mut tx = self
@@ -364,15 +380,16 @@ impl BuildingsTable {
             .await
             .map_err(|e| format!("Failed to begin transaction: {}", e))?;
 
-        // Remove any existing building on this cell (e.g., a tree being replaced)
+        // A tree makes way. Anything else stays, and the insert below fails.
         sqlx::query(
             r#"
             DELETE FROM buildings.buildings_base
-            WHERE cell_q = $1 AND cell_r = $2
+            WHERE cell_q = $1 AND cell_r = $2 AND category_id = $3
             "#,
         )
         .bind(building_data.base_data.cell.q)
         .bind(building_data.base_data.cell.r)
+        .bind(shared::BuildingCategoryEnum::Natural.to_id())
         .execute(&mut *tx)
         .await
         .map_err(|e| format!("Failed to clear cell for new building: {}", e))?;
