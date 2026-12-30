@@ -95,6 +95,14 @@ class TestLoadSeedData:
         wheel = {s.id for s in data.skills if s.family_id is not None}
         assert {r.required_skill_id for r in data.recipes} <= wheel
 
+    def test_needs(self) -> None:
+        data = load_seed_data(DATA_DIR)
+        assert sum(n.weight for n in data.needs) == 100
+        # Eleven kinds of food, three drinks, wood for heating, cloth and leather.
+        assert len(data.item_needs) == 17
+        food = next(n.id for n in data.needs if n.slug == "food")
+        assert all(bool(g.food_group) == (g.need_id == food) for g in data.item_needs)
+
     def test_translations_resolved_to_ids(self) -> None:
         data = load_seed_data(DATA_DIR)
         wood_fr = next(

@@ -16,7 +16,9 @@ from game_seed.loader import (
     BuildingTypeDef,
     HarvestYieldDef,
     ItemDef,
+    ItemNeed,
     LookupEntry,
+    NeedDef,
     ProfessionSkills,
     RecipeDef,
     SeedData,
@@ -144,6 +146,11 @@ class Seeder:
                     cur, data.building_types
                 )
                 report["resources.recipes"] = self._seed_recipes(cur, data.recipes)
+
+                report["units.needs"] = self._seed_needs(cur, data.needs)
+                report["resources.item_needs"] = self._seed_item_needs(
+                    cur, data.item_needs
+                )
 
                 # Relations
                 report["buildings.construction_costs"] = (
@@ -375,6 +382,33 @@ class Seeder:
                 (t.main_skill_id, t.second_skill_id, t.profession_id),
             )
         return {"upserted": len(trades)}
+
+    def _seed_needs(
+        self, cur: psycopg.Cursor[Any], needs: list[NeedDef]
+    ) -> TableStats:
+        for n in needs:
+            cur.execute(
+                "INSERT INTO units.needs (id, slug, name, weight, expected_from) "
+                "VALUES (%s, %s, %s, %s, %s) ON CONFLICT (id) DO UPDATE SET "
+                "slug = EXCLUDED.slug, name = EXCLUDED.name, "
+                "weight = EXCLUDED.weight, expected_from = EXCLUDED.expected_from",
+                (n.id, n.slug, n.name, n.weight, n.expected_from),
+            )
+        return {"upserted": len(needs)}
+
+    def _seed_item_needs(
+        self, cur: psycopg.Cursor[Any], rows: list[ItemNeed]
+    ) -> TableStats:
+        if not rows:
+            return {}
+        # Nothing refers to these rows.
+        cur.execute("DELETE FROM resources.item_needs")
+        cur.executemany(
+            "INSERT INTO resources.item_needs (item_id, need_id, amount, food_group) "
+            "VALUES (%s, %s, %s, %s)",
+            [(r.item_id, r.need_id, r.amount, r.food_group) for r in rows],
+        )
+        return {"upserted": len(rows)}
 
     # ── Trees ────────────────────────────────────────────────
 

@@ -19,4 +19,21 @@ ALTER TABLE actions.harvest_resource_actions
     ADD CONSTRAINT harvest_resource_actions_resource_type_id_fkey
         FOREIGN KEY (resource_type_id) REFERENCES resources.resource_specific_types(id) NOT VALID;
 
+-- ---------- Needs ----------
+CREATE TABLE units.needs (
+    id            smallint PRIMARY KEY,
+    slug          varchar(64) NOT NULL UNIQUE,
+    name          varchar NOT NULL,
+    weight        smallint NOT NULL CHECK (weight > 0),
+    expected_from smallint NOT NULL     -- rank of the domain: 0 hamlet, 1 village, 2 town...
+);
+
+CREATE TABLE resources.item_needs (     -- what an item brings
+    item_id    integer  NOT NULL REFERENCES resources.items(id),
+    need_id    smallint NOT NULL REFERENCES units.needs(id),
+    amount     double precision NOT NULL CHECK (amount > 0),
+    food_group varchar(16) NOT NULL DEFAULT '',
+    PRIMARY KEY (item_id, need_id)
+);
+
 COMMIT;

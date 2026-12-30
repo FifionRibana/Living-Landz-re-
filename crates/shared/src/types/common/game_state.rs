@@ -2,7 +2,7 @@ use bevy::prelude::*;
 use sqlx::{PgPool, Row};
 use std::collections::HashMap;
 
-use crate::people::{Catalogue, Link, Skill, Stat, Trade};
+use crate::people::{Catalogue, Good, Link, Need, NeedRule, Skill, Stat, Trade};
 use crate::{
     BuildingCategory, BuildingSpecificType, BuildingType, ConstructionCost, HarvestYield,
     ItemDefinition, Recipe, RecipeIngredient, ResourceCategory, ResourceSpecificType, ResourceType,
@@ -167,6 +167,32 @@ impl GameState {
                 .filter_map(|(a, b, strength)| Some((a, b, Link::from_slug(&strength)?))),
             trades.into_iter().map(|(id, main, second)| (id, Trade { main, second })),
         );
+
+        // --- Needs, and what fills them ---
+        let needs: Vec<(i16, String, i16, i16)> =
+            sqlx::query_as("SELECT id, slug, weight, expected_from FROM units.needs ORDER BY id")
+                .fetch_all(&self.pool)
+                .await?;
+        self.people.needs = needs
+            .into_iter()
+            .filter_map(|(id, slug, weight, expected_from)| {
+                let need = Need::from_slug(&slug)?;
+                Some(NeedRule { id, need, weight: weight.into(), expected_from })
+            })
+            .collect();
+        let goods: Vec<(i32, String, f64, String)> = sqlx::query_as(
+            "SELECT g.item_id, n.slug, g.amount, g.food_group
+             FROM resources.item_needs g JOIN units.needs n ON n.id = g.need_id
+             ORDER BY g.item_id, n.id",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        self.people.goods = goods
+            .into_iter()
+            .filter_map(|(item, need, parts, group)| {
+                Some(Good { item, need: Need::from_slug(&need)?, parts, group })
+            })
+            .collect();
 
         // --- Item definitions ---
         let item_rows = sqlx::query(

@@ -61,6 +61,14 @@ def validate_seed_data(data: SeedData) -> list[str]:
         if link.skill_a == link.skill_b:
             errors.append(f"Skill {link.skill_a} is linked to itself")
 
+    _check_duplicates(errors, "needs", [n.id for n in data.needs])
+    _check_duplicates(
+        errors, "item_needs", [(g.item_id, g.need_id) for g in data.item_needs]
+    )
+    for good in data.item_needs:
+        if good.amount <= 0:
+            errors.append(f"Item {good.item_id}: amount={good.amount} for a need")
+
     _check_duplicates(errors, "tree_types", [t.id for t in data.tree_types])
     _check_duplicates(errors, "tree_types (slugs)", [t.slug for t in data.tree_types])
     _check_duplicates(errors, "tree_types (names)", [t.name for t in data.tree_types])
