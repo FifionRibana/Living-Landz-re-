@@ -17,7 +17,7 @@ use bevy::sprite_render::Material2dPlugin;
 use hexx::HexLayout;
 use shared::constants::CHUNK_SIZE;
 use shared::grid::{GridCell, GridConfig};
-use shared::TerrainChunkId;
+use shared::{StreetData, TerrainChunkId};
 
 use crate::networking::client::game_client::world_name;
 use crate::rendering::cliff::is_steep;
@@ -28,7 +28,7 @@ use crate::states::AppState;
 use crate::ui::debug::layer_state::{DebugLayer, DebugLayerVisibility};
 use atlas::HouseAtlas;
 use fold::{Fold, House, shadows};
-use layout::{Rect, to_ground, to_world};
+use layout::{Rect, Street, to_ground, to_world};
 use material::{HouseMaterial, ShadowMaterial};
 
 /// Chunks built in one frame, at most: a full one takes about 10 ms.
@@ -71,7 +71,8 @@ type Dwelling = (GridCell, u64, i16);
 #[derive(Component)]
 pub struct HouseChunk {
     id: TerrainChunkId,
-    built_from: Vec<Dwelling>,
+    dwellings: Vec<Dwelling>,
+    streets: Vec<StreetData>,
 }
 
 /// The ground under the houses, by chunk: no tree grows there.
@@ -96,7 +97,7 @@ impl BuiltGround {
     }
 }
 
-/// Rebuilds the houses of the chunks whose dwellings changed.
+/// Rebuilds the houses of the chunks whose dwellings or streets changed.
 #[allow(clippy::too_many_arguments)]
 fn build_chunks(
     mut commands: Commands,
@@ -129,7 +130,7 @@ fn build_chunks(
 
     let mut changed: HashSet<TerrainChunkId> = HashSet::new();
     for (entity, chunk) in &chunks {
-        if wanted.get(&chunk.id) == Some(&chunk.built_from) {
+        if wanted.get(&chunk.id) == Some(&chunk.dwellings) && cache.streets_for_chunk(&chunk.id) == chunk.streets {
             wanted.remove(&chunk.id);
         } else if !wanted.contains_key(&chunk.id) {
             commands.entity(entity).despawn();
@@ -152,9 +153,10 @@ fn build_chunks(
     for (id, dwellings) in wanted.into_iter().take(PER_FRAME) {
         let Some(terrain) = cache.get_terrain(&world_name(), &id) else { continue };
         let started = std::time::Instant::now();
+        let streets = cache.streets_for_chunk(&id).to_vec();
         let origin = Vec2::new(id.x as f32, id.y as f32) * CHUNK_SIZE;
         let steep = |p| cache.get_terrain_global().is_some_and(|map| is_steep(map, p));
-        let (houses, built) = chunk_houses(&grid.layout, origin, &dwellings, |p| !in_water(terrain, p) && !steep(p));
+        let (houses, built) = chunk_houses(&grid.layout, origin, &dwellings, &streets, |p| !in_water(terrain, p) && !steep(p));
 
         let mut fold = Fold::default();
         houses.iter().for_each(|house| fold.house(house));
@@ -168,7 +170,7 @@ fn build_chunks(
         commands
             .spawn((
                 Name::new(format!("Houses_{}_{}", id.x, id.y)),
-                HouseChunk { id, built_from: dwellings },
+                HouseChunk { id, dwellings, streets },
                 Mesh2d(meshes.add(fold.into_mesh())),
                 MeshMaterial2d(house_material.clone()),
                 Transform::from_translation(origin.extend(0.0)),
@@ -207,14 +209,16 @@ fn chunk_houses(
     layout: &HexLayout,
     origin: Vec2,
     dwellings: &[Dwelling],
+    streets: &[StreetData],
     buildable: impl Fn(Vec2) -> bool,
 ) -> (Vec<House>, Vec<(Vec2, Rect)>) {
+    let streets: Vec<Street> = streets.iter().map(|street| Street::new(layout, street)).collect();
     let (mut houses, mut built) = (Vec::new(), Vec::new());
     for (cell, id, building_type) in dwellings {
         let Some(level) = level(*building_type) else { continue };
         let center = layout.hex_to_world_pos(cell.to_hex());
         let offset = to_ground(center - origin);
-        for house in layout::houses(layout, cell.to_hex(), level, *id as i64, |plot| {
+        for house in layout::houses(layout, &streets, cell.to_hex(), level, *id as i64, |plot| {
             plot.corners(0.0).iter().all(|p| buildable(center + to_world(*p)))
         }) {
             built.push((center, house.foot()));
