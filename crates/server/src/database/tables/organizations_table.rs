@@ -61,7 +61,7 @@ impl OrganizationsTable {
             r#"
             SELECT id, name, organization_type_id, parent_organization_id,
                    headquarters_cell_q, headquarters_cell_r,
-                   total_area_km2, treasury_gold, leader_unit_id, emblem_url, population,
+                   total_area_km2::float8 AS total_area_km2, treasury_gold, leader_unit_id, emblem_url, population,
                    EXTRACT(EPOCH FROM created_at)::BIGINT as created_at,
                    EXTRACT(EPOCH FROM updated_at)::BIGINT as updated_at
             FROM organizations.organizations

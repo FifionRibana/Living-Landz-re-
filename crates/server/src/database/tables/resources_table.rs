@@ -23,8 +23,8 @@ impl ResourcesTable {
         let row = sqlx::query(
             r#"
             SELECT i.id, i.name, i.item_type_id, i.category_id,
-                   i.weight_kg, i.volume_liters, i.base_price,
-                   i.is_perishable, i.base_decay_rate_per_day,
+                   i.weight_kg::float8 AS weight_kg, i.volume_liters::float8 AS volume_liters, i.base_price,
+                   i.is_perishable, i.base_decay_rate_per_day::float8 AS base_decay_rate_per_day,
                    i.is_equipable, i.equipment_slot_id,
                    i.is_craftable, i.description, i.image_url
             FROM resources.items i
@@ -155,7 +155,7 @@ impl ResourcesTable {
     pub async fn load_item_instance(&self, instance_id: u64) -> Result<ItemInstance, String> {
         let row = sqlx::query(
             r#"
-            SELECT id, item_id, quality, current_decay, last_decay_update,
+            SELECT id, item_id, quality::float8 AS quality, current_decay::float8 AS current_decay, last_decay_update,
                    owner_unit_id, world_cell_q, world_cell_r, world_chunk_x, world_chunk_y,
                    created_at
             FROM resources.item_instances
@@ -412,10 +412,10 @@ impl ResourcesTable {
     pub async fn load_items_for_unit(&self, unit_id: u64) -> Result<Vec<FullItemData>, String> {
         let rows = sqlx::query(
             r#"
-            SELECT ii.id as instance_id, ii.item_id, ii.quality, ii.current_decay,
+            SELECT ii.id as instance_id, ii.item_id, ii.quality::float8 AS quality, ii.current_decay::float8 AS current_decay,
                    ii.last_decay_update, ii.created_at,
-                   i.name, i.item_type_id, i.category_id, i.weight_kg, i.volume_liters,
-                   i.base_price, i.is_perishable, i.base_decay_rate_per_day,
+                   i.name, i.item_type_id, i.category_id, i.weight_kg::float8 AS weight_kg, i.volume_liters::float8 AS volume_liters,
+                   i.base_price, i.is_perishable, i.base_decay_rate_per_day::float8 AS base_decay_rate_per_day,
                    i.is_equipable, i.equipment_slot_id, i.is_craftable, i.description, i.image_url
             FROM resources.item_instances ii
             JOIN resources.items i ON i.id = ii.item_id
