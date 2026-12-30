@@ -291,11 +291,8 @@ fn poll_auth_task(
     mut commands: Commands,
     mut auth_task: ResMut<AuthTask>,
     mut connection: ResMut<ConnectionStatus>,
+    left: Query<Entity, With<Client>>,
 ) {
-    if auth_task.completed {
-        return;
-    }
-
     let Some(ref task) = auth_task.task else {
         return;
     };
@@ -318,6 +315,11 @@ fn poll_auth_task(
                 .parse()
                 .unwrap();
 
+            // The connection of the account that just left.
+            for client in &left {
+                commands.entity(client).despawn();
+            }
+
             let client = commands
                 .spawn((
                     Client::default(),
@@ -335,7 +337,6 @@ fn poll_auth_task(
                 .id();
             commands.trigger(Connect { entity: client });
 
-            auth_task.completed = true;
             info!(
                 "🔌 Lightyear connecting with ConnectToken for player_id={}",
                 player_id

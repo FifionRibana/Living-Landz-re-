@@ -43,10 +43,13 @@ impl Plugin for ClientStatePlugin {
     }
 }
 
-fn init_world_resources(mut commands: Commands) {
+fn init_world_resources(mut commands: Commands, player: Res<resources::PlayerInfo>) {
+    // The lord is known before the chunk they stand on.
+    let mut units = resources::UnitsDataCache::default();
+    units.insert_units(player.lord.iter().cloned().collect());
     commands.insert_resource(resources::WorldCache::default());
     commands.insert_resource(resources::UnitsCache::default());
-    commands.insert_resource(resources::UnitsDataCache::default());
+    commands.insert_resource(units);
     commands.insert_resource(resources::ActionTracker::default());
     commands.insert_resource(resources::CurrentOrganization::default());
     commands.insert_resource(resources::InventoryCache::default());

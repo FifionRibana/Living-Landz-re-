@@ -13,6 +13,4 @@ pub struct AuthResult {
 #[derive(Resource, Default)]
 pub struct AuthTask {
     pub task: Option<Task<Result<AuthResult, String>>>,
-    /// Set to true when auth succeeded and lightyear connection was initiated.
-    pub completed: bool,
 }
