@@ -202,6 +202,15 @@ impl Facts<'_> {
             .into()
     }
 
+    /// The species of the forest, the main one first.
+    pub fn trees(&self, cell: &GridCell) -> Option<String> {
+        if self.world.get_building(cell).is_some() {
+            return None;
+        }
+        let forest = self.world.get_cell(cell)?.forest.filter(|forest| forest.density > 0.0)?;
+        text::list(forest.species.iter().filter_map(|id| self.game.tree_name(*id, FRENCH)))
+    }
+
     /// What people built there.
     pub fn building(&self, cell: &GridCell) -> Option<BuildingTypeEnum> {
         self.world.get_building(cell).and_then(|b| b.to_building_type())

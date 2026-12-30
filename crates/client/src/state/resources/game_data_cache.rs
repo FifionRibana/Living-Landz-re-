@@ -69,6 +69,11 @@ impl GameDataCache {
             })
     }
 
+    /// Translated name for a species of tree.
+    pub fn tree_name(&self, id: i16, lang_id: i16) -> Option<String> {
+        self.get_translation("tree_type", id as i32, "name", lang_id)
+    }
+
     /// Translated name for a building type.
     pub fn building_type_name(&self, bt_id: i32, lang_id: i16) -> String {
         self.get_translation("building_type", bt_id, "name", lang_id)
