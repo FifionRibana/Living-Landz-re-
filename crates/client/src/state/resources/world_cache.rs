@@ -689,6 +689,10 @@ impl WorldCache {
         self.buildings.dirty
     }
 
+    pub fn mark_buildings_dirty(&mut self) {
+        self.buildings.dirty = true;
+    }
+
     pub fn clear_buildings_dirty(&mut self) {
         self.buildings.dirty = false;
     }

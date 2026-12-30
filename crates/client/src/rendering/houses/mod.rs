@@ -23,6 +23,7 @@ use crate::networking::client::game_client::world_name;
 use crate::rendering::cliff::is_steep;
 use crate::rendering::terrain::components::TreeChunkMesh;
 use crate::rendering::terrain::systems::{biome_at, in_water, spawn_trees};
+use crate::rendering::weather::Weather;
 use crate::state::resources::WorldCache;
 use crate::states::AppState;
 use crate::ui::debug::layer_state::{DebugLayer, DebugLayerVisibility};
@@ -73,6 +74,7 @@ pub struct HouseChunk {
     id: TerrainChunkId,
     dwellings: Vec<Dwelling>,
     streets: Vec<StreetData>,
+    snow: bool,
 }
 
 /// The ground under the houses, by chunk: no tree grows there.
@@ -108,11 +110,18 @@ fn build_chunks(
     mut house_materials: ResMut<Assets<HouseMaterial>>,
     mut shadow_materials: ResMut<Assets<ShadowMaterial>>,
     mut ground: ResMut<BuiltGround>,
+    weather: Res<Weather>,
+    mut snowed: Local<bool>,
     chunks: Query<(Entity, &HouseChunk)>,
     trees: Query<(Entity, &TreeChunkMesh)>,
     mut materials: Local<Option<(Handle<HouseMaterial>, Handle<ShadowMaterial>)>>,
 ) {
     let Some(cache) = cache.as_mut().map(|c| c.bypass_change_detection()) else { return };
+    let snow = weather.snows();
+    if *snowed != snow {
+        *snowed = snow;
+        cache.mark_buildings_dirty();
+    }
     if !cache.is_buildings_dirty() {
         return;
     }
@@ -130,7 +139,10 @@ fn build_chunks(
 
     let mut changed: HashSet<TerrainChunkId> = HashSet::new();
     for (entity, chunk) in &chunks {
-        if wanted.get(&chunk.id) == Some(&chunk.dwellings) && cache.streets_for_chunk(&chunk.id) == chunk.streets {
+        if wanted.get(&chunk.id) == Some(&chunk.dwellings)
+            && cache.streets_for_chunk(&chunk.id) == chunk.streets
+            && chunk.snow == snow
+        {
             wanted.remove(&chunk.id);
         } else if !wanted.contains_key(&chunk.id) {
             commands.entity(entity).despawn();
@@ -159,6 +171,7 @@ fn build_chunks(
         let (mut houses, built) = chunk_houses(&grid.layout, origin, &dwellings, &streets, |p| !in_water(terrain, p) && !steep(p));
 
         for house in &mut houses {
+            house.snow = snow;
             house.ground = biome_at(cache, origin + to_world(house.center));
         }
         let mut fold = Fold::default();
@@ -173,7 +186,7 @@ fn build_chunks(
         commands
             .spawn((
                 Name::new(format!("Houses_{}_{}", id.x, id.y)),
-                HouseChunk { id, dwellings, streets },
+                HouseChunk { id, dwellings, streets, snow },
                 Mesh2d(meshes.add(fold.into_mesh())),
                 MeshMaterial2d(house_material.clone()),
                 Transform::from_translation(origin.extend(0.0)),
@@ -184,8 +197,10 @@ fn build_chunks(
                 MeshMaterial2d(shadow_material.clone()),
                 Transform::from_xyz(0.0, 0.0, -300.0),
             ));
-        ground.0.insert(id, built);
-        changed.insert(id);
+        if ground.0.get(&id) != Some(&built) {
+            ground.0.insert(id, built);
+            changed.insert(id);
+        }
         info!(
             "Houses of chunk ({},{}): {} houses, {triangles} triangles in {:.1} ms",
             id.x,
