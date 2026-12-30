@@ -721,6 +721,7 @@ fn settings_screen(p: &mut ChildSpawnerCommands, kit: &mut Kit) {
         values: false,
         tint: 2,
         speed: Some(10),
+        sky: [6, 0, 0],
     }
     .draw(p, kit);
 }

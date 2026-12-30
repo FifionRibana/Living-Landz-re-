@@ -88,7 +88,7 @@ impl Plugin for ScreensPlugin {
                         book::update,
                         book::update_search,
                         messages::update,
-                        (settings::dye, settings::follow_speed, settings::update).chain(),
+                        (settings::dye, settings::follow_weather, settings::follow_speed, settings::update).chain(),
                     ),
                     orders::ask_stock,
                 )
@@ -176,6 +176,10 @@ pub enum Group {
     Region,
     Event,
     Tint,
+    /// Debug: the weather, how strong, and day or night.
+    Weather,
+    WeatherStrength,
+    Night,
 }
 
 /// Where a click leads. Nothing here reaches the server.
