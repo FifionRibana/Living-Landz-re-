@@ -4,6 +4,8 @@
 mod atlas;
 mod layout;
 mod material;
+#[cfg(feature = "showcase")]
+pub mod showcase;
 
 use std::collections::HashMap;
 use std::f32::consts::TAU;
