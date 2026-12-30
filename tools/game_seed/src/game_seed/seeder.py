@@ -12,6 +12,7 @@ from typing import Any
 import psycopg
 
 from game_seed.loader import (
+    BiomeTreeWeight,
     BuildingTypeDef,
     HarvestYieldDef,
     ItemDef,
@@ -19,6 +20,7 @@ from game_seed.loader import (
     RecipeDef,
     SeedData,
     TranslationEntry,
+    TreeTypeDef,
 )
 
 logger = logging.getLogger(__name__)
@@ -80,8 +82,11 @@ class Seeder:
                 report["terrain.biome_types"] = self._seed_id_name(
                     cur, "terrain.biome_types", data.biome_types
                 )
-                report["buildings.tree_types"] = self._seed_id_name(
-                    cur, "buildings.tree_types", data.tree_types
+                report["buildings.tree_types"] = self._seed_tree_types(
+                    cur, data.tree_types
+                )
+                report["buildings.biome_tree_weights"] = (
+                    self._seed_biome_tree_weights(cur, data.biome_tree_weights)
                 )
                 report["actions.action_specific_types"] = self._seed_id_name(
                     cur, "actions.action_specific_types", data.action_specific_types
@@ -338,6 +343,50 @@ class Seeder:
             )
         archived = self._archive_missing(cur, "units.skills", "id", seed_ids)
         return {"upserted": len(entries), "archived": archived}
+
+    # ── Trees ────────────────────────────────────────────────
+
+    def _seed_tree_types(
+        self, cur: psycopg.Cursor[Any], trees: list[TreeTypeDef]
+    ) -> TableStats:
+        if not trees:
+            return {}
+        for t in trees:
+            cur.execute(
+                "INSERT INTO buildings.tree_types "
+                "(id, slug, name, height_m, evergreen, wild, orchard, "
+                "temp_min_c, temp_max_c, water, archived) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,FALSE) "
+                "ON CONFLICT (id) DO UPDATE SET "
+                "slug=EXCLUDED.slug, name=EXCLUDED.name, "
+                "height_m=EXCLUDED.height_m, evergreen=EXCLUDED.evergreen, "
+                "wild=EXCLUDED.wild, orchard=EXCLUDED.orchard, "
+                "temp_min_c=EXCLUDED.temp_min_c, "
+                "temp_max_c=EXCLUDED.temp_max_c, "
+                "water=EXCLUDED.water, archived=FALSE",
+                (
+                    t.id, t.slug, t.name, t.height_m, t.evergreen, t.wild,
+                    t.orchard, t.temp_min_c, t.temp_max_c, t.water,
+                ),
+            )
+        archived = self._archive_missing(
+            cur, "buildings.tree_types", "id", {t.id for t in trees}
+        )
+        return {"upserted": len(trees), "archived": archived}
+
+    def _seed_biome_tree_weights(
+        self, cur: psycopg.Cursor[Any], weights: list[BiomeTreeWeight]
+    ) -> TableStats:
+        if not weights:
+            return {}
+        # Nothing refers to these rows.
+        cur.execute("DELETE FROM buildings.biome_tree_weights")
+        cur.executemany(
+            "INSERT INTO buildings.biome_tree_weights "
+            "(biome_id, tree_type_id, weight) VALUES (%s,%s,%s)",
+            [(w.biome_id, w.tree_type_id, w.weight) for w in weights],
+        )
+        return {"upserted": len(weights)}
 
     # ── Items ────────────────────────────────────────────────
 

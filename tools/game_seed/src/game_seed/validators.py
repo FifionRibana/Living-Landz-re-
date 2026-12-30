@@ -6,6 +6,7 @@ consistent across all entities.
 """
 
 import logging
+from collections.abc import Hashable, Sequence
 
 from game_seed.loader import SeedData
 
@@ -42,6 +43,31 @@ def validate_seed_data(data: SeedData) -> list[str]:
         errors, "building_types (slugs)", [b.slug for b in data.building_types]
     )
     _check_duplicates(errors, "harvest_yields", [h.id for h in data.harvest_yields])
+
+    _check_duplicates(errors, "tree_types", [t.id for t in data.tree_types])
+    _check_duplicates(errors, "tree_types (slugs)", [t.slug for t in data.tree_types])
+    _check_duplicates(errors, "tree_types (names)", [t.name for t in data.tree_types])
+    _check_duplicates(
+        errors,
+        "biome_tree_weights",
+        [(w.biome_id, w.tree_type_id) for w in data.biome_tree_weights],
+    )
+
+    # Trees
+    for tree in data.tree_types:
+        if tree.water not in ("any", "likes", "bank", "coast"):
+            errors.append(f"Tree '{tree.slug}': water={tree.water!r} unknown")
+        if tree.temp_min_c >= tree.temp_max_c:
+            errors.append(f"Tree '{tree.slug}': temp_min_c is not below temp_max_c")
+        if tree.height_m <= 0:
+            errors.append(f"Tree '{tree.slug}': height_m={tree.height_m}")
+    wild_ids = {t.id for t in data.tree_types if t.wild}
+    weighted_ids = {w.tree_type_id for w in data.biome_tree_weights}
+    for tree_id in sorted(wild_ids ^ weighted_ids):
+        errors.append(f"Tree id={tree_id}: wild without a biome, or in one but not wild")
+    for w in data.biome_tree_weights:
+        if w.weight <= 0:
+            errors.append(f"Tree id={w.tree_type_id}: weight={w.weight}")
 
     # Items
     for item in data.items:
@@ -147,6 +173,7 @@ def validate_seed_data(data: SeedData) -> list[str]:
         "building_type": building_type_ids,
         "profession": profession_ids,
         "skill": skill_ids,
+        "tree_type": {t.id for t in data.tree_types},
     }
     for t in data.translations:
         id_set = entity_id_sets.get(t.entity_type)
@@ -165,9 +192,9 @@ def validate_seed_data(data: SeedData) -> list[str]:
 
 
 def _check_duplicates(
-    errors: list[str], name: str, values: list[int | str]
+    errors: list[str], name: str, values: Sequence[Hashable]
 ) -> None:
-    seen: set[int | str] = set()
+    seen: set[Hashable] = set()
     for val in values:
         if val in seen:
             errors.append(f"Duplicate {val!r} in {name}")

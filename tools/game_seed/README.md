@@ -48,6 +48,8 @@ psql -f migration_seed_tables.sql $DATABASE_URL
 
 Or copy the file into `migrations/` with a proper timestamp prefix.
 
+`trees.json` needs `migrations/20261230_tree_species.sql`, to run before the seed.
+
 ## Data files
 
 | File | Tables seeded |
@@ -57,6 +59,7 @@ Or copy the file into `migrations/` with a proper timestamp prefix.
 | `recipes.json` | resources.recipes, resources.recipe_ingredients |
 | `buildings.json` | buildings.building_types, buildings.construction_costs |
 | `harvest.json` | resources.harvest_yields |
+| `trees.json` | buildings.tree_types, buildings.biome_tree_weights, and the names of the species in game.translations |
 | `translations.json` | game.translations |
 
 All files are optional — if missing, that domain is skipped.

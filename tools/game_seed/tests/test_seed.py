@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from game_seed.loader import (
+    BiomeTreeWeight,
     RecipeDef,
     RecipeIngredient,
     load_seed_data,
@@ -129,3 +130,38 @@ class TestValidation:
         data.items.append(data.items[0])
         errors = validate_seed_data(data)
         assert any("Duplicate" in e for e in errors)
+
+    def test_detects_a_fruit_tree_growing_wild(self) -> None:
+        data = load_seed_data(DATA_DIR)
+        data.biome_tree_weights.append(BiomeTreeWeight(5, 101, 1.0))
+        errors = validate_seed_data(data)
+        assert any("id=101" in e for e in errors)
+
+
+class TestTrees:
+    def test_species(self) -> None:
+        trees = load_seed_data(DATA_DIR).tree_types
+        assert len(trees) == 58
+        # The first three are older than this file.
+        assert [(t.id, t.slug) for t in trees[:3]] == [
+            (1, "cedar"),
+            (2, "larch"),
+            (3, "oak"),
+        ]
+
+    def test_names_are_translated(self) -> None:
+        names = {
+            (t.entity_id, t.language_id): t.value
+            for t in load_seed_data(DATA_DIR).translations
+            if t.entity_type == "tree_type"
+        }
+        assert len(names) == 2 * 58
+        assert names[(1, 1)] == "Cèdre"
+        assert names[(1, 2)] == "Cedar"
+
+    def test_temperate_forest_has_its_trees(self) -> None:
+        # Ymir's temperate forest is TropicalDeciduousForest (8) in the game: each species
+        # of TemperateRainForest (9) must grow there too.
+        weights = load_seed_data(DATA_DIR).biome_tree_weights
+        grows = {b: {w.tree_type_id for w in weights if w.biome_id == b} for b in (8, 9)}
+        assert grows[9] <= grows[8]

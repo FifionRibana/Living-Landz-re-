@@ -757,20 +757,6 @@
    "name": "River"
   }
  ],
- "tree_types": [
-  {
-   "id": 1,
-   "name": "Cedar"
-  },
-  {
-   "id": 2,
-   "name": "Larch"
-  },
-  {
-   "id": 3,
-   "name": "Oak"
-  }
- ],
  "action_specific_types": [
   {
    "id": 1,
