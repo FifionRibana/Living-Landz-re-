@@ -28,7 +28,7 @@ use crate::states::AppState;
 use crate::ui::debug::layer_state::{DebugLayer, DebugLayerVisibility};
 use atlas::HouseAtlas;
 use fold::{Fold, House, shadows};
-use layout::{Rect, Street, to_ground, to_world};
+use layout::{Look, Rect, Street, to_ground, to_world};
 use material::{HouseMaterial, ShadowMaterial};
 
 /// Chunks built in one frame, at most: a full one takes about 10 ms.
@@ -218,7 +218,7 @@ fn chunk_houses(
         let Some(level) = level(*building_type) else { continue };
         let center = layout.hex_to_world_pos(cell.to_hex());
         let offset = to_ground(center - origin);
-        for house in layout::houses(layout, &streets, cell.to_hex(), level, *id as i64, |plot| {
+        for house in layout::houses(layout, &streets, cell.to_hex(), level, Look::of(*id, level), |plot| {
             plot.corners(0.0).iter().all(|p| buildable(center + to_world(*p)))
         }) {
             built.push((center, house.foot()));

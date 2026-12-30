@@ -309,27 +309,38 @@ fn area(rect: &Rect) -> f32 {
     4.0 * rect.half.x * rect.half.y
 }
 
-/// What a cell is built of, until the server knows: the only place to change then.
-fn materials(level: usize) -> (Wall, Roof) {
-    match level {
-        ..=3 => (Wall::Wood, Roof::Thatch),
-        4..=6 => (Wall::HalfTimber, Roof::Tile),
-        7..=9 => (Wall::Sandstone, Roof::Tile),
-        _ => (Wall::Limestone, Roof::Slate),
+/// What a cell is built of, and the draw of its houses.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Look {
+    pub wall: Wall,
+    pub roof: Roof,
+    pub seed: i64,
+}
+
+impl Look {
+    /// The server knows neither the materials nor the seed yet. Once it does, this is the only
+    /// place to change.
+    pub fn of(building: u64, level: usize) -> Self {
+        let (wall, roof) = match level {
+            ..=3 => (Wall::Wood, Roof::Thatch),
+            4..=6 => (Wall::HalfTimber, Roof::Tile),
+            7..=9 => (Wall::Sandstone, Roof::Tile),
+            _ => (Wall::Limestone, Roof::Slate),
+        };
+        Look { wall, roof, seed: building as i64 }
     }
 }
 
-/// The houses of a cell of level 1 to 12. `streets` are at least those that come near it, `seed` is the building's, `buildable` gets
-/// rectangles from the centre of the cell.
+/// The houses of a cell of level 1 to 12. `streets` are at least those that come near it,
+/// `buildable` gets rectangles from the centre of the cell.
 pub fn houses(
     layout: &HexLayout,
     streets: &[Street],
     cell: Hex,
     level: usize,
-    seed: i64,
+    Look { wall, roof, seed }: Look,
     buildable: impl Fn(&Rect) -> bool,
 ) -> Vec<House> {
-    let (wall, roof) = materials(level);
     place(free_plots(layout, streets, cell), level, seed, buildable)
         .into_iter()
         .map(|Placed { plot, rect, floors, level }| {
@@ -513,8 +524,19 @@ mod tests {
     }
 
     #[test]
+    fn a_cell_shows_the_materials_and_the_seed_it_is_given() {
+        let cell = |look| houses(&layout(), &[], Hex::ZERO, 8, look, |_| true);
+        let look = Look { wall: Wall::Basalt, roof: Roof::Shingle, seed: 1 };
+        let (first, second) = (cell(look), cell(Look { seed: 2, ..look }));
+        assert!(first.iter().all(|h| h.wall == Wall::Basalt && h.roof == Roof::Shingle));
+        let centers = |houses: &[House]| houses.iter().map(|h| h.center).collect::<Vec<_>>();
+        assert_eq!(centers(&first), centers(&cell(look)));
+        assert_ne!(centers(&first), centers(&second));
+    }
+
+    #[test]
     fn refused_ground_stays_empty() {
-        let houses = houses(&layout(), &[], Hex::ZERO, 12, 7, |r| r.center.x > 0.0);
+        let houses = houses(&layout(), &[], Hex::ZERO, 12, Look::of(7, 12), |r| r.center.x > 0.0);
         assert!(!houses.is_empty() && houses.iter().all(|h| h.center.x > 0.0));
     }
 }
