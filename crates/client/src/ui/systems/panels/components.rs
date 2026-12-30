@@ -5,7 +5,4 @@ use bevy::prelude::*;
 pub struct CellViewPanel;
 
 #[derive(Component)]
-pub struct MessagesPanel;
-
-#[derive(Component)]
 pub struct SettingsPanel;

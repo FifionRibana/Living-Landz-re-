@@ -5,7 +5,7 @@
 use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 
-use super::{carousel, systems};
+use super::systems;
 use crate::grid::resources::SelectedHexes;
 use crate::state::resources;
 use crate::states::{AppState, GameView, Overlay};
@@ -121,21 +121,6 @@ impl Plugin for UiPlugin {
                     systems::panels::setup_cell_slots,
                 )
                     .chain(),
-            )
-            .add_systems(
-                OnEnter(GameView::Messages),
-                systems::panels::setup_messages_panel,
-            )
-            // Carousel handling
-            .add_systems(
-                Update,
-                (
-                    carousel::systems::handle_carousel_scroll,
-                    carousel::systems::update_carousel_items,
-                    carousel::systems::update_carousel_icons,
-                    // carousel::systems::apply_carousel_snap, // Disabled cause it reacts too quickly even when increasing the no scroll timer
-                )
-                    .run_if(in_state(AppState::InGame)),
             )
             .add_systems(
                 OnEnter(GameView::Settings),

@@ -1,7 +1,5 @@
 mod settings;
 pub use settings::*;
-mod messages;
-pub use messages::*;
 pub mod components;
 
 pub mod auth;

@@ -1,4 +1,3 @@
-pub mod carousel;
 pub mod frosted_glass;
 pub mod components;
 pub mod debug;

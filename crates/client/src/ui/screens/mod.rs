@@ -28,6 +28,7 @@ pub mod frame;
 pub mod header;
 pub mod map;
 pub mod market;
+pub mod messages;
 pub mod orders;
 pub mod people;
 pub mod person;
@@ -81,6 +82,7 @@ impl Plugin for ScreensPlugin {
                         market::update,
                         book::update,
                         book::update_search,
+                        messages::update,
                     ),
                     orders::ask_stock,
                 )
