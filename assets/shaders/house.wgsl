@@ -21,7 +21,9 @@ struct House {
 struct Params {
     metres_per_unit: f32,
     tint: f32,
-    _pad: vec2<f32>,
+    // 0 from very far away.
+    shown: f32,
+    _pad: f32,
 }
 
 @group(#{MATERIAL_BIND_GROUP}) @binding(0) var atlas: texture_2d<f32>;
@@ -53,5 +55,5 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let window = vers_oklab(piece);
     let lit = smoothstep(0.075, 0.085, window.z) * step(0.6, window.x) * step(0.75, in.color.a);
     let keeps = max(lit, step(in.color.a, 0.25));
-    return vec4(mix(tuned, own, keeps), 1.0);
+    return vec4(mix(tuned, own, keeps), params.shown);
 }

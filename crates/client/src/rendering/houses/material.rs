@@ -10,10 +10,11 @@ use crate::rendering::river::ART_METRES_PER_UNIT;
 
 /// Same fields as in house.wgsl.
 #[derive(Clone, Copy, ShaderType)]
-struct HouseParams {
+pub struct HouseParams {
     metres_per_unit: f32,
     tint: f32,
-    _pad: Vec2,
+    pub shown: f32,
+    _pad: f32,
 }
 
 /// One for all the houses.
@@ -23,13 +24,13 @@ pub struct HouseMaterial {
     #[sampler(1)]
     atlas: Handle<Image>,
     #[uniform(2)]
-    params: HouseParams,
+    pub params: HouseParams,
 }
 
 impl HouseMaterial {
     pub fn new(atlas: Handle<Image>) -> Self {
         // The same tint as the trees.
-        let params = HouseParams { metres_per_unit: ART_METRES_PER_UNIT, tint: 0.38, _pad: Vec2::ZERO };
+        let params = HouseParams { metres_per_unit: ART_METRES_PER_UNIT, tint: 0.38, shown: 1.0, _pad: 0.0 };
         HouseMaterial { atlas, params }
     }
 }
@@ -42,6 +43,22 @@ impl Material2d for HouseMaterial {
     fn fragment_shader() -> ShaderRef {
         "shaders/house.wgsl".into()
     }
+
+    /// For the houses to fade. They still hide each other.
+    fn alpha_mode(&self) -> AlphaMode2d {
+        AlphaMode2d::Blend
+    }
+
+    fn specialize(
+        descriptor: &mut RenderPipelineDescriptor,
+        _: &MeshVertexBufferLayoutRef,
+        _: Material2dKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        if let Some(depth) = &mut descriptor.depth_stencil {
+            depth.depth_write_enabled = true;
+        }
+        Ok(())
+    }
 }
 
 /// One for all their shadows, see house_shadow.wgsl.
@@ -51,11 +68,15 @@ pub struct ShadowMaterial {
     pub color: LinearRgba,
 }
 
+impl ShadowMaterial {
+    pub const ALPHA: f32 = 0.54;
+}
+
 impl Default for ShadowMaterial {
     fn default() -> Self {
         // Leaves 70 % of the red and 76 % of the blue of the ground, as in the reference,
         // once blended in linear light.
-        Self { color: LinearRgba::new(0.0, 0.007, 0.02, 0.54) }
+        Self { color: LinearRgba::new(0.0, 0.007, 0.02, Self::ALPHA) }
     }
 }
 

@@ -19,6 +19,7 @@ use shared::constants::CHUNK_SIZE;
 use shared::grid::{GridCell, GridConfig};
 use shared::{StreetData, TerrainChunkId};
 
+use crate::camera::MainCamera;
 use crate::networking::client::game_client::world_name;
 use crate::rendering::cliff::is_steep;
 use crate::rendering::terrain::components::TreeChunkMesh;
@@ -34,6 +35,8 @@ use material::{HouseMaterial, ShadowMaterial};
 
 /// Chunks built in one frame, at most: a full one takes about 10 ms.
 const PER_FRAME: usize = 1;
+/// World units per pixel from which the houses begin to fade, then are gone.
+const FADE: [f32; 2] = [8.0, 12.0];
 /// A tree standing past the edge of its chunk, in world units.
 const TREE_REACH: f32 = 60.0;
 
@@ -52,7 +55,7 @@ impl Plugin for HousesPlugin {
             (
                 atlas::join,
                 build_chunks.run_if(resource_exists::<HouseAtlas>).before(spawn_trees),
-                show_or_hide,
+                fade.after(build_chunks),
             )
                 .run_if(in_state(AppState::InGame)),
         );
@@ -189,13 +192,14 @@ fn build_chunks(
                 HouseChunk { id, dwellings, streets, snow },
                 Mesh2d(meshes.add(fold.into_mesh())),
                 MeshMaterial2d(house_material.clone()),
-                Transform::from_translation(origin.extend(0.0)),
+                // Under the pictures of the buildings, which are drawn after and look at the depth.
+                Transform::from_translation(origin.extend(-200.0)),
             ))
             // Drawn before the other see-through things that stand on the ground.
             .with_child((
                 Mesh2d(meshes.add(shadow)),
                 MeshMaterial2d(shadow_material.clone()),
-                Transform::from_xyz(0.0, 0.0, -300.0),
+                Transform::from_xyz(0.0, 0.0, -100.0),
             ));
         if ground.0.get(&id) != Some(&built) {
             ground.0.insert(id, built);
@@ -246,14 +250,31 @@ fn chunk_houses(
     (houses, built)
 }
 
-/// Follows the "buildings" box of the debug panel.
-fn show_or_hide(layers: Res<DebugLayerVisibility>, mut chunks: Query<&mut Visibility, With<HouseChunk>>) {
-    if layers.is_changed() {
-        let shown = layers.is_visible(DebugLayer::Buildings);
-        for mut visibility in &mut chunks {
-            *visibility = if shown { Visibility::Inherited } else { Visibility::Hidden };
-        }
+/// Fades the houses from far away, then hides them. Also follows the "buildings" box of the
+/// debug panel.
+fn fade(
+    layers: Res<DebugLayerVisibility>,
+    camera: Query<&Projection, With<MainCamera>>,
+    mut houses: ResMut<Assets<HouseMaterial>>,
+    mut shadows: ResMut<Assets<ShadowMaterial>>,
+    mut chunks: Query<&mut Visibility, With<HouseChunk>>,
+) {
+    let Ok(Projection::Orthographic(view)) = camera.single() else { return };
+    let shown = 1.0 - smoothstep(FADE[0], FADE[1], view.scale);
+    if houses.iter().any(|(_, material)| material.params.shown != shown) {
+        houses.iter_mut().for_each(|(_, material)| material.params.shown = shown);
+        shadows.iter_mut().for_each(|(_, material)| material.color.alpha = ShadowMaterial::ALPHA * shown);
     }
+    let visible = shown > 0.0 && layers.is_visible(DebugLayer::Buildings);
+    let wanted = if visible { Visibility::Inherited } else { Visibility::Hidden };
+    for mut visibility in &mut chunks {
+        visibility.set_if_neq(wanted);
+    }
+}
+
+fn smoothstep(from: f32, to: f32, x: f32) -> f32 {
+    let t = ((x - from) / (to - from)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 /// A number from 0 to 1, the same on every machine: the sequence of a library generator
