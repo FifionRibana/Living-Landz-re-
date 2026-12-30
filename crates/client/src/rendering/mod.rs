@@ -5,3 +5,4 @@ pub mod river;
 pub mod terrain;
 pub mod territory;
 pub mod water;
+pub mod weather;
