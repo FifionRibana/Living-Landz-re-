@@ -28,7 +28,7 @@ use crate::states::AppState;
 use shared::protocol::components::{LordPosition, MovingUnitId, MovingUnitPosition, OwnedByPlayer};
 use shared::protocol::messages::{
     ActionBuildBuildingMsg, ActionBuildRoadMsg, ActionCompletedMsg, ActionCraftResourceMsg,
-    ActionErrorMsg, OrderQuestionMsg, ActionExploreMsg, ActionHarvestResourceMsg, ActionMoveUnitMsg, ActionStatusMsg,
+    ActionErrorMsg, OrderQuestionMsg, UnitsGoneMsg, ActionExploreMsg, ActionHarvestResourceMsg, ActionMoveUnitMsg, ActionStatusMsg,
     ActionTrainUnitMsg, AssignUnitToSlotMsg, BuildingDestroyedMsg, CreateLordMsg,
     DebugCreateOrganizationMsg, DebugDeleteOrganizationMsg, DebugErrorMsg,
     DebugOrganizationCreatedMsg, DebugOrganizationDeletedMsg, DebugSpawnUnitMsg,
@@ -202,7 +202,7 @@ impl Plugin for GameClientPlugin {
                     handle_lord_replication,
                     handle_moving_unit_replication,
                     receive_action_status,
-                    (receive_action_error, receive_order_question),
+                    (receive_action_error, receive_order_question, receive_units_gone),
                     receive_unit_position_updated,
                     receive_action_completed,
                 )
@@ -500,6 +500,28 @@ fn receive_action_status(
                     }
                     _ => {}
                 }
+            }
+        }
+    }
+}
+
+/// People who left for good: nobody can choose them any more.
+fn receive_units_gone(
+    mut receivers: Query<&mut MessageReceiver<UnitsGoneMsg>>,
+    mut places: Option<ResMut<UnitsCache>>,
+    mut people: Option<ResMut<UnitsDataCache>>,
+    mut chosen: ResMut<crate::ui::resources::UnitSelectionState>,
+) {
+    for mut receiver in receivers.iter_mut() {
+        for id in receiver.receive().flat_map(|msg| msg.unit_ids) {
+            if let Some(places) = &mut places {
+                places.remove_unit(id);
+            }
+            if let Some(people) = &mut people {
+                people.remove_unit(id);
+            }
+            if chosen.is_selected(id) {
+                chosen.toggle(id);
             }
         }
     }

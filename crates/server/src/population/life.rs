@@ -1,0 +1,304 @@
+//! The people of a domain live: they eat, they feel better or worse, they come and go. Time is
+//! counted by the hours gone by, so a stop of the server is made up for.
+
+use shared::people::{
+    Domain, Dweller, Home, NeedRule, Satisfaction, lacks, settings,
+};
+use shared::{BuildingTypeEnum, OrganizationType, ProfessionEnum};
+use sqlx::{PgConnection, Row};
+
+use super::PopulationSystem;
+use super::stores::{close_stores, open_stores};
+use crate::database::tables::feel;
+use crate::networking::server::bridge::BridgeEvent;
+
+/// The language of the messages.
+const FRENCH: i16 = 1;
+
+/// What changed in a pass, for the player.
+#[derive(Default)]
+struct News {
+    warnings: Vec<String>,
+    /// Who left, and their name.
+    gone: Vec<(u64, String)>,
+    /// Items used, and how many are left.
+    used: Vec<(i32, i64, i64)>,
+}
+
+/// What a building offers besides beds: faith, care, leisure.
+fn comforts(kind: BuildingTypeEnum) -> [f64; 3] {
+    use BuildingTypeEnum::*;
+    use settings::{OWN_PLACE, SHARED_PLACE};
+    match kind {
+        TempleHospice => [SHARED_PLACE, SHARED_PLACE, 0.0],
+        LieuDeCulte => [OWN_PLACE, 0.0, 0.0],
+        Hospice => [0.0, OWN_PLACE, 0.0],
+        TaverneComptoir => [0.0, 0.0, SHARED_PLACE],
+        Taverne | Theatre => [0.0, 0.0, OWN_PLACE],
+        _ => [0.0; 3],
+    }
+}
+
+fn home(rank: i16, month: u32, buildings: &[(BuildingTypeEnum, i64)]) -> (Home, bool) {
+    use BuildingTypeEnum::*;
+    let mut home = Home {
+        rank,
+        cold: month >= settings::COLD_MONTHS.0 || month <= settings::COLD_MONTHS.1,
+        ..Default::default()
+    };
+    let mut soothed = false;
+    for &(kind, count) in buildings {
+        let comfort = if kind == Campement { settings::TENT } else { 1.0 };
+        home.beds.push((kind.housing_capacity() * count as u32, comfort));
+        let [faith, care, leisure] = comforts(kind).map(|worth| worth * count as f64);
+        home.faith += faith;
+        home.care += care;
+        home.leisure += leisure;
+        soothed |=
+            matches!(kind, TempleHospice | TaverneComptoir | LieuDeCulte | Taverne | BainsPublics);
+    }
+    (home, soothed)
+}
+
+impl PopulationSystem {
+    /// Live the whole hours gone by since the last pass.
+    pub(super) async fn live(&self, org_id: u64, lord: u64) -> Result<(), String> {
+        let news = self.live_hours(org_id as i64, lord).await;
+        let Some(news) = news.map_err(|e| format!("Failed to live: {e}"))? else {
+            return Ok(());
+        };
+        let Ok(player_id) = self.get_player_id(lord).await else {
+            return Ok(());
+        };
+        for (item_id, count, left) in news.used {
+            self.bridge_sender.send(BridgeEvent::SendInventoryUpdate {
+                player_id,
+                unit_id: lord,
+                item_id,
+                quantity_delta: -count as i32,
+                new_total: left as i32,
+            });
+        }
+        let gone: Vec<u64> = news.gone.iter().map(|(id, _)| *id).collect();
+        if !gone.is_empty() {
+            // Their work first: it still counts them.
+            self.action_processor.leave_work(&gone).await;
+            let ids: Vec<i64> = gone.iter().map(|&id| id as i64).collect();
+            sqlx::query("DELETE FROM units.units WHERE id = ANY($1) AND NOT is_lord")
+                .bind(&ids)
+                .execute(&self.db_tables.pool)
+                .await
+                .map_err(|e| format!("Failed to let people go: {e}"))?;
+            self.bridge_sender.send(BridgeEvent::SendUnitsGone { player_id, unit_ids: gone });
+        }
+        let gone = news.gone.iter().map(|(_, name)| format!("{name} a quitté votre domaine"));
+        for reason in gone.chain(news.warnings) {
+            self.bridge_sender.send(BridgeEvent::SendActionError { player_id, reason });
+        }
+        Ok(())
+    }
+
+    /// Nothing when less than an hour went by.
+    async fn live_hours(&self, domain: i64, lord: u64) -> Result<Option<News>, sqlx::Error> {
+        let speed = self.dev_config.speed_factor() as f64;
+        let catalogue = &self.game_state.people;
+        let mut tx = self.db_tables.pool.begin().await?;
+        let row = sqlx::query(
+            "SELECT population, organization_type_id, population_happiness,
+                    population_unhappy_days, extract(month FROM now())::int AS month,
+                    (extract(epoch FROM now() - lived_until) / 3600)::float8 AS hours
+             FROM organizations.organizations WHERE id = $1 FOR UPDATE",
+        )
+        .bind(domain)
+        .fetch_one(&mut *tx)
+        .await?;
+        let gone_by = (row.get::<f64, _>("hours") * speed).floor();
+        if gone_by < 1.0 {
+            return Ok(None);
+        }
+        let hours = gone_by.min(settings::CATCH_UP_DAYS * 24.0) as u32;
+
+        let buildings: Vec<(i32, i64)> = sqlx::query_as(
+            "SELECT b.building_type_id, count(*) FROM buildings.buildings_base b
+             JOIN organizations.territory_cells t ON t.cell_q = b.cell_q AND t.cell_r = b.cell_r
+             WHERE t.organization_id = $1 AND b.is_built GROUP BY 1",
+        )
+        .bind(domain)
+        .fetch_all(&mut *tx)
+        .await?;
+        let buildings: Vec<_> = buildings
+            .into_iter()
+            .filter_map(|(kind, count)| Some((BuildingTypeEnum::from_id(kind as i16)?, count)))
+            .collect();
+        let rank = row.get::<i16, _>("organization_type_id") - OrganizationType::Hamlet.to_id();
+        let (home, soothed) = home(rank, row.get::<i32, _>("month") as u32, &buildings);
+
+        let people = sqlx::query(
+            "SELECT u.id, u.first_name || ' ' || u.last_name AS name, u.id = $2 AS lord,
+                    u.profession_id = $3 AS settler, d.happiness, d.unhappy_days
+             FROM units.units u JOIN units.unit_derived_stats d ON d.unit_id = u.id
+             WHERE u.id = $2 OR u.id IN (
+                 SELECT unit_id FROM organizations.members WHERE organization_id = $1)
+             ORDER BY u.id",
+        )
+        .bind(domain)
+        .bind(lord as i64)
+        .bind(ProfessionEnum::Settler.to_id())
+        .fetch_all(&mut *tx)
+        .await?;
+        let ids: Vec<i64> = people.iter().map(|one| one.get("id")).collect();
+        let notables: Vec<Dweller> = people
+            .iter()
+            .map(|one| Dweller {
+                happiness: one.get("happiness"),
+                unhappy_days: one.get("unhappy_days"),
+                settler: one.get("settler"),
+                lord: one.get("lord"),
+                ..Default::default()
+            })
+            .collect();
+
+        // The notables are among the inhabitants, the lord is not.
+        let population: i32 = row.get("population");
+        let known = notables.iter().filter(|one| !one.lord).count() as i32;
+        let anonymous = (population - known).max(0);
+        let mut lived = Domain {
+            home,
+            stores: open_stores(&mut tx, catalogue, domain, lord).await?,
+            notables: notables.clone(),
+            crowd: Dweller {
+                happiness: row.get("population_happiness"),
+                unhappy_days: row.get("population_unhappy_days"),
+                ..Default::default()
+            },
+            inhabitants: anonymous,
+        };
+        let crowd_before = lived.crowd.unhappy_days;
+        lived.live(catalogue, hours, rand::random::<f64>);
+
+        close_stores(&mut tx, catalogue, domain, lord, &lived.stores).await?;
+        save_people(&mut tx, &catalogue.needs, domain, &ids, &lived, soothed).await?;
+        let left = lived.notables.iter().filter(|one| one.gone).count() as i32;
+        sqlx::query(
+            "UPDATE organizations.organizations SET
+                 population = $2, population_happiness = $3, population_unhappy_days = $4,
+                 lived_until = CASE WHEN $5 THEN now()
+                               ELSE lived_until + interval '1 hour' * $6 END
+             WHERE id = $1",
+        )
+        .bind(domain)
+        .bind((population + lived.inhabitants - anonymous - left).max(0))
+        .bind(lived.crowd.happiness)
+        .bind(lived.crowd.unhappy_days)
+        .bind(f64::from(hours) < gone_by)
+        .bind(f64::from(hours) / speed)
+        .execute(&mut *tx)
+        .await?;
+        // Last, for stress depends on happiness.
+        let all: Vec<u64> = ids.iter().map(|&id| id as u64).collect();
+        feel(&mut tx, &all, self.dev_config.speed_factor()).await?;
+        tx.commit().await?;
+
+        let mut news = News::default();
+        let warned = |before: f64, now: f64| {
+            before < settings::WARN_AFTER_DAYS && now >= settings::WARN_AFTER_DAYS
+        };
+        let missing = |satisfaction: &Satisfaction| -> String {
+            let names = lacks(&catalogue.needs, satisfaction, rank).into_iter().filter_map(|need| {
+                self.game_state.get_translation("need", i32::from(need.id), "name", FRENCH)
+            });
+            names.take(3).map(|name| name.to_lowercase()).collect::<Vec<_>>().join(", ")
+        };
+        let mut leaving: Vec<(String, String)> = Vec::new();
+        for ((one, before), now) in people.iter().zip(&notables).zip(&lived.notables) {
+            let name: String = one.get("name");
+            if now.gone {
+                news.gone.push((one.get::<i64, _>("id") as u64, name));
+            } else if !now.lord && known > settings::LAST_ONES
+                && warned(before.unhappy_days, now.unhappy_days)
+            {
+                leaving.push((name, missing(&now.satisfaction)));
+            }
+        }
+        if let Some((first, missing)) = leaving.first() {
+            let who = match leaving.len() {
+                1 => format!("{first} songe"),
+                2 => format!("{first} et {} songent", leaving[1].0),
+                n => format!("{first} et {} autres notables songent", n - 1),
+            };
+            news.warnings.push(format!("{who} à partir. Ce qui manque : {missing}"));
+        }
+        if population > settings::LAST_ONES && warned(crowd_before, lived.crowd.unhappy_days) {
+            let missing = missing(&lived.crowd.satisfaction);
+            news.warnings.push(format!("Des habitants songent à partir. Ce qui manque : {missing}"));
+        }
+        news.used = lived
+            .stores
+            .used
+            .iter()
+            .map(|(item, count)| (*item, *count, lived.stores.items[item]))
+            .collect();
+        tracing::debug!("Domain {domain} lived {hours} h, happiness {:.0}", lived.crowd.happiness);
+        Ok(Some(news))
+    }
+}
+
+async fn save_people(
+    db: &mut PgConnection,
+    rules: &[NeedRule],
+    domain: i64,
+    ids: &[i64],
+    lived: &Domain,
+    soothed: bool,
+) -> Result<(), sqlx::Error> {
+    let of = |value: fn(&Dweller) -> f64| lived.notables.iter().map(value).collect::<Vec<_>>();
+    sqlx::query(
+        "UPDATE units.unit_derived_stats d
+         SET happiness = t.happiness, unhappy_days = t.unhappy_days, soothed = $4
+         FROM unnest($1::bigint[], $2::float8[], $3::float8[]) AS t(id, happiness, unhappy_days)
+         WHERE d.unit_id = t.id",
+    )
+    .bind(ids)
+    .bind(of(|one| one.happiness))
+    .bind(of(|one| one.unhappy_days))
+    .bind(soothed)
+    .execute(&mut *db)
+    .await?;
+
+    // A need that does not count at the moment has no line.
+    let lines = |id: i64, one: &Dweller| -> Vec<(i64, i16, f64)> {
+        let known = |rule: &NeedRule| Some((id, rule.id, one.satisfaction.get(rule.need)?));
+        rules.iter().filter_map(known).collect()
+    };
+    let known: Vec<_> =
+        ids.iter().zip(&lived.notables).flat_map(|(id, one)| lines(*id, one)).collect();
+    sqlx::query("DELETE FROM units.unit_needs WHERE unit_id = ANY($1)")
+        .bind(ids)
+        .execute(&mut *db)
+        .await?;
+    sqlx::query(
+        "INSERT INTO units.unit_needs (unit_id, need_id, satisfaction)
+         SELECT * FROM unnest($1::bigint[], $2::smallint[], $3::float8[])",
+    )
+    .bind(known.iter().map(|line| line.0).collect::<Vec<_>>())
+    .bind(known.iter().map(|line| line.1).collect::<Vec<_>>())
+    .bind(known.iter().map(|line| line.2).collect::<Vec<_>>())
+    .execute(&mut *db)
+    .await?;
+
+    let crowd = lines(domain, &lived.crowd);
+    sqlx::query("DELETE FROM organizations.population_needs WHERE organization_id = $1")
+        .bind(domain)
+        .execute(&mut *db)
+        .await?;
+    sqlx::query(
+        "INSERT INTO organizations.population_needs (organization_id, need_id, satisfaction)
+         SELECT $1, * FROM unnest($2::smallint[], $3::float8[])",
+    )
+    .bind(domain)
+    .bind(crowd.iter().map(|line| line.1).collect::<Vec<_>>())
+    .bind(crowd.iter().map(|line| line.2).collect::<Vec<_>>())
+    .execute(db)
+    .await?;
+    Ok(())
+}

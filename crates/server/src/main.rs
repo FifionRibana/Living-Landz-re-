@@ -261,6 +261,9 @@ fn main() {
             db_tables_arc.clone(),
             bridge_sender_arc.clone(),
             name_generator.clone(),
+            game_state_arc.clone(),
+            dev_config_arc.clone(),
+            action_processor.clone(),
         ));
         population::start_population_tick(population_system);
 

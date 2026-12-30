@@ -37,6 +37,7 @@ pub enum BridgeEvent {
     },
     /// Send an ActionErrorMsg to a specific player via lightyear.
     SendActionError { player_id: u64, reason: String },
+    SendUnitsGone { player_id: u64, unit_ids: Vec<u64> },
     SendOrderQuestion { player_id: u64, refused: bool, lines: Vec<String> },
 
     /// A non-lord unit started moving — spawn a temporary replicated entity.

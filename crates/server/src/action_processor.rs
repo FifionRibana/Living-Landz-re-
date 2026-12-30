@@ -186,19 +186,7 @@ impl ActionProcessor {
                 }
 
                 // Envoyer notification au joueur via lightyear bridge
-                self.bridge_sender.send(
-                    crate::networking::server::bridge::BridgeEvent::SendActionStatus {
-                        player_id: action_info.player_id,
-                        action_id,
-                        chunk_id: action_info.chunk_id,
-                        cell: action_info.cell,
-                        status: ActionStatusEnum::InProgress,
-                        action_type: action_info.action_type,
-                        completion_time: action_info.completion_time,
-                        action_name: action_info.name.clone(),
-                        unit_ids: action_info.unit_ids.clone(),
-                    },
-                );
+                self.send_status(action_info);
 
                 // Spawn moving unit entity in Bevy ECS for lightyear replication
                 if action_info.action_type == ActionTypeEnum::MoveUnit {

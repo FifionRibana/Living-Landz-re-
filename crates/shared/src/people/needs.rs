@@ -118,6 +118,17 @@ pub fn happiness_aimed(
     aimed.min(EMPTY_BELLY.0 + EMPTY_BELLY.1 * ration).clamp(0.0, 100.0)
 }
 
+/// The expected needs that lack something, the one that weighs most first.
+pub fn lacks<'a>(rules: &'a [NeedRule], had: &Satisfaction, rank: i16) -> Vec<&'a NeedRule> {
+    let lack = |rule: &NeedRule| rule.weight * (1.0 - had.get(rule.need).unwrap_or(1.0));
+    let mut lacks: Vec<&NeedRule> = rules
+        .iter()
+        .filter(|rule| rule.expected_from <= rank && lack(rule) > 0.5)
+        .collect();
+    lacks.sort_by(|a, b| lack(b).total_cmp(&lack(a)));
+    lacks
+}
+
 /// Happiness follows with a few days of delay.
 pub fn happiness_after(happiness: f64, aimed: f64, days: f64) -> f64 {
     aimed + (happiness - aimed) * (1.0 - HAPPINESS_PER_DAY).powf(days)

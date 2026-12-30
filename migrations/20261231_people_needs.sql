@@ -56,4 +56,33 @@ DROP TABLE units.unit_consumption_demands;
 -- An order given in spite of fatigue goes on without rest, until another one.
 ALTER TABLE actions.scheduled_actions ADD COLUMN forced boolean NOT NULL DEFAULT false;
 
+CREATE TABLE units.unit_needs (         -- as of the last hour, from 0 to 1
+    unit_id      bigint   NOT NULL REFERENCES units.units(id) ON DELETE CASCADE,
+    need_id      smallint NOT NULL REFERENCES units.needs(id),
+    satisfaction double precision NOT NULL CHECK (satisfaction BETWEEN 0 AND 1),
+    PRIMARY KEY (unit_id, need_id)
+);
+
+-- ---------- Domains ----------
+ALTER TABLE organizations.organizations
+    ADD COLUMN lived_until timestamptz NOT NULL DEFAULT now(),  -- needs are counted up to there
+    ADD COLUMN population_happiness double precision NOT NULL DEFAULT 50
+        CHECK (population_happiness BETWEEN 0 AND 100),
+    ADD COLUMN population_unhappy_days double precision NOT NULL DEFAULT 0;
+
+CREATE TABLE organizations.population_needs (   -- the anonymous inhabitants, as one
+    organization_id bigint   NOT NULL REFERENCES organizations.organizations(id) ON DELETE CASCADE,
+    need_id         smallint NOT NULL REFERENCES units.needs(id),
+    satisfaction    double precision NOT NULL CHECK (satisfaction BETWEEN 0 AND 1),
+    PRIMARY KEY (organization_id, need_id)
+);
+
+CREATE TABLE organizations.started_goods (      -- what is left of a loaf already cut
+    organization_id bigint      NOT NULL REFERENCES organizations.organizations(id) ON DELETE CASCADE,
+    need_id         smallint    NOT NULL REFERENCES units.needs(id),
+    food_group      varchar(16) NOT NULL DEFAULT '',
+    parts           double precision NOT NULL CHECK (parts >= 0),
+    PRIMARY KEY (organization_id, need_id, food_group)
+);
+
 COMMIT;

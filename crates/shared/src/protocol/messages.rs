@@ -107,6 +107,12 @@ pub struct OrderQuestionMsg {
     pub lines: Vec<String>,
 }
 
+/// People who left the domain for good.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct UnitsGoneMsg {
+    pub unit_ids: Vec<u64>,
+}
+
 /// Server notifies a non-lord unit moved.
 /// Replaces ServerMessage::UnitPositionUpdated for lightyear-routed actions.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
