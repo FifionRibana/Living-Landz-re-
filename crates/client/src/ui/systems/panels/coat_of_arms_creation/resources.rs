@@ -1,5 +1,7 @@
 use bevy::prelude::*;
 
+use crate::ui::text::Key;
+
 /// Categories of heraldic layers, rendered bottom-to-top.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HeraldryLayer {
@@ -22,12 +24,12 @@ impl HeraldryLayer {
         HeraldryLayer::Bordure,
     ];
 
-    pub fn label(&self) -> &'static str {
+    pub fn label(&self) -> Key {
         match self {
-            Self::Shield => "Écu",
-            Self::Field => "Champ",
-            Self::Charge => "Meuble",
-            Self::Bordure => "Bordure",
+            Self::Shield => Key::Shield,
+            Self::Field => Key::Field,
+            Self::Charge => Key::Charge,
+            Self::Bordure => Key::Bordure,
         }
     }
 
@@ -41,13 +43,13 @@ impl HeraldryLayer {
         }
     }
 
-    /// Icon letter for the selector row.
+    /// Glyph for the selector row.
     pub fn icon(&self) -> &'static str {
         match self {
-            Self::Shield => "E",
-            Self::Field => "C",
-            Self::Charge => "M",
-            Self::Bordure => "B",
+            Self::Shield => "blason",
+            Self::Field => "region",
+            Self::Charge => "tour",
+            Self::Bordure => "place",
         }
     }
 

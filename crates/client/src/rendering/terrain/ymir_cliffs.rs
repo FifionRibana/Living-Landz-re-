@@ -72,17 +72,9 @@ pub fn draw_ymir_cliffs_gizmos(
         return;
     }
 
-    // Cell (x in [0,gw], y=0 south) → world space, with the same Y-flip the server
-    // applies to the heightmap/biome textures (see build_ymir_globals).
-    let gw = tg.heightmap_width.max(1) as f32;
-    let gh = tg.heightmap_height.max(1) as f32;
-    let ww = tg.world_width;
-    let wh = tg.world_height;
-    let to_world = |c: &[f32; 2]| Vec2::new(c[0] / gw * ww, (gh - c[1]) / gh * wh);
-
     for line in &cache.polylines {
         for seg in line.windows(2) {
-            gizmos.line_2d(to_world(&seg[0]), to_world(&seg[1]), CLIFF_COLOR);
+            gizmos.line_2d(tg.cell_to_world(&seg[0]), tg.cell_to_world(&seg[1]), CLIFF_COLOR);
         }
     }
 }

@@ -118,6 +118,17 @@ impl ActionProcessor {
         active_actions.insert(action_info.action_id, action_info);
     }
 
+    /// Debug: end an action of the player at the next tick.
+    pub async fn finish_now(&self, player_id: u64, action_id: u64) {
+        let mut active_actions = self.active_actions.write().await;
+        if let Some(action) = active_actions
+            .get_mut(&action_id)
+            .filter(|action| action.player_id == player_id)
+        {
+            action.completion_time = 0;
+        }
+    }
+
     /// Système de tick principal - à appeler régulièrement
     pub async fn tick(&self) {
         let current_time = std::time::SystemTime::now()

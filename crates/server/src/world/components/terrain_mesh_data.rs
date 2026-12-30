@@ -184,9 +184,8 @@ impl TerrainMeshData {
             source_lake_flipped,
             n_chunk_x,
             n_chunk_y,
+            map_size: Vec2::new(n_chunk_x as f32, n_chunk_y as f32) * constants::CHUNK_SIZE,
             scale: *scale,
-            sdf_resolution: 64,
-            max_distance: 150.0,
             grid_config: None,
             source_biome_flipped_rgba: None,
             enriched_heightmap: terrain_global_data.as_ref().map(|d| d.heightmap_values.clone()),
@@ -209,8 +208,8 @@ impl TerrainMeshData {
         chunk_id: TerrainChunkId,
         global: &crate::world::resources::WorldGlobalState,
     ) -> Option<TerrainChunkMeshData> {
-        // Extract SDF for this chunk
-        let (sdf_data, chunk_mask) = global.generate_chunk_sdf_and_mask(&chunk_id);
+        let sdf_data = global.chunk_shores(&chunk_id);
+        let chunk_mask = global.chunk_mask(&chunk_id);
 
         // Check if chunk has any land
         // Check if chunk has any land or is near coast
@@ -837,12 +836,43 @@ pub fn biome_blend_rgba_from_ids(
         })
         .collect();
 
+    // Tiles as large as the search window: a texel can only be near another biome
+    // if its tile or a neighbouring one holds two. On a large map this skips
+    // nearly every search.
+    let tile = transition_radius.max(1) as usize;
+    let (tiles_w, tiles_h) = (blend_w.div_ceil(tile), blend_h.div_ceil(tile));
+    let only_id: Vec<Option<u8>> = (0..tiles_w * tiles_h)
+        .into_par_iter()
+        .map(|t| {
+            let (x0, y0) = (t % tiles_w * tile, t / tiles_w * tile);
+            let first = blend_ids[y0 * blend_w + x0];
+            let x1 = (x0 + tile).min(blend_w);
+            (y0..(y0 + tile).min(blend_h))
+                .all(|y| blend_ids[y * blend_w + x0..y * blend_w + x1].iter().all(|&i| i == first))
+                .then_some(first)
+        })
+        .collect();
+    let far_from_others: Vec<bool> = (0..tiles_w * tiles_h)
+        .map(|t| {
+            let (tx, ty) = (t % tiles_w, t / tiles_w);
+            only_id[t].is_some()
+                && (ty.saturating_sub(1)..=(ty + 1).min(tiles_h - 1)).all(|y| {
+                    (tx.saturating_sub(1)..=(tx + 1).min(tiles_w - 1))
+                        .all(|x| only_id[y * tiles_w + x] == only_id[t])
+                })
+        })
+        .collect();
+
     // Nearest differing-biome id (secondary) + distance-based blend factor.
     let mut blend_data = vec![(0u8, 0u8); blend_total];
     blend_data.par_iter_mut().enumerate().for_each(|(idx, result)| {
         let x = (idx % blend_w) as i32;
         let y = (idx / blend_w) as i32;
         let primary = blend_ids[idx];
+        if far_from_others[y as usize / tile * tiles_w + x as usize / tile] {
+            *result = (primary, 0);
+            return;
+        }
         let mut nearest_dist_sq = i32::MAX;
         let mut secondary = primary;
         for dy in -transition_radius..=transition_radius {
@@ -911,4 +941,31 @@ pub fn biome_blend_rgba_from_ids(
         pixel[3] = 255;
     });
     rgba
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Blending must reach the search radius on both sides, whatever the tile the
+    /// border falls in, and stop there.
+    #[test]
+    fn biome_blend_reaches_across_tiles() {
+        let (w, radius) = (64usize, 16i32);
+        for border in 20..44 {
+            let ids: Vec<u8> = (0..w * w).map(|i| if i % w < border { 5 } else { 9 }).collect();
+            let rgba = biome_blend_rgba_from_ids(&ids, w, w, w, w, radius, 28.0);
+            for x in 0..w {
+                let pixel = &rgba[(10 * w + x) * 4..][..4];
+                let (own, other) = if x < border { (5, 9) } else { (9, 5) };
+                // Two texels per point: 16 texels reach 8 points.
+                let near = if x < border { border - x <= 8 } else { x - border < 8 };
+                assert_eq!(pixel[0], own * 17);
+                assert_eq!(pixel[2] > 0, near, "border {border}, x {x}");
+                if near {
+                    assert_eq!(pixel[1], other * 17, "border {border}, x {x}");
+                }
+            }
+        }
+    }
 }

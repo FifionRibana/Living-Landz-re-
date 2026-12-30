@@ -10,6 +10,7 @@ impl Plugin for GridInputPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(Material2dPlugin::<HexHighlightMaterial>::default())
             .add_plugins(Material2dPlugin::<HexPulseMaterial>::default())
+            .init_resource::<input::handlers::PointedCell>()
             .add_systems(Startup, input::systems::spawn_hex_indicators)
             .add_systems(
                 Update,

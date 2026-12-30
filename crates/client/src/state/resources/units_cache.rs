@@ -15,10 +15,11 @@ pub struct UnitsCache {
 
 impl UnitsCache {
     pub fn add_unit(&mut self, cell: GridCell, unit_id: u64) {
-        self.units_by_cell
-            .entry(cell)
-            .or_default()
-            .push(unit_id);
+        // A chunk can come twice.
+        let units = self.units_by_cell.entry(cell).or_default();
+        if !units.contains(&unit_id) {
+            units.push(unit_id);
+        }
     }
 
     pub fn remove_unit(&mut self, unit_id: u64) {
@@ -46,8 +47,9 @@ impl UnitsCache {
 
     // ========== Slot Management Methods ==========
 
-    /// Set a unit's slot position within a cell
+    /// Set a unit's slot position within a cell, the only one it has.
     pub fn set_unit_slot(&mut self, cell: GridCell, slot: SlotPosition, unit_id: u64) {
+        self.slot_occupancy.retain(|_, id| *id != unit_id);
         self.slot_occupancy.insert((cell, slot), unit_id);
     }
 

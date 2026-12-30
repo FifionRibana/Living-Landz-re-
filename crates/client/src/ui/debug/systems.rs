@@ -27,7 +27,7 @@ pub fn setup_debug_ui(mut commands: Commands) {
                 flex_direction: FlexDirection::Column,
                 padding: UiRect{
                     left: px(10.),
-                    top: px(100.),
+                    top: px(130.), // under the map buttons
                     right: px(0.),
                     bottom: px(0.),
                 },

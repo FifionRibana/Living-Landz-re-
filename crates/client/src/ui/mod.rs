@@ -1,10 +1,18 @@
-pub mod carousel;
 pub mod components;
 pub mod debug;
-pub mod frosted_glass;
+#[allow(dead_code)] // until every screen of the new interface exists
+pub mod fabric;
 pub mod minimap;
 mod plugin;
 pub mod resources;
+pub mod screens;
+#[cfg(feature = "showcase")]
+pub mod showcase;
 pub mod systems;
+pub mod text;
+#[allow(dead_code)] // until every screen of the new interface exists
+pub mod theme;
+#[allow(dead_code, unused_imports)] // until every screen of the new interface exists
+pub mod widgets;
 
 pub use plugin::UiPlugin;

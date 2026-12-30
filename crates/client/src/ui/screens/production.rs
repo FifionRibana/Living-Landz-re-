@@ -1,0 +1,314 @@
+//! The orders under way and what the domain keeps.
+
+use bevy::prelude::*;
+
+use super::facts::{Facts, Task};
+use super::frame::*;
+use super::person::link;
+use super::sheet::time_left;
+use super::{Drawn, Go, Group, Kit, Nav, Region, show};
+use crate::states::{GameView, Overlay};
+use crate::ui::text::{self, Key};
+use crate::ui::theme::{self, Theme};
+use crate::ui::widgets::*;
+
+const ORDERS: [f32; 4] = [330.0, 150.0, 210.0, 200.0];
+const STORES: [(Key, f32); 6] = [
+    (Key::Matter, 330.0),
+    (Key::InReserve, 150.0),
+    (Key::Quality, 180.0),
+    (Key::Weight, 150.0),
+    (Key::KeepsFor, 170.0),
+    (Key::Where, 200.0),
+];
+
+#[derive(PartialEq)]
+pub struct Production {
+    pub tab: usize,
+    /// As a list, rather than by person.
+    pub listed: bool,
+    pub sort: usize,
+    pub tasks: Vec<Task>,
+    pub stores: Vec<Store>,
+}
+
+/// What someone carries. The server has no other reserve yet.
+#[derive(PartialEq)]
+pub struct Store {
+    pub id: u64,
+    pub name: String,
+    pub face: Handle<Image>,
+    pub items: Vec<Item>,
+}
+
+#[derive(PartialEq)]
+pub struct Item {
+    pub name: String,
+    pub quantity: i32,
+    pub quality: f32,
+    pub weight: f32,
+}
+
+pub(super) fn update(
+    mut commands: Commands,
+    mut kit: Kit,
+    drawn: Query<(Entity, &Drawn<Production>)>,
+    facts: Facts,
+    nav: Res<Nav>,
+    view: Res<State<GameView>>,
+    overlay: Res<State<Overlay>>,
+) {
+    let open = *view.get() == GameView::Production && *overlay.get() != Overlay::Events;
+    let screen = open.then(|| Production {
+        tab: nav.at(Group::Production),
+        listed: nav.at(Group::Stores) == 1,
+        sort: nav.at(Group::Sort),
+        tasks: facts.tasks(),
+        stores: facts
+            .people()
+            .into_iter()
+            .filter_map(|person| {
+                let items = facts.stock.get_inventory(person.id)?;
+                let mut items: Vec<_> = items
+                    .iter()
+                    .map(|item| Item {
+                        name: facts.item(item.item_id),
+                        quantity: item.quantity,
+                        quality: item.quality * 5.0,
+                        weight: item.weight_kg * item.quantity as f32,
+                    })
+                    .collect();
+                items.sort_by(|a, b| a.name.cmp(&b.name));
+                (!items.is_empty()).then_some(Store {
+                    id: person.id,
+                    name: person.first_name,
+                    face: person.face,
+                    items,
+                })
+            })
+            .collect(),
+    });
+    show(&mut commands, &mut kit, &drawn, screen);
+}
+
+/// Words side by side, only one of them chosen.
+pub fn words(p: &mut ChildSpawnerCommands, theme: &Theme, group: Group, all: &[Key], at: usize) {
+    for (i, word) in all.iter().enumerate() {
+        let look = if i == at {
+            ButtonLook::Active
+        } else {
+            ButtonLook::Quiet
+        };
+        button(p, theme, look, None, word.fr(), 0.0).insert(Go::Tab(group, i));
+    }
+}
+
+impl Region for Production {
+    fn draw(&self, p: &mut ChildSpawnerCommands, kit: &mut Kit) {
+        let theme = kit.theme.clone();
+        wide(p, kit).with_children(|p| {
+            columns(p).with_children(|p| {
+                main(p).with_children(|p| {
+                    p.spawn(row(6.0)).with_children(|p| {
+                        let tabs = [Key::Orders, Key::Reserves];
+                        words(p, &theme, Group::Production, &tabs, self.tab);
+                        if self.tab == 1 {
+                            spacer(p);
+                            let ways = [Key::ByPerson, Key::List];
+                            words(p, &theme, Group::Stores, &ways, self.listed as usize);
+                        }
+                    });
+                    match (self.tab, self.listed) {
+                        (0, _) => self.orders(p, kit, &theme),
+                        (_, false) => self.by_person(p, kit, &theme),
+                        (_, true) => self.list(p, &theme),
+                    }
+                    if self.tab == 1 {
+                        note(p, &theme, Key::ReservesLater);
+                    }
+                });
+                if self.tab == 0 {
+                    block(p, 360.0).with_children(|p| {
+                        p.spawn(theme.title(Key::WillLack, 23.0));
+                        note(p, &theme, Key::WillLackLater);
+                        rule(p);
+                        p.spawn(theme.title(Key::AlwaysKeep, 23.0));
+                        note(p, &theme, Key::AlwaysKeepLater);
+                    });
+                }
+            });
+        });
+    }
+}
+
+impl Production {
+    fn orders(&self, p: &mut ChildSpawnerCommands, kit: &mut Kit, theme: &Theme) {
+        well(
+            p,
+            Node {
+                height: px(theme::TARGET),
+                flex_shrink: 0.0,
+                padding: px(8).horizontal(),
+                ..row(0.0)
+            },
+        )
+        .with_children(|p| {
+            for (icon, width) in ["production", "pers", "maison", "sablier"]
+                .into_iter()
+                .zip(ORDERS)
+            {
+                cell(p, width).with_child(theme.icon(icon, 16.0, theme::MUTED));
+            }
+        });
+        if self.tasks.is_empty() {
+            note(p, theme, Key::NothingToDo);
+        }
+        scroll_list(p, "orders").with_children(|p| {
+            for task in &self.tasks {
+                table_row(p)
+                    .insert(Node {
+                        height: px(50),
+                        flex_shrink: 0.0,
+                        padding: px(8).horizontal(),
+                        border: px(1).bottom(),
+                        ..row(0.0)
+                    })
+                    .with_children(|p| {
+                        cell(p, ORDERS[0]).with_children(|p| {
+                            p.spawn(theme.icon(task.icon, 22.0, theme::TEXT));
+                            p.spawn(theme.bold(task.name.clone(), 15.0, theme::TEXT));
+                        });
+                        cell(p, ORDERS[1]).with_children(|p| {
+                            for (id, face) in task.people.iter().take(3) {
+                                let face = Token {
+                                    image: Some(face.clone()),
+                                    ..default()
+                                };
+                                token(p, &mut kit.tokens, face, vec2(32.0, 37.0))
+                                    .insert((Button, Go::Detail(*id)));
+                            }
+                        });
+                        cell(p, ORDERS[2]).with_children(|p| {
+                            let place = theme.text(task.place.clone(), theme::TEXT);
+                            link(p, place, Go::Cell(task.cell));
+                        });
+                        cell(p, ORDERS[3]).with_children(|p| {
+                            gauge(p, task.done as f32 / 100.0, theme::GOOD).insert(Node {
+                                height: px(6),
+                                width: px(100),
+                                ..default()
+                            });
+                            time_left(p, theme, &task.end);
+                        });
+                    });
+            }
+        });
+        note(p, theme, Key::NewOrder);
+    }
+
+    fn by_person(&self, p: &mut ChildSpawnerCommands, kit: &mut Kit, theme: &Theme) {
+        if self.stores.is_empty() {
+            note(p, theme, Key::NothingCarried);
+        }
+        scroll_list(p, "stores").with_children(|p| {
+            for store in &self.stores {
+                let node = Node {
+                    margin: px(8).bottom(),
+                    padding: px(12).all(),
+                    flex_shrink: 0.0,
+                    align_items: AlignItems::Start,
+                    ..row(16.0)
+                };
+                well(p, node).with_children(|p| {
+                    let face = Token {
+                        image: Some(store.face.clone()),
+                        ..default()
+                    };
+                    token(p, &mut kit.tokens, face, vec2(47.0, 54.0)).insert((
+                        Button,
+                        Go::Detail(store.id),
+                        Tooltip(store.name.clone()),
+                    ));
+                    p.spawn(Node {
+                        flex_grow: 1.0,
+                        flex_basis: px(0),
+                        flex_wrap: FlexWrap::Wrap,
+                        row_gap: px(10),
+                        ..row(10.0)
+                    })
+                    .with_children(|p| {
+                        for item in &store.items {
+                            self.item(p, theme, item);
+                        }
+                    });
+                });
+            }
+        });
+    }
+
+    fn item(&self, p: &mut ChildSpawnerCommands, theme: &Theme, item: &Item) {
+        p.spawn(Node {
+            width: px(150),
+            ..column(3.0)
+        })
+        .with_children(|p| {
+            let node = Node {
+                height: px(40),
+                padding: px(8).horizontal(),
+                overflow: Overflow::clip(),
+                ..row(6.0)
+            };
+            well(p, node).with_children(|p| {
+                p.spawn((
+                    theme.bold(item.name.clone(), 14.0, theme::TEXT),
+                    TextLayout::new_with_no_wrap(),
+                ));
+                spacer(p);
+                tag(p, theme, text::number(item.quantity));
+            });
+            level(p, theme, Scale::Quality, item.quality);
+        });
+    }
+
+    fn list(&self, p: &mut ChildSpawnerCommands, theme: &Theme) {
+        p.spawn(column(0.0)).with_children(|p| {
+            let titles = STORES.map(|(key, width)| (key.fr(), width));
+            table_header(p, theme, &titles, self.sort, |i| Go::Tab(Group::Sort, i));
+        });
+        let mut items: Vec<_> = self
+            .stores
+            .iter()
+            .flat_map(|store| store.items.iter().map(move |item| (store, item)))
+            .collect();
+        items.sort_by(|(a_store, a), (b_store, b)| {
+            let by = match self.sort {
+                1 => b.quantity.cmp(&a.quantity),
+                2 => b.quality.total_cmp(&a.quality),
+                3 => b.weight.total_cmp(&a.weight),
+                5 => a_store.name.cmp(&b_store.name),
+                _ => std::cmp::Ordering::Equal,
+            };
+            by.then(a.name.cmp(&b.name))
+        });
+        scroll_list(p, "store list").with_children(|p| {
+            for (store, item) in items {
+                table_row(p).with_children(|p| {
+                    let widths = STORES.map(|column| column.1);
+                    cell(p, widths[0]).with_child(theme.bold(item.name.clone(), 15.0, theme::TEXT));
+                    cell(p, widths[1])
+                        .with_child(theme.text(text::number(item.quantity), theme::TEXT));
+                    cell(p, widths[2]).with_children(|p| {
+                        level(p, theme, Scale::Quality, item.quality);
+                    });
+                    let weight = format!("{:.1} kg", item.weight);
+                    cell(p, widths[3]).with_child(theme.text(weight, theme::TEXT));
+                    cell(p, widths[4]).with_child(theme.text(Key::Unknown, theme::MUTED));
+                    cell(p, widths[5]).with_children(|p| {
+                        let name = theme.text(store.name.clone(), theme::TEXT);
+                        link(p, name, Go::Detail(store.id));
+                    });
+                });
+            }
+        });
+    }
+}

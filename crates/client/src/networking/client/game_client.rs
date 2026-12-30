@@ -33,7 +33,7 @@ use shared::protocol::messages::{
     DebugCreateOrganizationMsg, DebugDeleteOrganizationMsg, DebugErrorMsg,
     DebugOrganizationCreatedMsg, DebugOrganizationDeletedMsg, DebugSpawnUnitMsg,
     DebugUnitSpawnedMsg, DestroyBuildingMsg, ExplorationPatchMsg, FoundHamletMsg, GameDataMsg,
-    HamletFoundedMsg, InventoryDataMsg, InventoryUpdateMsg, LiquidateOrganizationMsg,
+    HamletFoundedMsg, InventoryDataMsg, InventoryUpdateMsg, DebugTimeMsg, LiquidateOrganizationMsg,
     LoginSuccessMsg, LordCreateErrorMsg, LordCreatedMsg, LordDataMsg, MoveUnitToSlotMsg,
     OrganizationAtCellMsg, OrganizationLiquidatedMsg, PlayerOrganizationDataMsg,
     PopulationChangedMsg, RequestInventoryMsg, RequestOrganizationAtCellMsg,
@@ -128,6 +128,9 @@ pub struct SendDestroyBuilding {
 pub struct SendLiquidateOrganization;
 
 #[derive(Message, Clone)]
+pub struct SendDebugTime(pub DebugTimeMsg);
+
+#[derive(Message, Clone)]
 pub struct SendMoveUnitToSlot {
     pub unit_id: u64,
     pub cell: GridCell,
@@ -213,6 +216,7 @@ impl Plugin for GameClientPlugin {
             .add_message::<SendFoundHamlet>()
             .add_message::<SendDestroyBuilding>()
             .add_message::<SendLiquidateOrganization>()
+            .add_message::<SendDebugTime>()
             .add_message::<SendMoveUnitToSlot>()
             .add_message::<SendAssignUnitToSlot>()
             .add_message::<SendDebugCreateOrganization>()
@@ -244,7 +248,7 @@ impl Plugin for GameClientPlugin {
                     send_debug_delete_organization,
                     send_debug_spawn_unit,
                     send_destroy_building,
-                    send_liquidate_organization,
+                    (send_liquidate_organization, send_debug_time),
                     receive_lord_created,
                     receive_lord_create_error,
                 ),
@@ -291,11 +295,8 @@ fn poll_auth_task(
     mut commands: Commands,
     mut auth_task: ResMut<AuthTask>,
     mut connection: ResMut<ConnectionStatus>,
+    left: Query<Entity, With<Client>>,
 ) {
-    if auth_task.completed {
-        return;
-    }
-
     let Some(ref task) = auth_task.task else {
         return;
     };
@@ -318,6 +319,11 @@ fn poll_auth_task(
                 .parse()
                 .unwrap();
 
+            // The connection of the account that just left.
+            for client in &left {
+                commands.entity(client).despawn();
+            }
+
             let client = commands
                 .spawn((
                     Client::default(),
@@ -335,7 +341,6 @@ fn poll_auth_task(
                 .id();
             commands.trigger(Connect { entity: client });
 
-            auth_task.completed = true;
             info!(
                 "🔌 Lightyear connecting with ConnectToken for player_id={}",
                 player_id
@@ -737,7 +742,6 @@ fn send_pending_move_actions(
                 "📤 Sent ActionMoveUnit via lightyear for unit {}",
                 event.unit_id
             );
-            break;
         }
     }
 }
@@ -754,7 +758,6 @@ fn send_pending_build_building_actions(
                 building_type: event.building_type,
             });
             info!("📤 Sent ActionBuildBuilding via lightyear");
-            break;
         }
     }
 }
@@ -770,7 +773,6 @@ fn send_pending_build_road_actions(
                 end_cell: event.end_cell,
             });
             info!("📤 Sent ActionBuildRoad via lightyear");
-            break;
         }
     }
 }
@@ -788,7 +790,6 @@ fn send_pending_harvest_resource_actions(
                 unit_ids: event.unit_ids.clone(),
             });
             info!("📤 Sent ActionHarvestResource via lightyear");
-            break;
         }
     }
 }
@@ -810,7 +811,6 @@ fn send_pending_craft_resource_actions(
                 "📤 Sent ActionCraftResource via lightyear: recipe '{}'",
                 event.recipe_id
             );
-            break;
         }
     }
 }
@@ -831,7 +831,6 @@ fn send_pending_train_unit_actions(
                 "📤 Sent ActionTrainUnit via lightyear for unit {}",
                 event.unit_id
             );
-            break;
         }
     }
 }
@@ -847,7 +846,6 @@ fn send_pending_explore_actions(
                 radius: event.radius,
             });
             info!("📤 Sent ActionExplore via lightyear");
-            break;
         }
     }
 }
@@ -1205,7 +1203,6 @@ fn send_inventory_requests(
             sender.send::<ReliableGameChannel>(RequestInventoryMsg {
                 unit_id: event.unit_id,
             });
-            break;
         }
     }
 }
@@ -1217,7 +1214,6 @@ fn send_organization_at_cell_requests(
     for event in events.read() {
         if let Some(mut sender) = senders.iter_mut().next() {
             sender.send::<ReliableGameChannel>(RequestOrganizationAtCellMsg { cell: event.cell });
-            break;
         }
     }
 }
@@ -1235,7 +1231,6 @@ fn send_create_lord(
                 gender: event.gender.clone(),
                 portrait_layers: event.portrait_layers.clone(),
             });
-            break;
         }
     }
 }
@@ -1247,7 +1242,6 @@ fn send_found_hamlet(
     for _event in events.read() {
         if let Some(mut sender) = senders.iter_mut().next() {
             sender.send::<ReliableGameChannel>(FoundHamletMsg);
-            break;
         }
     }
 }
@@ -1264,7 +1258,6 @@ fn send_move_unit_to_slot(
                 from_slot: event.from_slot,
                 to_slot: event.to_slot,
             });
-            break;
         }
     }
 }
@@ -1280,7 +1273,6 @@ fn send_assign_unit_to_slot(
                 cell: event.cell,
                 slot: event.slot,
             });
-            break;
         }
     }
 }
@@ -1297,7 +1289,6 @@ fn send_debug_create_organization(
                 cell: event.cell,
                 parent_organization_id: event.parent_organization_id,
             });
-            break;
         }
     }
 }
@@ -1311,7 +1302,6 @@ fn send_debug_delete_organization(
             sender.send::<ReliableGameChannel>(DebugDeleteOrganizationMsg {
                 organization_id: event.organization_id,
             });
-            break;
         }
     }
 }
@@ -1323,7 +1313,6 @@ fn send_debug_spawn_unit(
     for event in events.read() {
         if let Some(mut sender) = senders.iter_mut().next() {
             sender.send::<ReliableGameChannel>(DebugSpawnUnitMsg { cell: event.cell });
-            break;
         }
     }
 }
@@ -1712,7 +1701,6 @@ fn send_destroy_building(
     for event in events.read() {
         if let Some(mut sender) = senders.iter_mut().next() {
             sender.send::<ReliableGameChannel>(DestroyBuildingMsg { cell: event.cell });
-            break;
         }
     }
 }
@@ -1755,7 +1743,17 @@ fn send_liquidate_organization(
     for _event in events.read() {
         if let Some(mut sender) = senders.iter_mut().next() {
             sender.send::<ReliableGameChannel>(LiquidateOrganizationMsg);
-            break;
+        }
+    }
+}
+
+fn send_debug_time(
+    mut events: MessageReader<SendDebugTime>,
+    mut senders: Query<&mut MessageSender<DebugTimeMsg>>,
+) {
+    for event in events.read() {
+        if let Some(mut sender) = senders.iter_mut().next() {
+            sender.send::<ReliableGameChannel>(event.0.clone());
         }
     }
 }

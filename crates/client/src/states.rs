@@ -12,21 +12,15 @@
 // ├── CharacterCreation
 // ├── CoatOfArmsCreation
 // └── InGame
-//     ├── GameView (SubState) ← active view
+//     ├── GameView (SubState) ← what fills the window
 //     │   ├── Map (default)
-//     │   ├── Cell
-//     │   ├── CityManagement
-//     │   ├── Messages
-//     │   ├── Rankings
-//     │   ├── Calendar
-//     │   ├── Records
-//     │   ├── Search
-//     │   └── Settings
+//     │   ├── Cell (the scene inside a cell)
+//     │   └── People, Domain, Production, Market, Encyclopedia, Messages, Settings
 //     │
-//     └── Overlay (SubState) ← layered on top
+//     └── Overlay (SubState) ← opened on top of it
 //         ├── None (default)
-//         ├── PauseMenu
-//         └── Settings
+//         ├── Region, Works, Todo, Time, Events
+//         └── PauseMenu
 
 use bevy::prelude::*;
 
@@ -49,28 +43,45 @@ pub enum AuthScreen {
     Register,
 }
 
-/// Main game view — only exists when AppState::InGame
-#[derive(SubStates, Default, Debug, Clone, PartialEq, Eq, Hash)]
+/// Main game view, only exists when AppState::InGame. Every other view covers the map.
+#[derive(SubStates, Default, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[source(AppState = AppState::InGame)]
 pub enum GameView {
     #[default]
     Map,
     Cell,
-    CityManagement,
+    People,
+    Domain,
+    Production,
+    Market,
+    Encyclopedia,
     Messages,
-    Rankings,
-    Calendar,
-    Records,
-    Search,
     Settings,
-    Inventory,
 }
 
-/// Overlay (pause menu, etc.) — orthogonal to GameView, only in InGame
-#[derive(SubStates, Default, Debug, Clone, PartialEq, Eq, Hash)]
+impl GameView {
+    /// Reachable by the keys 1 to 7, in this order.
+    pub const SCREENS: [Self; 7] = [
+        Self::Map,
+        Self::People,
+        Self::Domain,
+        Self::Production,
+        Self::Market,
+        Self::Encyclopedia,
+        Self::Messages,
+    ];
+}
+
+/// Opened on top of the current view, only in InGame.
+#[derive(SubStates, Default, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[source(AppState = AppState::InGame)]
 pub enum Overlay {
     #[default]
     None,
     PauseMenu,
+    Region,
+    Works,
+    Todo,
+    Time,
+    Events,
 }

@@ -16,6 +16,7 @@ use crate::world::components::{biome_blend_rgba_from_ids, resolve_biome};
 use image::{DynamicImage, Rgba};
 use shared::BiomeTypeEnum;
 use shared::get_biome_color;
+use shared::river_course::{Ground, trace_rivers};
 use shared::BuildingData;
 use shared::GameState;
 use shared::TerrainChunkId;
@@ -191,8 +192,8 @@ pub async fn generate_world_globals(
     );
 
     // Override world dimensions with real world size (not capped ocean image size)
-    ocean_data.world_width = global_state.n_chunk_x as f32 * constants::CHUNK_SIZE.x;
-    ocean_data.world_height = global_state.n_chunk_y as f32 * constants::CHUNK_SIZE.y;
+    ocean_data.world_width = global_state.map_size.x;
+    ocean_data.world_height = global_state.map_size.y;
 
     // LL-B (Ymir path): replace the pixel-mask ocean SDF with a signed distance
     // field derived from the real vector coastline, at the same resolution and
@@ -361,9 +362,6 @@ pub async fn generate_world_globals(
     // Derive mask from SDF (threshold at 128 = shore) instead of separate computation
     let mask_values: Vec<u8> = lake_sdf.iter().map(|&v| if v < 128 { 255 } else { 0 }).collect();
 
-    let lake_world_width = global_state.n_chunk_x as f32 * constants::CHUNK_SIZE.x;
-    let lake_world_height = global_state.n_chunk_y as f32 * constants::CHUNK_SIZE.y;
-
     let lake_data = shared::LakeData {
         name: map_name.to_string(),
         width: lake_sdf_w,     // mask = same resolution as SDF
@@ -372,8 +370,8 @@ pub async fn generate_world_globals(
         sdf_width: lake_sdf_w,
         sdf_height: lake_sdf_h,
         sdf_values: lake_sdf,
-        world_width: lake_world_width,
-        world_height: lake_world_height,
+        world_width: global_state.map_size.x,
+        world_height: global_state.map_size.y,
         generated_at: std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -399,62 +397,46 @@ pub async fn generate_world_globals(
     global_state
 }
 
-/// Build world globals from a Ymir metric height field (LL-A).
-///
-/// Consumes the metric u16 `height` layer directly. The enriched heightmap
-/// pipeline (`generate_enriched_heightmap`, steps 1–8 — in particular step 4
-/// coastal-SDF and step 6 FBM detail) is **not** run: `heightmap_values` is the
-/// Ymir u16 copied verbatim (Y-flipped to Bevy Y-up), preserving full range and
-/// bathymetry with no u8 requantise. Land/sea is derived from
-/// `metres > sea_level_m` (temporary; coastline is LL-B, real biomes are LL-C).
-///
-/// River channel radius in cells by Strahler order (LL-E), for the per-cell
-/// River biome / Riverbank shore. 1 cell ≈ `metres_per_cell` (~40 m for the
-/// cropped production window; 1 world unit == 1 metre on the Ymir path) — kept
-/// narrow and aligned to (slightly wider than) the client's rendered channel
-/// width so the Riverbank forms a contiguous ring hugging the visible water,
-/// rather than a wide zone leaving inner river cells with no bank.
-fn strahler_radius_cells(order: u32) -> i32 {
-    match order {
-        0..=5 => 0,
-        _ => 1,
-    }
-}
-
-/// Stamp river segment polylines into the display-oriented per-cell biome `grid`
-/// as `River`, widening with Strahler order. Ymir points are cell space (y=0 =
-/// south) → Y-flipped to the grid's north-up orientation. Skips ocean cells so a
-/// river never overwrites the sea near its mouth.
-fn rasterize_rivers(rivers: &shared::rivers::RiverNetwork, grid: &mut [u8], w: usize, h: usize) {
+/// Stamp the rivers into the per-cell biome `grid`, under the water the client draws.
+/// Skips seas and lakes so a river never overwrites them near its mouth.
+fn rasterize_rivers(
+    rivers: &shared::rivers::RiverNetwork,
+    cell_size: f32,
+    grid: &mut [u8],
+    w: usize,
+    h: usize,
+) {
     let river_id = BiomeTypeEnum::River.to_id() as u8;
-    let ocean = BiomeTypeEnum::Ocean.to_id() as u8;
-    let deep = BiomeTypeEnum::DeepOcean.to_id() as u8;
-    for seg in &rivers.segments {
-        let r = strahler_radius_cells(seg.strahler_order);
-        for p in &seg.points {
-            let cx = p[0].round() as i32;
-            let gy = h as i32 - 1 - p[1].round() as i32; // Y-flip
-            for dy in -r..=r {
-                for dx in -r..=r {
-                    if dx * dx + dy * dy > r * r {
-                        continue;
-                    }
-                    let x = cx + dx;
-                    let y = gy + dy;
-                    if x < 0 || y < 0 || x >= w as i32 || y >= h as i32 {
-                        continue;
-                    }
-                    let idx = (y as usize) * w + (x as usize);
-                    if grid[idx] != ocean && grid[idx] != deep {
-                        grid[idx] = river_id;
-                    }
+    let water = [BiomeTypeEnum::Ocean, BiomeTypeEnum::DeepOcean, BiomeTypeEnum::Lake]
+        .map(|b| b.to_id() as u8);
+    let to_world = |p: [f32; 2]| (Vec2::from(p) + 0.5) * cell_size;
+    for section in trace_rivers(rivers, to_world, |_| Ground::default()).iter().flatten() {
+        // Back to cells, whole numbers being cell centres.
+        let centre = section.pos / cell_size - 0.5;
+        let radius = (section.half_width / cell_size).max(0.5);
+        let (low, high) = ((centre - radius).ceil(), (centre + radius).floor());
+        for y in low.y.max(0.0) as usize..(high.y + 1.0).clamp(0.0, h as f32) as usize {
+            for x in low.x.max(0.0) as usize..(high.x + 1.0).clamp(0.0, w as f32) as usize {
+                let idx = y * w + x;
+                if centre.distance(Vec2::new(x as f32, y as f32)) <= radius
+                    && !water.contains(&grid[idx])
+                {
+                    grid[idx] = river_id;
                 }
             }
         }
     }
 }
 
-fn build_ymir_globals(
+/// Build world globals from a Ymir metric height field (LL-A).
+///
+/// Consumes the metric u16 `height` layer directly. The enriched heightmap
+/// pipeline (`generate_enriched_heightmap`, steps 1–8 — in particular step 4
+/// coastal-SDF and step 6 FBM detail) is **not** run: `heightmap_values` is the
+/// Ymir u16 copied verbatim (row 0 = south = world y 0), preserving full range and
+/// bathymetry with no u8 requantise. Land/sea is derived from
+/// `metres > sea_level_m` (temporary; coastline is LL-B, real biomes are LL-C).
+pub fn build_ymir_globals(
     map_name: &str,
     ymir: &YmirMap,
     grid_config: GridConfig,
@@ -470,23 +452,24 @@ fn build_ymir_globals(
     // LL-A height-only placeholder (Grassland land / Ocean water).
     let has_biome = !ymir.biome.is_empty();
 
-    // Y-flipped R16 heightmap + biome texture + flipped source buffers used by
-    // the per-chunk sampler. Ymir authors y=0 = south; the enriched path flips
-    // vertically at its step 8, so we match that orientation.
+    // R16 heightmap + biome texture + source buffers used by the per-chunk
+    // sampler. Every world buffer has row 0 = south = world y 0. Ymir rows are
+    // already in that order; only Azgaar PNGs (row 0 = north) need a flip, hence
+    // the `_flipped` names shared by both paths.
     let mut heightmap_values = vec![0u8; w * h * 2];
     let mut biome_values = vec![0u8; w * h * 4];
     let mut source_binary_flipped =
         image::ImageBuffer::<Luma<u8>, Vec<u8>>::new(hf.width, hf.height);
     let mut source_biome_flipped_rgba =
         image::ImageBuffer::<Rgba<u8>, Vec<u8>>::new(hf.width, hf.height);
-    // Resolved per-cell biome ids (Y-flipped), fed to sample_biome_for_chunk in
+    // Resolved per-cell biome ids, fed to sample_biome_for_chunk in
     // place of find_closest_biome on the Ymir path. Empty (→ None) if no biome.u8.
     let mut biome_ids: Vec<u8> = if has_biome { vec![0u8; w * h] } else { Vec::new() };
 
     // LL-D: derive a per-cell inland-water class (0 land / 1 ocean / 2 inland
     // water) from Ymir's water_class (ocean vs enclosed-below-sea) folded with
     // lake_mask (real drainage lakes, which sit on land at elevation so are
-    // water_class 0). A Y-flipped copy feeds the effective_binary and lake source
+    // water_class 0). It feeds the effective_binary and lake source
     // built below. `1` (ocean) is the only non-terrain class.
     let has_water_class = !ymir.water_class.is_empty();
     let has_lake_mask = !ymir.lake_mask.is_empty();
@@ -495,11 +478,9 @@ fn build_ymir_globals(
         if has_inland { vec![0u8; w * h] } else { Vec::new() };
 
     for y in 0..h {
-        let src_row = (h - 1 - y) * w; // vertical flip; raw Ymir row = h-1-y
-        let raw_y = (h - 1 - y) as u32;
-        let dst_row = y * w;
+        let row = y * w;
         for x in 0..w {
-            let v = hf.data[src_row + x];
+            let v = hf.data[row + x];
             let height_m = hf.metres_of_u16(v);
 
             // Land/sea authority: water_class (ocean vs enclosed-below-sea) when
@@ -508,9 +489,9 @@ fn build_ymir_globals(
             // and is the only non-terrain class — inland water keeps a terrain mesh
             // (lake bank) and is drawn by the lake pipeline, so it counts as "land"
             // for the ocean binary and the chunk source binary.
-            let lake_id = ymir.lake_id_at(x as u32, raw_y).unwrap_or(0);
+            let lake_id = ymir.lake_id_at(x as u32, y as u32).unwrap_or(0);
             let raw_class = if has_water_class {
-                ymir.water_class[src_row + x]
+                ymir.water_class[row + x]
             } else if height_m <= sea_level_m {
                 1
             } else {
@@ -525,17 +506,17 @@ fn build_ymir_globals(
             };
             let is_land = class != 1;
             if has_inland {
-                water_class_flipped[dst_row + x] = class;
+                water_class_flipped[row + x] = class;
             }
 
             let hb = v.to_le_bytes();
-            let ho = (dst_row + x) * 2;
+            let ho = (row + x) * 2;
             heightmap_values[ho] = hb[0];
             heightmap_values[ho + 1] = hb[1];
 
             let biome = if has_biome {
-                let whittaker_id = ymir.biome[src_row + x];
-                let temp_c = ymir.temperature_c_at(x as u32, raw_y);
+                let whittaker_id = ymir.biome[row + x];
+                let temp_c = ymir.temperature_c_at(x as u32, y as u32);
                 // Wetland vs Lake for inland water from the lake's shallow flag.
                 let lake_shallow =
                     lake_id != 0 && ymir.lake(lake_id).map(|l| l.shallow).unwrap_or(false);
@@ -550,13 +531,13 @@ fn build_ymir_globals(
             let bid = biome.to_id();
             let col = get_biome_color(&biome);
 
-            let bo = (dst_row + x) * 4;
+            let bo = (row + x) * 4;
             biome_values[bo] = (bid * 17) as u8; // R = primary biome id * 17
             biome_values[bo + 1] = (bid * 17) as u8; // G = secondary biome id * 17
             biome_values[bo + 2] = 0; // B = blend factor
             biome_values[bo + 3] = 255; // A
             if has_biome {
-                biome_ids[dst_row + x] = bid as u8;
+                biome_ids[row + x] = bid as u8;
             }
 
             source_binary_flipped
@@ -585,12 +566,12 @@ fn build_ymir_globals(
     }
 
     // LL-E: stamp Ymir river channels into the per-cell biome grid (River = 16),
-    // width by Strahler order. Per-cell only (never the id*17 biome texture, which
+    // as wide as `width_m`. Per-cell only (never the id*17 biome texture, which
     // caps at 15); drives hover ("River") + the Riverbank shore-type. Rivers are
     // painted by the dedicated river shader. Overrides land/lake cells, not ocean.
     let has_rivers = !ymir.rivers.segments.is_empty() && !biome_ids.is_empty();
     if has_rivers {
-        rasterize_rivers(&ymir.rivers, &mut biome_ids, w, h);
+        rasterize_rivers(&ymir.rivers, hf.metres_per_cell().max(1.0), &mut biome_ids, w, h);
     }
 
     if has_biome {
@@ -645,13 +626,11 @@ fn build_ymir_globals(
     };
 
     // Chunk grid — same convention as Azgaar (source px × scale ÷ CHUNK_SIZE),
-    // now expressed in metres (see the scale definition above).
-    let scaled_width = hf.width as f32 * scale.x;
-    let scaled_height = hf.height as f32 * scale.y;
-    let n_chunk_x = (scaled_width / constants::CHUNK_SIZE.x).ceil() as i32;
-    let n_chunk_y = (scaled_height / constants::CHUNK_SIZE.y).ceil() as i32;
-    let world_width = n_chunk_x as f32 * constants::CHUNK_SIZE.x;
-    let world_height = n_chunk_y as f32 * constants::CHUNK_SIZE.y;
+    // now expressed in metres (see the scale definition above). The last chunks
+    // reach past the map: textures keep the map size, or they would be stretched.
+    let map_size = Vec2::new(hf.width as f32, hf.height as f32) * scale;
+    let n_chunk_x = (map_size.x / constants::CHUNK_SIZE.x).ceil() as i32;
+    let n_chunk_y = (map_size.y / constants::CHUNK_SIZE.y).ceil() as i32;
 
     // Synthesize a minimal WorldMaps so the ocean/lake global builders and the
     // `global.maps.unwrap()` in generate_chunk_data are satisfied. Its luma u8
@@ -671,8 +650,8 @@ fn build_ymir_globals(
         heightmap_width: hf.width,
         heightmap_height: hf.height,
         heightmap_values: heightmap_values.clone(),
-        world_width,
-        world_height,
+        world_width: map_size.x,
+        world_height: map_size.y,
         world_units_per_cell: scale.x,
         metres_per_cell: hf.metres_per_cell(),
         metres_per_height_unit: hf.metres_per_height_unit(),
@@ -688,9 +667,8 @@ fn build_ymir_globals(
         source_lake_flipped,
         n_chunk_x,
         n_chunk_y,
+        map_size,
         scale,
-        sdf_resolution: 64,
-        max_distance: 150.0,
         grid_config: Some(grid_config),
         source_biome_flipped_rgba: Some(source_biome_flipped_rgba),
         enriched_heightmap: Some(heightmap_values),
@@ -731,8 +709,7 @@ fn build_ymir_globals(
 }
 
 /// Minimal `WorldMaps` synthesized from a Ymir height field for the ocean/lake
-/// global builders (and the `maps.unwrap()` in chunk generation). Unflipped
-/// (raw source orientation), matching the Azgaar `WorldMaps` convention.
+/// global builders (and the `maps.unwrap()` in chunk generation). Row 0 = south, as the ocean builder reads the heightmap without any flip.
 fn build_ymir_worldmaps(ymir: &YmirMap, n_chunk_x: i32, n_chunk_y: i32) -> WorldMaps {
     let hf = &ymir.height;
     let w = hf.width;
@@ -793,24 +770,21 @@ pub async fn load_or_generate_world_globals(
     db_tables: &DatabaseTables,
     source_kind: WorldSourceKind,
 ) -> WorldGlobalState {
-    let has_globals = db_tables
+    let cached = db_tables
         .terrain_global_data
         .load_terrain_global_data(map_name)
         .await
         .ok()
-        .flatten()
-        .is_some();
+        .flatten();
 
-    if has_globals {
+    if let Some(tg) = cached {
         tracing::info!("Found cached terrain globals, loading maps only...");
         // Log cached global data dimensions for diagnostic
-        if let Ok(Some(ref tg)) = db_tables.terrain_global_data.load_terrain_global_data(map_name).await {
-            tracing::info!(
-                "  [DIAG] Cached TerrainGlobalData: biome {}x{} ({} bytes), heightmap {}x{} ({} bytes)",
-                tg.biome_width, tg.biome_height, tg.biome_values.len(),
-                tg.heightmap_width, tg.heightmap_height, tg.heightmap_values.len(),
-            );
-        }
+        tracing::info!(
+            "  [DIAG] Cached TerrainGlobalData: biome {}x{} ({} bytes), heightmap {}x{} ({} bytes)",
+            tg.biome_width, tg.biome_height, tg.biome_values.len(),
+            tg.heightmap_width, tg.heightmap_height, tg.heightmap_values.len(),
+        );
         let t = std::time::Instant::now();
 
         // Ymir: the .ymir source is authoritative and cheap to reload; rebuild
@@ -820,7 +794,20 @@ pub async fn load_or_generate_world_globals(
             let ymir = YmirMap::load(map_name).expect("Failed to load Ymir map");
             let grid_config = setup_grid_config();
             let scale = Vec2::splat(100.);
-            let (global_state, _tgd) = build_ymir_globals(map_name, &ymir, grid_config, scale);
+            let (global_state, fresh) = build_ymir_globals(map_name, &ymir, grid_config, scale);
+            // Clients get the copy kept in the database, chunks included.
+            let up_to_date = fresh.is_some_and(|f| {
+                f.heightmap_values == tg.heightmap_values
+                    && f.biome_values == tg.biome_values
+                    && f.world_width == tg.world_width
+                    && f.sea_level_norm == tg.sea_level_norm
+            });
+            if !up_to_date {
+                tracing::error!(
+                    "La base garde une ancienne version de {map_name} : lancer --clear puis \
+                     --generate-globals pour cette carte"
+                );
+            }
             tracing::info!(
                 "✓ Ymir world globals rebuilt in {:?} ({}x{} chunks)",
                 t.elapsed(),
@@ -864,9 +851,8 @@ pub async fn load_or_generate_world_globals(
             source_lake_flipped,
             n_chunk_x,
             n_chunk_y,
+            map_size: Vec2::new(n_chunk_x as f32, n_chunk_y as f32) * constants::CHUNK_SIZE,
             scale,
-            sdf_resolution: 64,
-            max_distance: 150.0,
             grid_config: Some(grid_config),
             source_biome_flipped_rgba: Some(source_biome_flipped),
             enriched_heightmap: enriched_hm,
@@ -1048,10 +1034,7 @@ pub async fn generate_chunk_data(
             global.enriched_heightmap.as_ref().map(|data| {
                 (data.as_slice(), global.enriched_heightmap_width, global.enriched_heightmap_height)
             }),
-            (
-                global.n_chunk_x as f32 * constants::CHUNK_SIZE.x,
-                global.n_chunk_y as f32 * constants::CHUNK_SIZE.y,
-            ),
+            global.map_size.into(),
             global.water_threshold_norm,
             global.ymir_biome_ids.as_deref(),
         )

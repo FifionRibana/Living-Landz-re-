@@ -13,6 +13,12 @@ mod state;
 pub mod states;
 mod ui;
 
+#[cfg(feature = "showcase")]
+fn main() {
+    ui::showcase::run();
+}
+
+#[cfg(not(feature = "showcase"))]
 fn main() {
     // Load .env (walks up parent dirs) so AUTH_HTTP_URL / AUTH_HTTP_HOST are picked up
     dotenv::dotenv().ok();
@@ -75,12 +81,12 @@ fn main() {
             grid::GridPlugin,
             networking::NetworkingPlugin,
             rendering::terrain::TerrainPlugin,
-            rendering::ocean::OceanPlugin,
-            rendering::lake::LakePlugin,
+            rendering::water::WaterPlugin,
             rendering::river::RiverPlugin,
+            rendering::cliff::CliffPlugin,
+            rendering::weather::WeatherPlugin,
             rendering::territory::TerritoryBorderPlugin,
             rendering::mist::MistPlugin,
-            ui::frosted_glass::FrostedGlassPlugin,
             ui::debug::DebugUiPlugin,
             ui::UiPlugin,
             ui::minimap::MinimapPlugin,

@@ -20,9 +20,14 @@ use super::materials::TerrainMaterial;
 use crate::camera::MainCamera;
 use crate::rendering::terrain::components::TreeChunkMesh;
 use crate::rendering::terrain::materials::{
-    BiomeParams, ChunkInfo, HeightmapParams, LakeParams, MetricParams, RoadParams, SdfParams, TreeMaterial,
+    BiomeParams, ChunkInfo, HeightmapParams, MetricParams, RoadParams, ShoreParams, TreeMaterial,
 };
+use crate::rendering::cliff::is_steep;
+use crate::rendering::river::ART_METRES_PER_UNIT;
+use crate::rendering::water::{WaterMaterial, spawn_chunk_water};
 use crate::state::resources::{ConnectionStatus, WorldCache};
+
+const TERRAIN_Z: f32 = -1000.0;
 
 pub fn initialize_terrain(
     connection: Res<ConnectionStatus>,
@@ -140,6 +145,7 @@ pub fn spawn_terrain(
     mut meshes: ResMut<Assets<Mesh>>,
     mut terrain_materials: ResMut<Assets<TerrainMaterial>>,
     mut tree_materials: ResMut<Assets<TreeMaterial>>,
+    mut water_materials: ResMut<Assets<WaterMaterial>>,
     mut images: ResMut<Assets<Image>>,
     terrains: Query<&Terrain>,
     tree_meshes: Query<&TreeChunkMesh>,
@@ -294,53 +300,10 @@ pub fn spawn_terrain(
             MetricParams::default()
         };
 
-        let (lake_sdf_texture, lake_params) = if let Some(lh) = world_cache.get_lake_sdf_handle() {
-            (
-                lh.clone(),
-                LakeParams {
-                    has_lake: 1.0,
-                    ..default()
-                },
-            )
-        } else {
-            let dummy = images.add(Image::new(
-                Extent3d {
-                    width: 1,
-                    height: 1,
-                    depth_or_array_layers: 1,
-                },
-                TextureDimension::D2,
-                vec![255u8],
-                TextureFormat::R8Unorm,
-                default(),
-            ));
-            (dummy, LakeParams::default())
-        };
-
-        let ocean_sdf_texture = if let Some(oh) = world_cache.get_ocean_sdf_handle() {
-            oh.clone()
-        } else {
-            images.add(Image::new(
-                Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
-                TextureDimension::D2,
-                vec![128u8], // neutral SDF = on coast
-                TextureFormat::R8Unorm,
-                default(),
-            ))
-        };
-
-        let material_handle = if let Some(sdf) = terrain.sdf_data.first() {
-            // Log SDF stats for diagnosis
-            if terrain.id.x % 20 == 0 && terrain.id.y % 20 == 0 {
-                let min_v = sdf.values.iter().copied().min().unwrap_or(0);
-                let max_v = sdf.values.iter().copied().max().unwrap_or(0);
-                let avg_v = sdf.values.iter().map(|&v| v as f32).sum::<f32>() / sdf.values.len() as f32;
-                info!(
-                    "[SDF DIAG] chunk ({},{}) sdf: min={} max={} avg={:.0} len={}",
-                    terrain.id.x, terrain.id.y, min_v, max_v, avg_v, sdf.values.len()
-                );
-            }
-            let sdf_texture = create_sdf_texture_from_data(sdf, &mut images);
+        let mut water = None;
+        let material_handle = if let [sea, lake, ..] = terrain.sdf_data.as_slice() {
+            let sdf_texture = create_shore_texture(sea, lake, &mut images);
+            water = Some(([sea, lake], sdf_texture.clone()));
 
             let (road_texture, road_params) = if let Some(ref road_sdf) = terrain.road_sdf_data {
                 let road_tex = create_road_sdf_texture(road_sdf, &mut images);
@@ -368,13 +331,9 @@ pub fn spawn_terrain(
 
             MeshMaterial2d(terrain_materials.add(TerrainMaterial {
                 sdf_texture,
-                sdf_params: SdfParams {
-                    // Calibrated for global ocean SDF (max_distance=50 world units).
-                    // sdf_signed ±1.0 = ±50 world units from coastline.
-                    beach_start: -0.3,  // 15 units into water
-                    beach_end: 1.0,     // 50 units into land (full SDF range)
-                    has_coast: 1.0,
-                    _padding: 0.0,
+                shore_params: ShoreParams {
+                    has_shore: 1.0,
+                    ..default()
                 },
                 road_sdf_texture: road_texture,
                 road_params,
@@ -391,9 +350,6 @@ pub fn spawn_terrain(
                 biome_params,
                 heightmap_texture: heightmap_texture.clone(),
                 heightmap_params,
-                lake_sdf_texture: lake_sdf_texture.clone(),
-                lake_params,
-                ocean_sdf_texture: ocean_sdf_texture.clone(),
                 metric_params,
                 ..default()
             }))
@@ -434,24 +390,26 @@ pub fn spawn_terrain(
                 biome_params,
                 heightmap_texture: heightmap_texture.clone(),
                 heightmap_params,
-                lake_sdf_texture: lake_sdf_texture.clone(),
-                lake_params,
-                ocean_sdf_texture: ocean_sdf_texture.clone(),
                 metric_params,
                 ..default()
             }))
         };
 
-        commands.spawn((
+        let mut chunk = commands.spawn((
             Name::new(format!("Terrain_{}_{}", terrain.id.x, terrain.id.y)),
-            Mesh2d(mesh_handle),
+            Mesh2d(mesh_handle.clone()),
             material_handle,
-            Transform::from_translation(world_position.extend(-1000.0)),
+            Transform::from_translation(world_position.extend(TERRAIN_Z)),
             Terrain {
                 name: terrain_name.clone(),
                 id: terrain.id,
             },
         ));
+        if let Some((shores, sdf_texture)) = water {
+            chunk.with_children(|chunk| {
+                spawn_chunk_water(chunk, &mut water_materials, shores, &mesh_handle, &sdf_texture, TERRAIN_Z);
+            });
+        }
 
         // Spawn per-chunk tree mesh (if not already spawned)
         let already_has_trees = tree_meshes.iter().any(|tm| tm.chunk_id == terrain.id);
@@ -461,13 +419,19 @@ pub fn spawn_terrain(
                     .get_or_insert_with(|| {
                         MeshMaterial2d(tree_materials.add(TreeMaterial {
                             texture: atlas_image.clone(),
+                            metres_per_unit: ART_METRES_PER_UNIT,
+                            tint: 0.38,
+                            cutoff: 0.5,
                         }))
                     })
                     .clone();
 
                 let chunk_buildings = world_cache.buildings_for_chunk(&terrain.id);
                 if let Some(tree_mesh) =
-                    build_tree_mesh_for_chunk(&chunk_buildings, &grid_config, &tree_atlas)
+                    build_tree_mesh_for_chunk(&chunk_buildings, &grid_config, &tree_atlas, |p| {
+                        let steep = world_cache.get_terrain_global().is_some_and(|map| is_steep(map, p));
+                        (biome_at(&world_cache, p), !steep && !in_water(terrain, p))
+                    })
                 {
                     let quad_count = tree_mesh
                         .attribute(Mesh::ATTRIBUTE_POSITION)
@@ -502,9 +466,11 @@ pub fn spawn_building(
     world_cache_opt: Option<Res<WorldCache>>,
     buildings: Query<&Building>,
     images: Res<Assets<Image>>,
-    tree_atlas: Res<TreeAtlas>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<TreeMaterial>>,
     building_atlas: Res<BuildingAtlas>,
     grid_config: Res<GridConfig>,
+    mut material_of: Local<HashMap<AssetId<Image>, Handle<TreeMaterial>>>,
 ) {
     let Some(world_cache) = world_cache_opt else {
         return;
@@ -513,219 +479,92 @@ pub fn spawn_building(
     let spawned_buildings: HashSet<_> = buildings.iter().map(|b| b.id).collect();
 
     for building in world_cache.loaded_buildings() {
-        let building_base = &building.base_data;
-
-        let building_id = building_base.id;
-        if spawned_buildings.contains(&(building_id as i64)) {
+        let base = &building.base_data;
+        let id = base.id as i64;
+        if spawned_buildings.contains(&id) {
             continue;
         }
 
-        let mut rng = rand::rngs::StdRng::seed_from_u64(building_id);
-
-        let mut world_position = grid_config
-            .layout
-            .hex_to_world_pos(Hex::new(building_base.cell.q, building_base.cell.r));
-
-        match (&building_base.category, &building.specific_data) {
-            (BuildingCategoryEnum::Natural, BuildingSpecific::Tree(_tree_data)) => {
-                // Trees are rendered via instanced mesh merging in spawn_tree_meshes
-                continue;
-            }
-            (
-                _,
-                BuildingSpecific::ManufacturingWorkshop(data),
-            ) => {
-                spawn_building_sprite(
-                    &mut commands,
-                    &building_atlas,
-                    &images,
-                    data.workshop_type.to_building_type(),
-                    0,
-                    building_id,
-                    world_position,
-                    "Workshop",
-                );
-            }
-            (_, BuildingSpecific::Agriculture(data)) => {
-                spawn_building_sprite(
-                    &mut commands,
-                    &building_atlas,
-                    &images,
-                    data.agriculture_type.to_building_type(),
-                    0,
-                    building_id,
-                    world_position,
-                    "Farm",
-                );
-            }
-            (BuildingCategoryEnum::AnimalBreeding, BuildingSpecific::AnimalBreeding(data)) => {
-                let variant = 0; // Use first variant, could be randomized
-                spawn_building_sprite(
-                    &mut commands,
-                    &building_atlas,
-                    &images,
-                    data.animal_type.to_building_type(),
-                    variant,
-                    building_id,
-                    world_position,
-                    "AnimalBreeding",
-                );
-            }
-            (_, BuildingSpecific::Entertainment(data)) => {
-                spawn_building_sprite(
-                    &mut commands,
-                    &building_atlas,
-                    &images,
-                    data.entertainment_type.to_building_type(),
-                    0,
-                    building_id,
-                    world_position,
-                    "Entertainment",
-                );
-            }
-            (_, BuildingSpecific::Cult(data)) => {
-                spawn_building_sprite(
-                    &mut commands,
-                    &building_atlas,
-                    &images,
-                    data.cult_type.to_building_type(),
-                    0,
-                    building_id,
-                    world_position,
-                    "Cult",
-                );
-            }
-            (_, BuildingSpecific::Commerce(data)) => {
-                spawn_building_sprite(
-                    &mut commands,
-                    &building_atlas,
-                    &images,
-                    data.commerce_type.to_building_type(),
-                    0,
-                    building_id,
-                    world_position,
-                    "Commerce",
-                );
-            }
-            _ => {
-                // Try to render using building_type_id from base_data (residential, defense, etc.)
-                if let Some(bt) = BuildingTypeEnum::from_id(building_base.building_type_id) {
-                    spawn_building_sprite(
-                        &mut commands,
-                        &building_atlas,
-                        &images,
-                        bt,
-                        0,
-                        building_id,
-                        world_position,
-                        "Generic",
-                    );
-                    continue;
-                }
-                let color = Color::srgba(0.5, 0.5, 0.5, 1.0);
-                let size = Vec2::new(32.0, 32.0);
-
-                commands.spawn((
-                    Name::new(format!("Building_{}", building_id)),
-                    Sprite {
-                        color,
-                        custom_size: Some(size),
-                        ..default()
-                    },
-                    Transform::from_translation(world_position.extend(-world_position.y * 0.0001)),
-                    GlobalTransform::default(),
-                    Visibility::default(),
-                    Building {
-                        id: building_id as i64,
-                    },
-                ));
-            }
+        let building_type = match &building.specific_data {
+            // Trees are drawn by build_tree_mesh_for_chunk.
+            BuildingSpecific::Tree(_) if base.category == BuildingCategoryEnum::Natural => continue,
+            BuildingSpecific::ManufacturingWorkshop(data) => Some(data.workshop_type.to_building_type()),
+            BuildingSpecific::Agriculture(data) => Some(data.agriculture_type.to_building_type()),
+            BuildingSpecific::AnimalBreeding(data) => Some(data.animal_type.to_building_type()),
+            BuildingSpecific::Entertainment(data) => Some(data.entertainment_type.to_building_type()),
+            BuildingSpecific::Cult(data) => Some(data.cult_type.to_building_type()),
+            BuildingSpecific::Commerce(data) => Some(data.commerce_type.to_building_type()),
+            // Residential, defense, etc.
+            _ => BuildingTypeEnum::from_id(base.building_type_id),
         };
-    }
-}
 
-fn spawn_building_sprite(
-    commands: &mut Commands,
-    building_atlas: &BuildingAtlas,
-    images: &Assets<Image>,
-    building_type: BuildingTypeEnum,
-    variant: usize,
-    building_id: u64,
-    world_position: Vec2,
-    category_name: &str,
-) {
-    if building_type == BuildingTypeEnum::PlaceMarche {
-        info!("BUILDING TYPE {:?} SPAWN REQUEST", building_type);
-    }
-    if let Some(image_handle) = building_atlas.get_sprite(building_type, variant) {
-        let image_size = images.get(image_handle).map(|img| {
-            let size = img.texture_descriptor.size;
-            Vec2::new(size.width as f32, size.height as f32)
+        let position = grid_config
+            .layout
+            .hex_to_world_pos(Hex::new(base.cell.q, base.cell.r));
+        let depth = -position.y * 0.0001;
+        let name = Name::new(format!("Building_{id}"));
+
+        let Some(image) = building_type.and_then(|t| building_atlas.get_sprite(t, 0)) else {
+            warn!("No image for building {id} ({building_type:?})");
+            commands.spawn((
+                name,
+                Sprite {
+                    color: Color::srgba(0.6, 0.4, 0.2, 1.0),
+                    custom_size: Some(Vec2::splat(32.0)),
+                    ..default()
+                },
+                Transform::from_translation(position.extend(depth)),
+                Building { id },
+            ));
+            continue;
+        };
+        // Not loaded yet: the next frames will try again.
+        let Some(image_size) = images.get(image).map(|i| i.size_f32()) else {
+            continue;
+        };
+
+        let size = Vec2::new(1.0, image_size.y / image_size.x) * 2.0 * HEX_SIZE;
+        let [a, b, blend] = biome_at(&world_cache, position);
+        let quad = Mesh::from(Rectangle::from_size(size))
+            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[a, b, blend, 1.0]; 4]);
+        let material = material_of.entry(image.id()).or_insert_with(|| {
+            materials.add(TreeMaterial {
+                texture: image.clone(),
+                metres_per_unit: ART_METRES_PER_UNIT,
+                tint: 0.20,
+                cutoff: 0.0,
+            })
         });
 
-        let custom_size = image_size.map(|size| Vec2::new(2.0 * HEX_SIZE, 2.0 * HEX_SIZE * (size.y / size.x)));
-
-        let position = Vec2::new(world_position.x, world_position.y + 8.);
-
         commands.spawn((
-            Name::new(format!("{}_{}", category_name, building_id)),
-            Sprite {
-                image: image_handle.clone(),
-                custom_size,
-                ..default()
-            },
-            Transform::from_translation(position.extend(-world_position.y * 0.0001)),
-            GlobalTransform::default(),
-            Visibility::default(),
-            Building {
-                id: building_id as i64,
-            },
-        ));
-    } else {
-        // Fallback: colored square if sprite not found
-        warn!(
-            "Sprite '{:?}' variant {} not found in building atlas",
-            building_type, variant
-        );
-        let color = Color::srgba(0.6, 0.4, 0.2, 1.0);
-        let size = Vec2::new(32.0, 32.0);
-
-        commands.spawn((
-            Name::new(format!("{}_{}", category_name, building_id)),
-            Sprite {
-                color,
-                custom_size: Some(size),
-                ..default()
-            },
-            Transform::from_translation(world_position.extend(-world_position.y * 0.0001)),
-            GlobalTransform::default(),
-            Visibility::default(),
-            Building {
-                id: building_id as i64,
-            },
+            name,
+            Mesh2d(meshes.add(quad)),
+            MeshMaterial2d(material.clone()),
+            Transform::from_xyz(position.x, position.y + 8.0, depth),
+            Building { id },
         ));
     }
 }
 
-// Converts sdf data into a bevy Image texture
-pub fn create_sdf_texture_from_data(
-    sdf_data: &TerrainChunkSdfData,
+/// Distance to the sea in red, to the lakes in green.
+fn create_shore_texture(
+    sea: &TerrainChunkSdfData,
+    lake: &TerrainChunkSdfData,
     images: &mut Assets<Image>,
 ) -> Handle<Image> {
-    let res = sdf_data.resolution as u32;
-
-    let image = Image::new(
+    let res = sea.resolution as u32;
+    let mut image = Image::new(
         Extent3d {
             width: res,
             height: res,
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,
-        sdf_data.values.clone(),
-        TextureFormat::R8Unorm,
-        default(),
+        sea.values.iter().zip(&lake.values).flat_map(|(s, l)| [*s, *l]).collect(),
+        TextureFormat::Rg8Unorm,
+        RenderAssetUsages::RENDER_WORLD,
     );
-
+    image.sampler = bevy::image::ImageSampler::linear();
     images.add(image)
 }
 
@@ -812,12 +651,6 @@ pub fn setup_default_terrain_material(
 
     let _default_material = materials.add(TerrainMaterial {
         sdf_texture: dummy_texture,
-        sdf_params: SdfParams {
-            beach_start: 0.,
-            beach_end: 0.2,
-            has_coast: 0.0,
-            _padding: 0.0,
-        },
         ..default()
     });
 }
@@ -1027,17 +860,44 @@ pub fn build_tree_atlas(
 struct TreeQuad {
     pos: Vec2,
     size: f32,
+    /// Ground under the trunk, see [`biome_at`].
+    biome: [f32; 3],
     uvs: [f32; 4], // u_min, v_min, u_max, v_max
     flip_x: bool,
 }
 
-/// Build a tree mesh for a single chunk's buildings.
+/// Biome texel under a point: first id, second id (both over 15) and their blend.
+fn biome_at(cache: &WorldCache, pos: Vec2) -> [f32; 3] {
+    let Some(map) = cache.get_terrain_global() else {
+        return [5.0 / 15.0, 5.0 / 15.0, 0.0];
+    };
+    let texel = |p: f32, world: f32, size: u32| (p / world * size as f32).clamp(0.0, size as f32 - 1.0) as usize;
+    let x = texel(pos.x, map.world_width, map.biome_width);
+    let y = texel(pos.y, map.world_height, map.biome_height);
+    let i = (y * map.biome_width as usize + x) * 4;
+    [0, 1, 2].map(|k| map.biome_values.get(i + k).map_or(0.0, |v| *v as f32 / 255.0))
+}
+
+/// Whether a point of the chunk, or just past it, is in the sea or in a lake, or at the
+/// very edge: 7 units, half the step of the grid.
+fn in_water(terrain: &TerrainChunkData, pos: Vec2) -> bool {
+    let origin = Vec2::new(terrain.id.x as f32, terrain.id.y as f32) * CHUNK_SIZE;
+    let uv = ((pos - origin) / CHUNK_SIZE).clamp(Vec2::ZERO, Vec2::ONE);
+    terrain.sdf_data.iter().any(|sdf| {
+        let points = sdf.resolution as usize;
+        let p = (uv * (points - 1) as f32).round();
+        sdf.values[p.y as usize * points + p.x as usize] < 140
+    })
+}
+
+/// Build a tree mesh for a single chunk's buildings, neither in water nor on a cliff.
 /// Returns None if the chunk has no trees.
 /// Vertex Z = -world_y * 0.0001 for depth-buffer Y-sorting (same as building sprites).
 fn build_tree_mesh_for_chunk(
     buildings: &[&BuildingData],
     grid_config: &GridConfig,
     tree_atlas: &TreeAtlas,
+    ground_at: impl Fn(Vec2) -> ([f32; 3], bool),
 ) -> Option<Mesh> {
     let mut quads: Vec<TreeQuad> = Vec::new();
 
@@ -1098,9 +958,18 @@ fn build_tree_mesh_for_chunk(
 
             let pos = Vec2::new(cell_pos.x + offset_x, cell_pos.y + offset_y + 8.0);
 
+            let size = 2.0 * HEX_SIZE * scale_var;
+            // The 128 px drawing fills the top left quarter of its 256 px atlas cell.
+            let foot = Vec2::new(if flip_x { 0.25 } else { -0.25 }, 0.02) * size;
+            let (biome, can_grow) = ground_at(pos + foot);
+            if !can_grow {
+                continue;
+            }
+
             quads.push(TreeQuad {
                 pos,
-                size: 2.0 * HEX_SIZE * scale_var,
+                size,
+                biome,
                 uvs: sub_uvs,
                 flip_x,
             });
@@ -1117,6 +986,7 @@ fn build_tree_mesh_for_chunk(
     let mut positions: Vec<[f32; 3]> = Vec::with_capacity(quads.len() * 4);
     let mut uvs_out: Vec<[f32; 2]> = Vec::with_capacity(quads.len() * 4);
     let mut indices: Vec<u32> = Vec::with_capacity(quads.len() * 6);
+    let mut colors: Vec<[f32; 4]> = Vec::with_capacity(quads.len() * 4);
 
     for quad in &quads {
         let base_idx = positions.len() as u32;
@@ -1130,6 +1000,10 @@ fn build_tree_mesh_for_chunk(
         positions.push([quad.pos.x + half, quad.pos.y - half, z]);
         positions.push([quad.pos.x + half, quad.pos.y + half, z]);
         positions.push([quad.pos.x - half, quad.pos.y + half, z]);
+
+        // The shader reads the biome and the height in the image.
+        let [a, b, blend] = quad.biome;
+        colors.extend([0.0, 0.0, 1.0, 1.0].map(|height| [a, b, blend, height]));
 
         let [u_min, v_min, u_max, v_max] = quad.uvs;
         let (ul, ur) = if quad.flip_x {
@@ -1160,6 +1034,7 @@ fn build_tree_mesh_for_chunk(
         )
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs_out)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
         .with_inserted_indices(Indices::U32(indices)),
     )

@@ -1,0 +1,874 @@
+//! The sheet of a cell or of its building: identity, state, content, then one main action.
+
+use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
+use shared::grid::{GridCell, GridConfig};
+use shared::{BiomeTypeEnum, BuildingTypeEnum, ResourceSpecificTypeEnum, ShoreType};
+
+use super::facts::{Facts, Task};
+use super::orders::Order;
+use super::{Drawn, Go, Kit, Nav, Region, clock, show};
+use crate::camera::MainCamera;
+use crate::grid::resources::SelectedHexes;
+use crate::states::{GameView, Overlay};
+use crate::ui::resources::{CellState, UnitSelectionState};
+use crate::ui::systems::{get_building_background_path, get_terrain_background_path};
+use crate::ui::text::{self, Key};
+use crate::ui::theme::{self, Theme};
+use crate::ui::widgets::*;
+
+pub const WIDTH: f32 = 380.0;
+
+/// What the server lets a player build.
+pub const BUILDABLE: [BuildingTypeEnum; 19] = {
+    use BuildingTypeEnum::*;
+    [
+        Campement,
+        HuttePalierI,
+        ChaumierePalierI,
+        Ferme,
+        Cuisine,
+        Brasserie,
+        Abattoir,
+        Glaciere,
+        Etable,
+        Porcherie,
+        Bergerie,
+        Ecurie,
+        Forge,
+        Fonderie,
+        Verrerie,
+        AtelierCharpentier,
+        PlaceMarche,
+        LieuDeCulte,
+        Theatre,
+    ]
+};
+
+/// Those to live in.
+pub const HOMES: std::ops::Range<usize> = 0..3;
+
+/// Families of the list of buildings: an icon, and where they lie in `BUILDABLE`.
+const FAMILIES: [(&str, Key, std::ops::Range<usize>); 6] = [
+    ("tout", Key::Every, 0..19),
+    ("maison", Key::Homes, HOMES),
+    ("pain", Key::Food, 3..8),
+    ("vache", Key::Animals, 8..12),
+    ("marteau", Key::Workshops, 12..16),
+    ("hotel", Key::Services, 16..19),
+];
+
+#[derive(Clone, Copy, PartialEq, Default)]
+pub enum Page {
+    #[default]
+    Overview,
+    /// Choosing what to build, in one family.
+    Buildings(usize),
+    Building(BuildingTypeEnum),
+    Recipes,
+    Demolish,
+}
+
+#[derive(PartialEq)]
+pub struct CellSheet {
+    pub cell: GridCell,
+    pub inside: bool,
+    pub page: Page,
+    pub title: String,
+    pub icon: Option<Handle<Image>>,
+    pub picture: Handle<Image>,
+    pub shore: Key,
+    /// Quality and state of the building, out of 5.
+    pub levels: Option<[f32; 2]>,
+    /// One for each line of production of the building.
+    pub lines: Vec<Option<Task>>,
+    /// Other works on the cell: a building site, a harvest.
+    pub works: Vec<Task>,
+    /// Name, time and gain of what can be gathered.
+    pub gathers: Vec<(ResourceSpecificTypeEnum, String, String, i32)>,
+    pub someone_here: bool,
+    /// People chosen elsewhere, who could come.
+    pub could_come: usize,
+    pub can_build: bool,
+    pub can_found: bool,
+    pub built: bool,
+    /// Needed by the building or for each recipe.
+    pub offers: Vec<Offer>,
+}
+
+/// Something to build or to make.
+#[derive(PartialEq, Clone)]
+pub struct Offer {
+    pub order: Order,
+    pub name: String,
+    pub image: Option<Handle<Image>>,
+    pub time: Option<String>,
+    /// Name, how many are needed, how many the lord carries.
+    pub costs: Vec<(String, i32, i32)>,
+}
+
+/// On the panel of a sheet laid beside its cell.
+#[derive(Component)]
+pub struct Beside(pub GridCell);
+
+/// The two halves of the line from the cell to its sheet: the edge, and the thread inside.
+#[derive(Component)]
+pub(super) struct Link;
+
+pub(super) fn update(
+    mut commands: Commands,
+    mut kit: Kit,
+    drawn: Query<(Entity, &Drawn<CellSheet>)>,
+    facts: Facts,
+    mut nav: ResMut<Nav>,
+    view: Res<State<GameView>>,
+    overlay: Res<State<Overlay>>,
+    selected: Res<SelectedHexes>,
+    inside: Res<CellState>,
+    chosen: Res<UnitSelectionState>,
+    mut last: Local<Option<GridCell>>,
+) {
+    let cell = match view.get() {
+        GameView::Cell => inside.cell(),
+        GameView::Map => selected.ids.last().map(GridCell::from_hex),
+        _ => None,
+    }
+    .filter(|_| *overlay.get() == Overlay::None && !nav.closed);
+    if cell.is_some() && *last != cell {
+        *last = cell;
+        nav.page = Page::Overview;
+    }
+    let sheet = cell.map(|cell| {
+        let data = facts.world.get_cell(&cell);
+        let biome = data.map_or(BiomeTypeEnum::Undefined, |data| data.biome);
+        use BiomeTypeEnum::*;
+        let on_water = matches!(biome, Ocean | DeepOcean | Lake | River);
+        let kind = facts.building(&cell);
+        let building = kind.and(facts.world.get_building(&cell));
+        let (mut lines, mut works) = (vec![], vec![]);
+        for task in facts.tasks().into_iter().filter(|task| task.cell == cell) {
+            if kind.is_some_and(|kind| lines.len() < kind.production_lines() as usize) {
+                lines.push(Some(task));
+            } else {
+                works.push(task);
+            }
+        }
+        lines.resize(
+            kind.map_or(0, |kind| kind.production_lines() as usize),
+            None,
+        );
+        let people = facts.people();
+        let lord = facts.player.lord.as_ref().and_then(|l| facts.person(l.id));
+        CellSheet {
+            cell,
+            inside: *view.get() == GameView::Cell,
+            page: nav.page,
+            title: facts.place(&cell),
+            icon: kind.and_then(|kind| facts.building_image(kind)),
+            picture: kit.theme.image(&match building {
+                Some(building) => get_building_background_path(building),
+                None => get_terrain_background_path(biome),
+            }),
+            shore: match data.map(|data| data.shore_type) {
+                None => Key::Unknown,
+                Some(_) if on_water => Key::OpenWater,
+                Some(ShoreType::None) => Key::Inland,
+                Some(ShoreType::Shoreline) => Key::Shoreline,
+                Some(ShoreType::Lakebank) => Key::Lakebank,
+                Some(ShoreType::Riverbank) => Key::Riverbank,
+            },
+            levels: building.map(|b| {
+                let b = &b.base_data;
+                [b.quality * 5.0, (b.durability - b.damage) * 5.0]
+            }),
+            lines,
+            works,
+            gathers: gathers(&facts, biome, kind),
+            someone_here: people.iter().any(|person| person.cell == cell),
+            could_come: chosen
+                .selected_ids()
+                .iter()
+                .filter_map(|id| facts.person(*id))
+                .filter(|person| person.cell != cell)
+                .count(),
+            can_build: facts.can_build(&cell),
+            can_found: facts.player.organization.is_none()
+                && lord.is_some_and(|lord| lord.cell == cell),
+            built: kind.is_some(),
+            offers: offers(&facts, nav.page, kind),
+        }
+    });
+    show(&mut commands, &mut kit, &drawn, sheet);
+}
+
+/// What the land gives. The server gathers anything anywhere: only offer what is really there.
+fn gathers(
+    facts: &Facts,
+    biome: BiomeTypeEnum,
+    building: Option<BuildingTypeEnum>,
+) -> Vec<(ResourceSpecificTypeEnum, String, String, i32)> {
+    use BiomeTypeEnum::*;
+    use ResourceSpecificTypeEnum as Resource;
+    let there: &[Resource] = match (building, biome) {
+        (Some(BuildingTypeEnum::Mine), _) => &[Resource::Ore, Resource::Metal],
+        (Some(BuildingTypeEnum::Carriere | BuildingTypeEnum::SiteExtraction), _) => {
+            &[Resource::Mineral]
+        }
+        (Some(_), _) => &[],
+        (
+            None,
+            TropicalSeasonalForest
+            | TropicalRainForest
+            | TropicalDeciduousForest
+            | TemperateRainForest
+            | Taiga,
+        ) => &[Resource::Wood],
+        _ => &[],
+    };
+    there
+        .iter()
+        .flat_map(|resource| {
+            facts
+                .game
+                .harvest_yields
+                .iter()
+                .find(|y| y.resource_specific_type_id == resource.to_id())
+                .map(|y| {
+                    let time = clock::duration(y.duration_seconds);
+                    (
+                        *resource,
+                        facts.item(y.result_item_id),
+                        time,
+                        y.base_quantity,
+                    )
+                })
+        })
+        .collect()
+}
+
+pub fn build_offer(facts: &Facts, kind: BuildingTypeEnum) -> Offer {
+    Offer {
+        order: Order::Build(kind),
+        name: text::building(kind).into(),
+        image: facts.building_image(kind),
+        time: None,
+        costs: facts
+            .game
+            .building_costs(kind.to_id() as i32)
+            .iter()
+            .map(|c| (facts.item(c.item_id), c.quantity, facts.carried(c.item_id)))
+            .collect(),
+    }
+}
+
+fn offers(facts: &Facts, page: Page, kind: Option<BuildingTypeEnum>) -> Vec<Offer> {
+    let cost = |item: i32, quantity: i32| (facts.item(item), quantity, facts.carried(item));
+    let build = |kind: &BuildingTypeEnum| build_offer(facts, *kind);
+    match (page, kind) {
+        (Page::Buildings(family), _) => BUILDABLE[FAMILIES[family].2.clone()]
+            .iter()
+            .map(build)
+            .collect(),
+        (Page::Building(kind), _) => vec![build(&kind)],
+        (Page::Recipes, Some(kind)) => facts
+            .game
+            .recipes_for_building(kind.to_id())
+            .iter()
+            .map(|recipe| Offer {
+                order: Order::Craft(recipe.id),
+                name: format!("{} × {}", facts.recipe(recipe.id), recipe.result_quantity),
+                image: None,
+                time: Some(clock::duration(recipe.craft_duration_seconds)),
+                costs: recipe
+                    .ingredients
+                    .iter()
+                    .map(|i| cost(i.item_id, i.quantity))
+                    .collect(),
+            })
+            .collect(),
+        _ => vec![],
+    }
+}
+
+impl Region for CellSheet {
+    fn draw(&self, p: &mut ChildSpawnerCommands, kit: &mut Kit) {
+        let theme = kit.theme.clone();
+        if !self.inside {
+            for (height, color) in [(5, theme::OUTLINE), (2, Color::WHITE)] {
+                p.spawn((
+                    Link,
+                    Node {
+                        position_type: PositionType::Absolute,
+                        height: px(height),
+                        ..default()
+                    },
+                    BackgroundColor(color),
+                    Visibility::Hidden,
+                ));
+            }
+        }
+        let place = Node {
+            position_type: PositionType::Absolute,
+            top: px(71),
+            right: px(12),
+            width: px(WIDTH),
+            max_height: vh(88),
+            ..default()
+        };
+        let mut sheet = panel(p, &kit.fabrics, place);
+        if !self.inside {
+            sheet.insert(Beside(self.cell));
+        }
+        sheet.with_children(|p| {
+            self.identity(p, &theme);
+            match self.page {
+                Page::Overview => self.overview(p, kit, &theme),
+                Page::Buildings(family) => self.choose(p, &theme, family),
+                Page::Building(_) => self.confirm(p, &theme),
+                Page::Recipes => self.recipes(p, &theme),
+                Page::Demolish => {
+                    p.spawn(theme.title(Key::ReallyDemolish, 22.0));
+                    p.spawn(theme.text(Key::NoUndo, theme::MUTED));
+                    self.answer(p, &theme, Key::Demolish, Order::Demolish, Page::Overview);
+                }
+            }
+        });
+    }
+}
+
+impl CellSheet {
+    fn identity(&self, p: &mut ChildSpawnerCommands, theme: &Theme) {
+        p.spawn(row(10.0)).with_children(|p| {
+            if let Some(icon) = &self.icon {
+                p.spawn((
+                    ImageNode::new(icon.clone()),
+                    Node {
+                        width: px(46),
+                        ..default()
+                    },
+                ));
+            }
+            p.spawn(Node {
+                flex_grow: 1.0,
+                ..column(-3.0)
+            })
+            .with_children(|p| {
+                p.spawn(theme.title(self.title.clone(), theme::TITLE));
+                p.spawn(row(5.0)).with_children(|p| {
+                    let unknown = Key::Unknown;
+                    for (icon, value, tip) in [
+                        ("littoral", self.shore, None),
+                        ("relief", unknown, Some(Key::Altitude)),
+                        ("eau", unknown, Some(Key::Water)),
+                    ] {
+                        let mut fact = p.spawn((
+                            Node {
+                                margin: px(8).right(),
+                                ..row(5.0)
+                            },
+                            Interaction::default(),
+                            children![
+                                theme.icon(icon, 15.0, theme::MUTED),
+                                theme.text(value, theme::MUTED)
+                            ],
+                        ));
+                        if let Some(tip) = tip {
+                            fact.insert(Tooltip(tip.into()));
+                        }
+                    }
+                });
+            });
+            let (icon, tip, go) = if self.inside {
+                ("sortir", Key::Leave, Go::Screen(GameView::Map))
+            } else {
+                ("entrer", Key::Enter, Go::Enter(self.cell))
+            };
+            button(p, theme, ButtonLook::Quiet, Some(icon), "", 0.0)
+                .insert((Tooltip(tip.into()), go));
+            close_button(p, theme).insert(Go::CloseCell);
+        });
+    }
+
+    fn overview(&self, p: &mut ChildSpawnerCommands, kit: &mut Kit, theme: &Theme) {
+        if !self.inside {
+            // A strip across the middle of the picture.
+            p.spawn(Node {
+                height: px(88),
+                overflow: Overflow::clip(),
+                align_items: AlignItems::Center,
+                ..default()
+            })
+            .with_child((
+                ImageNode::new(self.picture.clone()),
+                Node {
+                    width: percent(100),
+                    flex_shrink: 0.0,
+                    ..default()
+                },
+            ));
+        }
+        self.state(p, theme);
+        for (i, line) in self.lines.iter().enumerate() {
+            slot(p, theme, Some(i + 1), |p| match line {
+                Some(task) => under_way(p, kit, theme, task),
+                None => {
+                    p.spawn(theme.icon("plus", 16.0, theme::TEXT));
+                    p.spawn(theme.bold(Key::FreeLine, 15.0, theme::TEXT));
+                }
+            });
+        }
+        for task in &self.works {
+            slot(p, theme, None, |p| under_way(p, kit, theme, task));
+        }
+        for (resource, name, time, quantity) in &self.gathers {
+            let mut line = slot(p, theme, None, |p| {
+                p.spawn(theme.icon("arbre", 22.0, theme::TEXT));
+                p.spawn(Node {
+                    flex_grow: 1.0,
+                    ..column(-1.0)
+                })
+                .with_children(|p| {
+                    p.spawn(theme.bold(Key::Gather.with(name), 15.0, theme::TEXT));
+                    time_left(p, theme, time);
+                });
+                tag(p, theme, format!("+{quantity}"));
+            });
+            if self.someone_here {
+                line.insert((
+                    Button,
+                    Hover(theme::WELL, theme::LINE),
+                    Order::Gather(*resource),
+                ));
+            }
+        }
+        if !self.someone_here && !(self.gathers.is_empty() && self.lines.is_empty()) {
+            p.spawn(theme.text(Key::NobodyHere, theme::MUTED));
+        }
+        self.actions(p, theme);
+    }
+
+    /// Stars, hexagons, and the effects on people that the server does not send yet.
+    fn state(&self, p: &mut ChildSpawnerCommands, theme: &Theme) {
+        p.spawn(Node {
+            height: px(24),
+            ..row(14.0)
+        })
+        .with_children(|p| {
+            for (i, (scale, tip)) in [(Scale::Quality, Key::Quality), (Scale::State, Key::State)]
+                .into_iter()
+                .enumerate()
+            {
+                match self.levels {
+                    Some(levels) => level(p, theme, scale, levels[i]),
+                    None => {
+                        let icon = ["etoile", "hexagone"][i];
+                        p.spawn((
+                            row(5.0),
+                            children![
+                                theme.icon(icon, 17.0, theme::LINE_STRONG),
+                                theme.text(Key::Unknown, theme::MUTED)
+                            ],
+                        ))
+                    }
+                }
+                .insert((Interaction::default(), Tooltip(tip.into())));
+            }
+            p.spawn(Node {
+                flex_grow: 1.0,
+                ..default()
+            });
+            for (icon, tip) in [("joie", Key::Mood), ("stress", Key::Stress)] {
+                p.spawn((
+                    row(5.0),
+                    Interaction::default(),
+                    Tooltip(tip.into()),
+                    children![
+                        theme.icon(icon, 18.0, theme::MUTED),
+                        theme.text(Key::Unknown, theme::MUTED)
+                    ],
+                ));
+            }
+        });
+    }
+
+    fn actions(&self, p: &mut ChildSpawnerCommands, theme: &Theme) {
+        let main = ButtonLook::Main;
+        let come = match self.could_come {
+            0 => None,
+            1 => Some(Key::SendHere.into()),
+            n => Some(Key::SendManyHere.with(n)),
+        };
+        p.spawn(row(6.0)).with_children(|p| {
+            if let Some(come) = &come {
+                button(p, theme, ButtonLook::Quiet, Some("bottes"), come, 1.0).insert(Order::Come);
+            }
+            if self.someone_here && !self.built {
+                button(
+                    p,
+                    theme,
+                    ButtonLook::Quiet,
+                    Some("oeil"),
+                    Key::Explore.fr(),
+                    1.0,
+                )
+                .insert(Order::Explore);
+            }
+            if self.built {
+                button(
+                    p,
+                    theme,
+                    ButtonLook::Quiet,
+                    Some("decombres"),
+                    Key::Demolish.fr(),
+                    1.0,
+                )
+                .insert(Go::Page(Page::Demolish));
+            }
+        });
+        p.spawn(row(0.0)).with_children(|p| {
+            if self.can_found {
+                button(p, theme, main, None, Key::FoundHamlet.fr(), 1.0).insert(Order::Found);
+            } else if !self.lines.is_empty() {
+                button(p, theme, main, None, Key::Make.fr(), 1.0).insert(Go::Page(Page::Recipes));
+            } else if self.can_build {
+                button(p, theme, main, None, Key::BuildHere.fr(), 1.0)
+                    .insert(Go::Page(Page::Buildings(0)));
+            }
+        });
+    }
+
+    fn choose(&self, p: &mut ChildSpawnerCommands, theme: &Theme, family: usize) {
+        p.spawn(row(5.0)).with_children(|p| {
+            button(p, theme, ButtonLook::Quiet, Some("retour"), "", 0.0)
+                .insert((Go::Page(Page::Overview), Tooltip(Key::Back.into())));
+            for (i, (icon, name, _)) in FAMILIES.iter().enumerate() {
+                let look = if i == family {
+                    ButtonLook::Active
+                } else {
+                    ButtonLook::Quiet
+                };
+                button(p, theme, look, Some(icon), "", 1.0)
+                    .insert((Go::Page(Page::Buildings(i)), Tooltip((*name).into())));
+            }
+        });
+        p.spawn(theme.bold(FAMILIES[family].1, 15.0, theme::TEXT));
+        list(p, "offers", 420, |p| {
+            for offer in &self.offers {
+                let Order::Build(kind) = offer.order else {
+                    continue;
+                };
+                table_row(p)
+                    .insert((
+                        Button,
+                        Hover(Color::NONE, theme::LINE),
+                        BackgroundColor(Color::NONE),
+                        Go::Page(Page::Building(kind)),
+                    ))
+                    .with_children(|p| {
+                        picture(p, theme, &offer.image, "marteau");
+                        p.spawn((
+                            Node {
+                                flex_grow: 1.0,
+                                ..default()
+                            },
+                            children![theme.bold(offer.name.clone(), 15.0, theme::TEXT)],
+                        ));
+                        if offer.costs.iter().all(|(_, need, have)| have >= need) {
+                            p.spawn(theme.icon("ok", 16.0, theme::GOOD));
+                        }
+                    });
+            }
+        });
+    }
+
+    fn confirm(&self, p: &mut ChildSpawnerCommands, theme: &Theme) {
+        let Some(offer) = self.offers.first() else {
+            return;
+        };
+        p.spawn(row(10.0)).with_children(|p| {
+            picture(p, theme, &offer.image, "marteau");
+            p.spawn(theme.title(offer.name.clone(), 23.0));
+        });
+        rule(p);
+        p.spawn(theme.text(Key::Materials, theme::MUTED));
+        costs(p, theme, &offer.costs);
+        self.answer(p, theme, Key::Launch, offer.order, Page::Buildings(0));
+    }
+
+    fn answer(
+        &self,
+        p: &mut ChildSpawnerCommands,
+        theme: &Theme,
+        word: Key,
+        order: Order,
+        back: Page,
+    ) {
+        p.spawn(row(6.0)).with_children(|p| {
+            button(p, theme, ButtonLook::Quiet, None, Key::Back.fr(), 1.0).insert(Go::Page(back));
+            button(p, theme, ButtonLook::Main, None, word.fr(), 1.0).insert(order);
+        });
+    }
+
+    fn recipes(&self, p: &mut ChildSpawnerCommands, theme: &Theme) {
+        p.spawn(row(8.0)).with_children(|p| {
+            button(p, theme, ButtonLook::Quiet, Some("retour"), "", 0.0)
+                .insert((Go::Page(Page::Overview), Tooltip(Key::Back.into())));
+            p.spawn(theme.title(Key::Make, 23.0));
+        });
+        if self.offers.is_empty() {
+            p.spawn(theme.text(Key::NoRecipe, theme::MUTED));
+        }
+        list(p, "offers", 420, |p| {
+            for offer in &self.offers {
+                p.spawn((
+                    Node {
+                        padding: px(9).vertical(),
+                        border: px(1).bottom(),
+                        flex_shrink: 0.0,
+                        ..column(4.0)
+                    },
+                    BorderColor::all(theme::LINE),
+                ))
+                .with_children(|p| {
+                    p.spawn(row(10.0)).with_children(|p| {
+                        p.spawn(Node {
+                            flex_grow: 1.0,
+                            ..column(0.0)
+                        })
+                        .with_children(|p| {
+                            p.spawn(theme.bold(offer.name.clone(), 15.0, theme::TEXT));
+                            if let Some(time) = &offer.time {
+                                time_left(p, theme, time);
+                            }
+                        });
+                        if self.someone_here {
+                            button(p, theme, ButtonLook::Main, None, Key::Launch.fr(), 0.0)
+                                .insert(offer.order);
+                        }
+                    });
+                    costs(p, theme, &offer.costs);
+                });
+            }
+        });
+        if !self.someone_here {
+            p.spawn(theme.text(Key::NobodyHere, theme::MUTED));
+        }
+    }
+}
+
+/// A list that scrolls past `height`.
+pub fn list(
+    p: &mut ChildSpawnerCommands,
+    name: &str,
+    height: i32,
+    fill: impl FnOnce(&mut ChildSpawnerCommands),
+) {
+    scroll_list(p, name)
+        .insert(Node {
+            overflow: Overflow::scroll_y(),
+            max_height: px(height),
+            min_height: px(0),
+            ..column(0.0)
+        })
+        .with_children(fill);
+}
+
+/// A line of a sheet, on a darker ground, with its number.
+fn slot<'a>(
+    p: &'a mut ChildSpawnerCommands,
+    theme: &Theme,
+    number: Option<usize>,
+    fill: impl FnOnce(&mut ChildSpawnerCommands),
+) -> EntityCommands<'a> {
+    let node = Node {
+        min_height: px(48),
+        padding: UiRect::axes(px(10), px(4)),
+        ..row(11.0)
+    };
+    let mut line = well(p, node);
+    line.with_children(|p| {
+        if let Some(number) = number {
+            p.spawn(theme.bold(number.to_string(), 14.0, theme::ACCENT));
+        }
+        fill(p);
+    });
+    line
+}
+
+/// A task with its people: its name, the bar, when it ends.
+pub fn under_way(p: &mut ChildSpawnerCommands, kit: &mut Kit, theme: &Theme, task: &Task) {
+    p.spawn(theme.icon(task.icon, 22.0, theme::TEXT));
+    p.spawn(Node {
+        flex_grow: 1.0,
+        ..column(4.0)
+    })
+    .with_children(|p| {
+        p.spawn(Node {
+            justify_content: JustifyContent::SpaceBetween,
+            ..row(6.0)
+        })
+        .with_children(|p| {
+            p.spawn(theme.bold(task.name.clone(), 15.0, theme::TEXT));
+            time_left(p, theme, &task.end);
+        });
+        gauge(p, task.done as f32 / 100.0, theme::GOOD);
+    });
+    for (id, face) in task.people.iter().take(3) {
+        token(
+            p,
+            &mut kit.tokens,
+            Token {
+                image: Some(face.clone()),
+                ..default()
+            },
+            vec2(32.0, 37.0),
+        )
+        .insert((Button, Go::Person(*id)));
+    }
+    end_now(p, theme, task);
+}
+
+/// Debug: the button that ends an action.
+pub fn end_now(p: &mut ChildSpawnerCommands, theme: &Theme, task: &Task) {
+    if let Some(action) = task.token {
+        button(p, theme, ButtonLook::Quiet, None, Key::Token.fr(), 0.0)
+            .insert((Order::Finish(action), Tooltip(Key::EndNow.into())));
+    }
+}
+
+pub fn time_left(p: &mut ChildSpawnerCommands, theme: &Theme, time: &str) {
+    p.spawn((
+        row(5.0),
+        children![
+            theme.icon("sablier", 13.0, theme::MUTED),
+            theme.text(time, theme::MUTED)
+        ],
+    ));
+}
+
+/// The picture of a building in a list, or an icon.
+pub fn picture(
+    p: &mut ChildSpawnerCommands,
+    theme: &Theme,
+    image: &Option<Handle<Image>>,
+    icon: &str,
+) {
+    p.spawn(Node {
+        width: px(44),
+        justify_content: JustifyContent::Center,
+        flex_shrink: 0.0,
+        margin: px(8).right(),
+        ..row(0.0)
+    })
+    .with_children(|p| match image {
+        Some(image) => {
+            p.spawn((
+                ImageNode::new(image.clone()),
+                Node {
+                    max_width: px(42),
+                    max_height: px(38),
+                    ..default()
+                },
+            ));
+        }
+        None => {
+            p.spawn(theme.icon(icon, 24.0, theme::TEXT));
+        }
+    });
+}
+
+/// What is needed and what the lord carries. What lacks also has an icon.
+pub fn costs(p: &mut ChildSpawnerCommands, theme: &Theme, costs: &[(String, i32, i32)]) {
+    if costs.is_empty() {
+        p.spawn(theme.text(Key::NoCost, theme::MUTED));
+    }
+    p.spawn(Node {
+        flex_wrap: FlexWrap::Wrap,
+        row_gap: px(4),
+        ..row(6.0)
+    })
+    .with_children(|p| {
+        for (name, need, have) in costs {
+            let enough = have >= need;
+            let node = Node {
+                padding: UiRect::axes(px(8), px(3)),
+                ..row(6.0)
+            };
+            well(p, node).with_children(|p| {
+                let (icon, color) = if enough {
+                    ("ok", theme::GOOD)
+                } else {
+                    ("alerte", theme::BAD)
+                };
+                p.spawn(theme.icon(icon, 13.0, color));
+                p.spawn(theme.text(name.clone(), theme::TEXT));
+                p.spawn(theme.bold(format!("{have} / {need}"), 15.0, color));
+            });
+        }
+    });
+}
+
+/// Keep the sheet on the side of its cell where there is room, and the line between them.
+pub(super) fn follow_cell(
+    window: Single<&Window, With<PrimaryWindow>>,
+    camera: Single<(&Camera, &GlobalTransform), With<MainCamera>>,
+    grid: Res<GridConfig>,
+    mut sheet: Single<(&Beside, &mut Node, &ComputedNode)>,
+    mut links: Query<(&mut Node, &mut Visibility), (With<Link>, Without<Beside>)>,
+) {
+    let (beside, node, computed) = &mut *sheet;
+    let center = grid.layout.hex_to_world_pos(beside.0.to_hex());
+    let screen = |point: Vec2| camera.0.world_to_viewport(camera.1, point.extend(0.0)).ok();
+    let half_hex = shared::constants::HEX_SIZE;
+    let (Some(cell), Some(edge)) = (screen(center), screen(center + Vec2::X * half_hex)) else {
+        return;
+    };
+    let half = (edge.x - cell.x).abs();
+    let last = window.width() - 12.0 - WIDTH;
+    let near = half + 39.0;
+    let on_the_right = cell.x + near <= last;
+    let left = if on_the_right {
+        (cell.x + 263.0_f32.max(near)).min(last)
+    } else {
+        cell.x - near - WIDTH
+    }
+    .clamp(12.0, last);
+    if node.left != px(left) {
+        node.left = px(left);
+        node.right = auto();
+    }
+    let height = computed.size().y * computed.inverse_scale_factor();
+    let (from, to) = if on_the_right {
+        (cell.x + half, left)
+    } else {
+        (left + WIDTH, cell.x - half)
+    };
+    let linked = to > from && (75.0..71.0 + height).contains(&cell.y);
+    for (i, (mut link, mut visibility)) in links.iter_mut().enumerate() {
+        visibility.set_if_neq(if linked {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+        let top = cell.y - [2.5, 1.0][i.min(1)];
+        if link.left != px(from) || link.top != px(top) || link.width != px(to - from) {
+            (link.left, link.top, link.width) = (px(from), px(top), px(to - from));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn families_cover_every_building_once() {
+        let mut next = 0;
+        for (_, _, range) in &FAMILIES[1..] {
+            assert_eq!(range.start, next);
+            next = range.end;
+        }
+        assert_eq!(next, BUILDABLE.len());
+        assert_eq!(FAMILIES[0].2, 0..next);
+    }
+}

@@ -323,8 +323,9 @@ pub fn trace_border_edges(territory: &HashSet<Hex>) -> Vec<BorderEdge> {
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 
+use shared::constants::CHUNK_SIZE;
 use crate::materials::{
-    self, CHUNK_HEIGHT, CHUNK_WIDTH, ChunkCoord, ContourSegment, TerritoryChunkMaterial,
+    self, ChunkCoord, ContourSegment, TerritoryChunkMaterial,
     TerritoryMaterial, create_chunk_contour_material,
 };
 
@@ -660,11 +661,11 @@ fn clip_segment_to_chunks(start: Vec2, end: Vec2) -> Vec<(ChunkCoord, Vec2, Vec2
     // Intersections avec les lignes verticales (bordures X des chunks)
     let min_x = start.x.min(end.x);
     let max_x = start.x.max(end.x);
-    let first_chunk_x = (min_x / CHUNK_WIDTH).floor() as i32;
-    let last_chunk_x = (max_x / CHUNK_WIDTH).floor() as i32;
+    let first_chunk_x = (min_x / CHUNK_SIZE.x).floor() as i32;
+    let last_chunk_x = (max_x / CHUNK_SIZE.x).floor() as i32;
 
     for chunk_x in first_chunk_x..=last_chunk_x + 1 {
-        let x = chunk_x as f32 * CHUNK_WIDTH;
+        let x = chunk_x as f32 * CHUNK_SIZE.x;
         if x > min_x
             && x < max_x
             && let Some(t) = intersect_vertical(start, end, x)
@@ -677,11 +678,11 @@ fn clip_segment_to_chunks(start: Vec2, end: Vec2) -> Vec<(ChunkCoord, Vec2, Vec2
     // Intersections avec les lignes horizontales (bordures Y des chunks)
     let min_y = start.y.min(end.y);
     let max_y = start.y.max(end.y);
-    let first_chunk_y = (min_y / CHUNK_HEIGHT).floor() as i32;
-    let last_chunk_y = (max_y / CHUNK_HEIGHT).floor() as i32;
+    let first_chunk_y = (min_y / CHUNK_SIZE.y).floor() as i32;
+    let last_chunk_y = (max_y / CHUNK_SIZE.y).floor() as i32;
 
     for chunk_y in first_chunk_y..=last_chunk_y + 1 {
-        let y = chunk_y as f32 * CHUNK_HEIGHT;
+        let y = chunk_y as f32 * CHUNK_SIZE.y;
         if y > min_y
             && y < max_y
             && let Some(t) = intersect_horizontal(start, end, y)

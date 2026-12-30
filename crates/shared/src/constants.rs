@@ -5,6 +5,9 @@ pub const HEX_RATIO: Vec2 = Vec2::new(1.0, 0.866); // isometric ratio (√3/2)
 
 pub const CHUNK_SIZE: Vec2 = Vec2::new(900., 756.);
 
+/// The distance to the shore kept for each chunk stops here, in world units.
+pub const SHORE_REACH: f32 = 75.0;
+
 /// Normalized height threshold below which terrain is considered water.
 /// Ocean = exactly 0 in the enriched heightmap (masked by binary map).
 /// Land = any value > 0. No margin needed.

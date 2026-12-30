@@ -313,6 +313,13 @@ pub enum ActionRequest {
     LiquidateOrganization {
         player_id: u64,
     },
+    DebugSpeed {
+        factor: u64,
+    },
+    DebugFinish {
+        player_id: u64,
+        action_id: u64,
+    },
 }
 
 // ─── Bridge resource (Bevy side) ────────────────────────────────────

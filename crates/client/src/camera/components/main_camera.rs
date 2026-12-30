@@ -7,6 +7,7 @@ use bevy::{
 use shared::grid::GridConfig;
 
 use crate::{camera::resources::{DISPLAY_LAYER, GAME_LAYER, SceneRenderTarget}, state::resources::PlayerInfo};
+use crate::rendering::weather::{WeatherMaterial, weather_layer};
 
 #[derive(Component)]
 pub struct MainCamera;
@@ -14,6 +15,8 @@ pub struct MainCamera;
 pub fn setup_camera(
     mut commands: Commands,
     mut images: ResMut<Assets<Image>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut weather: ResMut<Assets<WeatherMaterial>>,
     windows: Query<&Window>,
 ) {
     let window = windows.single().unwrap();
@@ -56,13 +59,15 @@ pub fn setup_camera(
         DISPLAY_LAYER,
     ));
 
+    let screen = Vec2::new(window.resolution.width(), window.resolution.height());
+    commands.spawn((
+        weather_layer(image_handle.clone(), screen, &mut meshes, &mut weather),
+        DISPLAY_LAYER,
+    ));
     commands.spawn((
         Sprite {
             image: image_handle,
-            custom_size: Some(Vec2::new(
-                window.resolution.width(),
-                window.resolution.height(),
-            )),
+            custom_size: Some(screen),
             ..default()
         },
         DISPLAY_LAYER,

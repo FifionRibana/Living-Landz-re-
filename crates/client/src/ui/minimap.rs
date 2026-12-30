@@ -16,7 +16,7 @@ use bevy::window::PrimaryWindow;
 
 use crate::camera::MainCamera;
 use crate::state::resources::WorldCache;
-use crate::states::AppState;
+use crate::states::{AppState, GameView};
 
 /// Longest on-screen side of the minimap, in logical px.
 const MINIMAP_MAX_SIDE: f32 = 220.0;
@@ -46,6 +46,7 @@ impl Plugin for MinimapPlugin {
                     update_minimap_image,
                     update_minimap_viewport,
                     handle_minimap_click,
+                    show_minimap,
                 )
                     .run_if(in_state(AppState::InGame)),
             );
@@ -76,7 +77,8 @@ fn spawn_minimap(mut commands: Commands, existing: Query<Entity, With<MinimapRoo
             },
             BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.45)),
             BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.55)),
-            GlobalZIndex(900),
+            // Under the panels
+            GlobalZIndex(-1),
             // Register as UI so a minimap click blocks hex-selection underneath
             // (the grid input checks `Interaction` + `Pickable.should_block_lower`).
             Interaction::default(),
@@ -226,17 +228,26 @@ fn update_minimap_viewport(
     }
 }
 
-/// Click-to-recenter: a left click inside the minimap moves the camera to the
-/// matching world position. The grid input ignores this click because the root
-/// carries `Interaction` + `Pickable.should_block_lower`. The map image is
-/// flipped vertically, so the click's Y is inverted back into world space.
+/// Only the map has a minimap.
+fn show_minimap(view: Res<State<GameView>>, mut root: Single<&mut Visibility, With<MinimapRoot>>) {
+    root.set_if_neq(if *view.get() == GameView::Map {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    });
+}
+
+/// Click-to-recenter: a left click on the minimap moves the camera to the
+/// matching world position. The map image is flipped vertically, so the click's
+/// Y is inverted back into world space.
 fn handle_minimap_click(
     mouse: Res<ButtonInput<MouseButton>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     world_cache: Option<Res<WorldCache>>,
     mut cameras: Query<&mut Transform, With<MainCamera>>,
+    root: Single<&Interaction, With<MinimapRoot>>,
 ) {
-    if !mouse.just_pressed(MouseButton::Left) {
+    if !mouse.just_pressed(MouseButton::Left) || **root == Interaction::None {
         return;
     }
     let Some(cache) = world_cache else {

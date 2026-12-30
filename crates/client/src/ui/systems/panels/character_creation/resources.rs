@@ -2,6 +2,8 @@ use bevy::prelude::*;
 use rand::Rng;
 use rand::seq::IndexedRandom;
 
+use crate::ui::text::Key;
+
 // ─── Gender ─────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -12,10 +14,10 @@ pub enum Gender {
 }
 
 impl Gender {
-    pub fn label(&self) -> &'static str {
+    pub fn label(&self) -> Key {
         match self {
-            Self::Male => "Homme",
-            Self::Female => "Femme",
+            Self::Male => Key::Man,
+            Self::Female => Key::Woman,
         }
     }
 
@@ -75,12 +77,12 @@ impl LayerCategory {
         LayerCategory::Hair,
     ];
 
-    pub fn label(&self) -> &'static str {
+    pub fn label(&self) -> Key {
         match self {
-            Self::Bust => "Buste",
-            Self::Face => "Visage",
-            Self::Hair => "Cheveux",
-            Self::Clothes => "Habits",
+            Self::Bust => Key::Bust,
+            Self::Face => Key::Face,
+            Self::Hair => Key::Hair,
+            Self::Clothes => Key::Clothes,
         }
     }
 
@@ -94,13 +96,13 @@ impl LayerCategory {
         }
     }
 
-    /// Icon character for the selector row.
+    /// Glyph for the selector row.
     pub fn icon(&self) -> &'static str {
         match self {
-            Self::Bust => "B",
-            Self::Face => "V",
-            Self::Hair => "C",
-            Self::Clothes => "H",
+            Self::Bust => "pers",
+            Self::Face => "visage",
+            Self::Hair => "chapeau",
+            Self::Clothes => "manteau",
         }
     }
 }

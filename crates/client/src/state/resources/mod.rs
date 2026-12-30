@@ -25,7 +25,7 @@ pub use game_time_config::GameTimeConfig;
 pub use gauge_atlas::setup_gauge_atlas;
 pub use inventory_cache::InventoryCache;
 pub use moon_atlas::setup_moon_atlas;
-pub use notification_state::{NotificationKind, NotificationState};
+pub use notification_state::{NotificationKind, NotificationState, PastEvent};
 pub use player_info::PlayerInfo;
 pub use streaming_config::StreamingConfig;
 pub use tree_atlas::setup_tree_atlas;

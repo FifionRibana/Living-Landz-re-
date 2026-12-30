@@ -380,6 +380,15 @@ pub struct BuildingDestroyedMsg {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct LiquidateOrganizationMsg;
 
+/// Client plays with the time of actions. The server listens in dev mode only.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub enum DebugTimeMsg {
+    /// How many times faster the actions to come run.
+    Speed(u64),
+    /// End this action now.
+    Finish(u64),
+}
+
 /// Server confirms organization liquidated.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct OrganizationLiquidatedMsg {

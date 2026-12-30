@@ -92,7 +92,13 @@ pub async fn terrain_chunks(
     let mut chunks_data: Vec<(TerrainChunkId, Vec<u8>)> = Vec::with_capacity(total);
     let mut to_generate: Vec<TerrainChunkId> = Vec::new();
 
-    for (cid, terrain_result, cell_data, building_data, unit_data, road_sdf, contours) in loaded {
+    for (cid, mut terrain_result, cell_data, building_data, unit_data, road_sdf, contours) in loaded {
+        // Chunks saved before the lakes had their own distance.
+        if let Ok((Some(terrain_data), _)) = &mut terrain_result
+            && terrain_data.sdf_data.len() == 1
+        {
+            terrain_data.sdf_data = world_global_state.chunk_shores(&cid);
+        }
         match terrain_result {
             Ok((Some(terrain_data), Some(biome_data))) => {
                 let compressed = encode_terrain_chunk(&terrain_data, &biome_data, &cell_data, &building_data, &unit_data, &road_sdf, &contours);

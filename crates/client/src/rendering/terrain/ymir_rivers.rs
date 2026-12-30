@@ -85,14 +85,6 @@ pub fn draw_ymir_rivers_gizmos(
         return;
     }
 
-    // Cell (x in [0,gw], y=0 south) → world, with the same Y-flip the server
-    // applies to the heightmap/biome textures (matches ymir_cliffs).
-    let gw = tg.heightmap_width.max(1) as f32;
-    let gh = tg.heightmap_height.max(1) as f32;
-    let ww = tg.world_width;
-    let wh = tg.world_height;
-    let to_world = |c: &[f32; 2]| Vec2::new(c[0] / gw * ww, (gh - c[1]) / gh * wh);
-
     for seg in &cache.network.segments {
         let color = if seg.navigability.is_navigable() {
             NAVIGABLE_COLOR
@@ -100,7 +92,7 @@ pub fn draw_ymir_rivers_gizmos(
             strahler_color(seg.strahler_order)
         };
         for w in seg.points.windows(2) {
-            gizmos.line_2d(to_world(&w[0]), to_world(&w[1]), color);
+            gizmos.line_2d(tg.cell_to_world(&w[0]), tg.cell_to_world(&w[1]), color);
         }
     }
 }

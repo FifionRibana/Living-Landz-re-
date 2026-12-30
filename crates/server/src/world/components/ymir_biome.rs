@@ -1,9 +1,8 @@
 //! LL-C: resolve Ymir `biome.u8` (`ymir.WhittakerBiome@v1`) + metric context into
 //! the game's `BiomeTypeEnum`, replacing `find_closest_biome` on the Ymir path.
 //!
-//! The base id→enum table and the threshold overrides are centralized here and
-//! are meant to be TUNED (the authoritative Whittaker legend and the thresholds
-//! are provisional — see the LL-C plan).
+//! The id→enum table and the threshold overrides are centralized here. The
+//! thresholds are provisional and meant to be tuned.
 
 use shared::BiomeTypeEnum;
 
@@ -17,24 +16,23 @@ pub const ICE_TEMP_C: f32 = -8.0;
 /// A Whittaker-desert cell at or below this temperature (°C) becomes `ColdDesert`.
 pub const COLD_DESERT_TEMP_C: f32 = 5.0;
 
-/// Base mapping `ymir.WhittakerBiome@v1` id → `BiomeTypeEnum`.
-///
-/// INFERRED (LL-C): only ids 1–6 occur in current maps; 0/7/8/9 are best-guess
-/// defaults. The Azgaar-derived enum has no temperate-seasonal/deciduous forest,
-/// so temperate forests map to the nearest available variant. TUNE when the
-/// authoritative legend is available.
+/// `ymir.WhittakerBiome@v1` id → `BiomeTypeEnum`. Ids are frozen on the Ymir side
+/// (`climate/biomes.rs`); 0 is reserved. `TropicalDeciduousForest` is Azgaar's
+/// "temperate deciduous forest" (same colour), misnamed in the enum.
 pub fn whittaker_to_biome(id: u8) -> BiomeTypeEnum {
     match id {
-        0 => BiomeTypeEnum::Ocean, // water (default)
-        1 => BiomeTypeEnum::Ocean, // water — split Deep/shallow by depth in resolve_biome
-        2 => BiomeTypeEnum::Tundra, // coldest, highest altitude
-        3 => BiomeTypeEnum::Taiga, // boreal
-        4 => BiomeTypeEnum::Grassland, // temperate open
-        5 => BiomeTypeEnum::TemperateRainForest, // temperate forest
-        6 => BiomeTypeEnum::TropicalDeciduousForest, // warm-temperate forest
-        7 => BiomeTypeEnum::Savanna, // warm / dry (default)
-        8 => BiomeTypeEnum::Desert, // hot / dry (default)
-        9 => BiomeTypeEnum::TropicalRainForest, // hot / wet (default)
+        1 => BiomeTypeEnum::Ocean, // split Deep/shallow by depth in resolve_biome
+        2 => BiomeTypeEnum::Tundra,
+        3 => BiomeTypeEnum::Taiga,
+        4 => BiomeTypeEnum::Grassland,
+        5 => BiomeTypeEnum::TropicalDeciduousForest,
+        6 => BiomeTypeEnum::TemperateRainForest,
+        7 => BiomeTypeEnum::Desert,
+        8 => BiomeTypeEnum::Savanna,
+        9 => BiomeTypeEnum::TropicalSeasonalForest,
+        10 => BiomeTypeEnum::TropicalRainForest,
+        11 => BiomeTypeEnum::Lake,
+        12 => BiomeTypeEnum::Wetland,
         _ => BiomeTypeEnum::Undefined,
     }
 }
@@ -122,6 +120,15 @@ mod tests {
     }
 
     #[test]
+    fn forests_and_dry_lands_follow_the_ymir_legend() {
+        assert_eq!(whittaker_to_biome(5), BiomeTypeEnum::TropicalDeciduousForest);
+        assert_eq!(whittaker_to_biome(6), BiomeTypeEnum::TemperateRainForest);
+        assert_eq!(whittaker_to_biome(7), BiomeTypeEnum::Desert);
+        assert_eq!(whittaker_to_biome(8), BiomeTypeEnum::Savanna);
+        assert_eq!(whittaker_to_biome(12), BiomeTypeEnum::Wetland);
+    }
+
+    #[test]
     fn ice_override_on_cold_land() {
         assert_eq!(resolve_biome(2, Some(-10.0), 3500.0, 0.0, 0, false), BiomeTypeEnum::Ice);
         assert_eq!(resolve_biome(4, Some(-8.5), 500.0, 0.0, 0, false), BiomeTypeEnum::Ice);
@@ -129,8 +136,8 @@ mod tests {
 
     #[test]
     fn cold_desert_override() {
-        assert_eq!(resolve_biome(8, Some(2.0), 400.0, 0.0, 0, false), BiomeTypeEnum::ColdDesert);
-        assert_eq!(resolve_biome(8, Some(25.0), 400.0, 0.0, 0, false), BiomeTypeEnum::Desert);
+        assert_eq!(resolve_biome(7, Some(2.0), 400.0, 0.0, 0, false), BiomeTypeEnum::ColdDesert);
+        assert_eq!(resolve_biome(7, Some(25.0), 400.0, 0.0, 0, false), BiomeTypeEnum::Desert);
     }
 
     #[test]

@@ -844,6 +844,21 @@ impl UnitsTable {
         Ok(rows.iter().map(|r| r.get::<i64, _>("id") as u64).collect())
     }
 
+    /// Whether there is at least one unit, and all of them stand on the cell.
+    pub async fn are_on_cell(&self, unit_ids: &[u64], cell: &GridCell) -> bool {
+        let ids: Vec<i64> = unit_ids.iter().map(|&id| id as i64).collect();
+        let there: Result<i64, _> = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM units.units
+             WHERE id = ANY($1) AND current_cell_q = $2 AND current_cell_r = $3",
+        )
+        .bind(&ids)
+        .bind(cell.q)
+        .bind(cell.r)
+        .fetch_one(&self.pool)
+        .await;
+        !ids.is_empty() && there.is_ok_and(|there| there == ids.len() as i64)
+    }
+
     /// Check if any of the given units are already working
     pub async fn get_busy_units(&self, unit_ids: &[u64]) -> Result<Vec<u64>, String> {
         if unit_ids.is_empty() {

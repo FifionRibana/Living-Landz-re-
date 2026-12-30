@@ -308,8 +308,6 @@ impl BiomeCache {
 pub struct OceanCache {
     loaded: Option<OceanData>,
     requested: bool,
-    /// Handle to the ocean SDF texture (shared with terrain for seamless beach transition)
-    pub sdf_handle: Option<Handle<Image>>,
 }
 
 impl OceanCache {
@@ -344,8 +342,6 @@ impl OceanCache {
 #[derive(Default, Clone)]
 pub struct LakeCache {
     loaded: Option<LakeData>,
-    pub mask_handle: Option<Handle<Image>>,
-    pub sdf_handle: Option<Handle<Image>>,
     requested: bool,
 }
 
@@ -357,26 +353,6 @@ impl LakeCache {
 
     pub fn get_lake(&self) -> Option<&LakeData> {
         self.loaded.as_ref()
-    }
-
-    pub fn set_mask_handle(&mut self, handle: Handle<Image>) {
-        self.mask_handle = Some(handle);
-    }
-
-    pub fn get_mask_handle(&self) -> Option<&Handle<Image>> {
-        self.mask_handle.as_ref()
-    }
-
-    pub fn has_mask_handle(&self) -> bool {
-        self.mask_handle.is_some()
-    }
-
-    pub fn set_sdf_handle(&mut self, handle: Handle<Image>) {
-        self.sdf_handle = Some(handle);
-    }
-
-    pub fn get_sdf_handle(&self) -> Option<&Handle<Image>> {
-        self.sdf_handle.as_ref()
     }
 
     pub fn is_loaded(&self) -> bool {
@@ -720,14 +696,6 @@ impl WorldCache {
         self.ocean.is_loaded()
     }
 
-    pub fn set_ocean_sdf_handle(&mut self, handle: Handle<Image>) {
-        self.ocean.sdf_handle = Some(handle);
-    }
-
-    pub fn get_ocean_sdf_handle(&self) -> Option<&Handle<Image>> {
-        self.ocean.sdf_handle.as_ref()
-    }
-
     pub fn is_ocean_requested(&self) -> bool {
         self.ocean.is_requested()
     }
@@ -747,26 +715,6 @@ impl WorldCache {
 
     pub fn get_lake(&self) -> Option<&LakeData> {
         self.lake.get_lake()
-    }
-
-    pub fn get_lake_mask_handle(&self) -> Option<&Handle<Image>> {
-        self.lake.get_mask_handle()
-    }
-
-    pub fn has_lake_mask_handle(&self) -> bool {
-        self.lake.has_mask_handle()
-    }
-
-    pub fn set_lake_mask_handle(&mut self, handle: Handle<Image>) {
-        self.lake.set_mask_handle(handle);
-    }
-
-    pub fn get_lake_sdf_handle(&self) -> Option<&Handle<Image>> {
-        self.lake.get_sdf_handle()
-    }
-
-    pub fn set_lake_sdf_handle(&mut self, handle: Handle<Image>) {
-        self.lake.set_sdf_handle(handle);
     }
 
     pub fn is_lake_loaded(&self) -> bool {

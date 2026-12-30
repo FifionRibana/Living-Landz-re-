@@ -39,6 +39,8 @@ dotenv = { workspace = true }
 chrono = { workspace = true }
 
 [features]
+# Opens the interface alone, on sample data: `cargo vitrine`.
+showcase = []
 default = []
 dev = ["bevy/dynamic_linking"] # Hot reload en dev
 profile = ["bevy/trace_tracy"]

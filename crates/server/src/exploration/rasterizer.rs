@@ -5,11 +5,11 @@ use std::collections::HashSet;
 /// applied one is clamped by [`effective_exploration_resolution`] on huge worlds).
 pub const EXPLORATION_RESOLUTION: i32 = 32;
 
-/// GPU 2-D texture side limit (wgpu default `max_texture_dimension_2d`). The
+/// Side limit that nearly every desktop GPU accepts (only recent ones reach 32768). The
 /// exploration/fog texture is `n_chunk × texels-per-chunk` on each axis; past
 /// this the GPU refuses to create it (crash seen at a large domain:
-/// `Dimension Y value 34688 exceeds the limit of 32768`).
-const MAX_TEXTURE_DIM: i32 = 32768;
+/// `Dimension Y value 16960 exceeds the limit of 16384`).
+const MAX_TEXTURE_DIM: i32 = 16384;
 
 /// Texels-per-chunk actually used for the exploration/fog texture. Equals
 /// [`EXPLORATION_RESOLUTION`] normally, but is reduced (never below 1) so that
@@ -20,7 +20,7 @@ const MAX_TEXTURE_DIM: i32 = 32768;
 ///
 /// The binding axis is the larger chunk count. Since `CHUNK_SIZE.y (756) <
 /// CHUNK_SIZE.x (900)`, the y axis has more chunks per km and hits the limit
-/// first — at ~774 km domain (1 world unit == 1 m on the Ymir path).
+/// first — at ~387 km domain (1 world unit == 1 m on the Ymir path).
 pub fn effective_exploration_resolution(n_chunk_x: i32, n_chunk_y: i32) -> i32 {
     let max_chunks = n_chunk_x.max(n_chunk_y).max(1);
     (MAX_TEXTURE_DIM / max_chunks).min(EXPLORATION_RESOLUTION).max(1)

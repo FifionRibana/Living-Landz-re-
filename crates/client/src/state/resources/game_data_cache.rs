@@ -17,6 +17,8 @@ pub struct GameDataCache {
     translations: HashMap<(String, i32, i16, String), String>,
     pub loaded: bool,
     pub dev_mode: bool,
+    /// How many times faster the actions run, in dev mode.
+    pub speed_factor: u64,
 }
 
 impl GameDataCache {
@@ -35,6 +37,7 @@ impl GameDataCache {
 
         self.loaded = true;
         self.dev_mode = payload.dev_mode;
+        self.speed_factor = payload.speed_factor;
         if self.dev_mode {
             tracing::warn!("⚡ DEV MODE — resource checks disabled client-side");
         }

@@ -245,7 +245,7 @@ fn training_actions(ctx: &UIActionContext) -> Vec<ActionEntry> {
 }
 
 /// Which professions can a given profession train into?
-fn trainable_professions(from: &ProfessionEnum) -> Vec<ProfessionEnum> {
+pub fn trainable_professions(from: &ProfessionEnum) -> Vec<ProfessionEnum> {
     use ProfessionEnum::*;
     match from {
         Settler => vec![Farmer, Lumberjack, Miner, Fisherman, Hunter, Blacksmith],

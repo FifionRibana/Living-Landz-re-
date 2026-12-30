@@ -22,7 +22,10 @@ impl BuildingsTable {
     pub async fn save_buildings(&self, buildings: &[BuildingData]) -> Result<(), sqlx::Error> {
         const BATCH_SIZE: usize = 1000;
 
-        let chunks: Vec<_> = buildings.chunks(BATCH_SIZE).collect();
+        // Same order in every transaction, so that they cannot lock each other (as for cells).
+        let mut sorted: Vec<&BuildingData> = buildings.iter().collect();
+        sorted.sort_by_key(|b| (b.base_data.cell.q, b.base_data.cell.r));
+        let chunks: Vec<_> = sorted.chunks(BATCH_SIZE).collect();
         println!(
             "Inserting {} buildings in {} chunks",
             buildings.len(),

@@ -8,10 +8,10 @@
 //! transform + Y-flip. Navigability is **consumed as authored by Ymir**, never
 //! re-derived from Strahler order / flow.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// Per-segment navigability, exactly as Ymir authors it (do not recompute).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 pub enum RiverNavigability {
     #[default]
     NonNavigable,
@@ -29,12 +29,11 @@ impl RiverNavigability {
 }
 
 /// One directed river reach (a run between confluences).
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct RiverSegment {
     /// Polyline in Ymir cell space (`[x, y]`, y=0 = south).
-    #[serde(default)]
     pub points: Vec<[f32; 2]>,
-    /// Strahler order (1 = headwater; grows at confluences). Drives render width.
+    /// Strahler order (1 = headwater; grows at confluences).
     #[serde(default)]
     pub strahler_order: u32,
     #[serde(default)]
@@ -51,6 +50,9 @@ pub struct RiverSegment {
     pub downstream: Option<u32>,
     #[serde(default)]
     pub drainage_km2: f32,
+    /// Water width in metres, from Ymir's discharge.
+    #[serde(default)]
+    pub width_m: f32,
     /// Ymir-authored navigability class (authoritative — consumed, not recomputed).
     #[serde(default)]
     pub navigability: RiverNavigability,
@@ -58,11 +60,10 @@ pub struct RiverSegment {
 
 /// The parsed river graph, index-aligned (`upstream`/`downstream` index into
 /// `segments`).
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct RiverNetwork {
     #[serde(default)]
     pub coordinate_space: String,
-    #[serde(default)]
     pub segments: Vec<RiverSegment>,
 }
 
@@ -71,7 +72,12 @@ impl RiverNetwork {
     /// treat empty as "no rivers" rather than an error), mirroring the GeoJSON
     /// reader's contract.
     pub fn parse(raw: &str) -> Self {
-        serde_json::from_str(raw).unwrap_or_default()
+        Self::try_parse(raw).unwrap_or_default()
+    }
+
+    /// Parse `rivers.json`, keeping the reason when it is malformed.
+    pub fn try_parse(raw: &str) -> Result<Self, serde_json::Error> {
+        serde_json::from_str(raw)
     }
 
     /// Walk `downstream` from `seg` to its terminal segment (the sink), so callers

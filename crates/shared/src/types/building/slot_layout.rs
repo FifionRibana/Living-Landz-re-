@@ -492,8 +492,8 @@ mod tests {
         let center = container_size / 2.0;
         for pos in &positions {
             let distance = pos.distance(center);
-            // La distance devrait être approximativement la même pour toutes les positions
-            assert!(distance > 30.0 && distance < 50.0, "Distance: {}", distance);
+            // Deux voisins sont séparés de √3 fois le rayon de l'hexagone
+            assert!((distance - 40.0 * 3f32.sqrt()).abs() < 0.01, "Distance: {}", distance);
         }
     }
 

@@ -6,7 +6,7 @@ use bevy_ui_text_input::TextInputBuffer;
 use crate::{
     networking::client::auth_task::{AuthResult, AuthTask},
     states::AuthScreen,
-    ui::systems::panels::auth::components::*,
+    ui::{systems::panels::auth::components::*, text::Key},
 };
 
 /// System to handle register button click.
@@ -69,7 +69,7 @@ pub fn handle_register_button_click(
             // Validate inputs
             if family_name.trim().is_empty() {
                 if let Ok((mut text, mut visibility)) = error_text_query.single_mut() {
-                    **text = "Le nom de famille est requis".to_string();
+                    **text = Key::FamilyNameNeeded.into();
                     *visibility = Visibility::Visible;
                 }
                 return;
@@ -77,7 +77,7 @@ pub fn handle_register_button_click(
 
             if password.is_empty() {
                 if let Ok((mut text, mut visibility)) = error_text_query.single_mut() {
-                    **text = "Le mot de passe est requis".to_string();
+                    **text = Key::PasswordNeeded.into();
                     *visibility = Visibility::Visible;
                 }
                 return;
@@ -86,7 +86,7 @@ pub fn handle_register_button_click(
             // Validate password match
             if password != confirm_password {
                 if let Ok((mut text, mut visibility)) = error_text_query.single_mut() {
-                    **text = "Les mots de passe ne correspondent pas".to_string();
+                    **text = Key::PasswordsDiffer.into();
                     *visibility = Visibility::Visible;
                 }
                 return;
@@ -193,28 +193,3 @@ pub fn handle_back_button_click(
 }
 
 // Note: Registration response handling is now in handle_server_message in networking/client/handlers.rs
-
-/// System to handle button hover effects for register panel
-pub fn handle_register_button_hover(
-    mut interaction_query: Query<
-        (&Interaction, &mut BackgroundColor),
-        (
-            Changed<Interaction>,
-            Or<(With<RegisterSubmitButton>, With<RegisterBackButton>)>,
-        ),
-    >,
-) {
-    for (interaction, mut bg_color) in &mut interaction_query {
-        match *interaction {
-            Interaction::Pressed => {
-                *bg_color = Color::srgb(0.25, 0.4, 0.2).into(); // Darker green on press
-            }
-            Interaction::Hovered => {
-                *bg_color = Color::srgb(0.4, 0.55, 0.35).into(); // Lighter green on hover
-            }
-            Interaction::None => {
-                *bg_color = Color::srgb(0.35, 0.5, 0.3).into(); // Default green
-            }
-        }
-    }
-}

@@ -1,22 +1,21 @@
-use std::collections::HashSet;
-
 use bevy::prelude::*;
 use hexx::Hex;
 
 #[derive(Resource, Default)]
 pub struct SelectedHexes {
-    pub ids: HashSet<Hex>,
+    /// In click order: a road goes from the first cell to the last.
+    pub ids: Vec<Hex>,
 }
 
 impl SelectedHexes {
     pub fn add(&mut self, hex: Hex) {
         if !self.ids.contains(&hex) {
-            self.ids.insert(hex);
+            self.ids.push(hex);
         }
     }
 
     pub fn remove(&mut self, hex: Hex) {
-        self.ids.remove(&hex);
+        self.ids.retain(|id| *id != hex);
     }
 
     pub fn toggle(&mut self, hex: Hex) {

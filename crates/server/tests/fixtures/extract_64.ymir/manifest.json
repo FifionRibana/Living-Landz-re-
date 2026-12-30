@@ -1,0 +1,250 @@
+{
+ "format_version": "1.1.0",
+ "ymir_version": "0.1.0",
+ "continent": {
+  "name": "extract_64",
+  "seed": 23,
+  "grid": {
+   "width": 64,
+   "height": 64
+  },
+  "window_km": 3.125,
+  "km_per_cell": 0.048828125,
+  "tectonic_domain_km": 400.0,
+  "window_offset_in_torus": [
+   0.3453369140625,
+   0.763671875
+  ],
+  "latitude_deg": 45.0,
+  "latitude_span_deg": 9.199999809265137,
+  "geographic_scale_ratio": 7.5,
+  "vertical_scale": {
+   "altitude_norm_half_range": 1.1302,
+   "depth_scale_m": 5000.0,
+   "sea_level_norm": 0.5
+  },
+  "sea_level_m": 0.0,
+  "max_elevation_m": 4424.03271484375,
+  "max_depth_m": -3221.9755859375
+ },
+ "provenance": {
+  "age_years": 100000000.0,
+  "chain_fnv1a64": "2e809ed70596ab27",
+  "commit": "a68af5645c411ca1eb0eda899c9f10db7dabbc1a",
+  "commit_dirty": false,
+  "date_utc": "2026-12-23T15:41:10Z",
+  "files": [
+   {
+    "file": "height.u16",
+    "fnv1a64": "d269690eea8f767d"
+   },
+   {
+    "file": "coastline.geojson",
+    "fnv1a64": "d7f30a90dab2a660"
+   },
+   {
+    "file": "flow_accumulation.f32",
+    "fnv1a64": "e2021a7c353c68c7"
+   },
+   {
+    "file": "rivers.json",
+    "fnv1a64": "21d021fbc7f3cbda"
+   },
+   {
+    "file": "lakes.json",
+    "fnv1a64": "a611e14875f53a3a"
+   },
+   {
+    "file": "lake_mask.u32",
+    "fnv1a64": "f1dde57cea8a35af"
+   },
+   {
+    "file": "biome.u8",
+    "fnv1a64": "a942986ce2d85de7"
+   },
+   {
+    "file": "temperature.i16",
+    "fnv1a64": "63cb23e17bafed29"
+   },
+   {
+    "file": "precipitation.u16",
+    "fnv1a64": "bc5df7109deda64d"
+   },
+   {
+    "file": "water_class.u8",
+    "fnv1a64": "8faa128d95195b90"
+   },
+   {
+    "file": "wetness.u8",
+    "fnv1a64": "6254b6e122c6caad"
+   }
+  ]
+ },
+ "layers": [
+  {
+   "id": "height",
+   "file": "height.u16",
+   "kind": "raster",
+   "dtype": "u16",
+   "unit": "meter",
+   "encoding": "linear",
+   "min_m": -3221.9755859375,
+   "max_m": 4424.03271484375,
+   "width": 64,
+   "height": 64,
+   "endianness": "le",
+   "present": true
+  },
+  {
+   "id": "coastline",
+   "file": "coastline.geojson",
+   "kind": "vector",
+   "geometry": "multilinestring",
+   "level_m": 0.0,
+   "present": true
+  },
+  {
+   "id": "cliffs",
+   "file": "cliffs.geojson",
+   "kind": "vector",
+   "geometry": "multilinestring",
+   "slope_threshold_deg": 45.0,
+   "present": false
+  },
+  {
+   "id": "flow_accumulation",
+   "file": "flow_accumulation.f32",
+   "kind": "raster",
+   "dtype": "f32",
+   "width": 64,
+   "height": 64,
+   "endianness": "le",
+   "present": true
+  },
+  {
+   "id": "rivers",
+   "file": "rivers.json",
+   "kind": "vector",
+   "present": true
+  },
+  {
+   "id": "rivers_ll",
+   "file": "rivers_ll.json",
+   "kind": "vector",
+   "geometry": "linestring",
+   "present": false
+  },
+  {
+   "id": "lakes",
+   "file": "lakes.json",
+   "kind": "vector",
+   "present": true
+  },
+  {
+   "id": "lake_mask",
+   "file": "lake_mask.u32",
+   "kind": "raster",
+   "dtype": "u32",
+   "width": 64,
+   "height": 64,
+   "endianness": "le",
+   "present": true
+  },
+  {
+   "id": "biome",
+   "file": "biome.u8",
+   "kind": "raster",
+   "dtype": "u8",
+   "width": 64,
+   "height": 64,
+   "semantics": "ymir.WhittakerBiome@v1",
+   "present": true
+  },
+  {
+   "id": "temperature",
+   "file": "temperature.i16",
+   "kind": "raster",
+   "dtype": "i16",
+   "unit": "celsius_x100",
+   "width": 64,
+   "height": 64,
+   "endianness": "le",
+   "present": true
+  },
+  {
+   "id": "precipitation",
+   "file": "precipitation.u16",
+   "kind": "raster",
+   "dtype": "u16",
+   "unit": "mm_per_year",
+   "width": 64,
+   "height": 64,
+   "endianness": "le",
+   "present": true
+  },
+  {
+   "id": "water_class",
+   "file": "water_class.u8",
+   "kind": "raster",
+   "dtype": "u8",
+   "width": 64,
+   "height": 64,
+   "semantics": "ymir.WaterClass@v1",
+   "present": true
+  },
+  {
+   "id": "geologie_roches",
+   "file": "geologie_roches.png",
+   "kind": "raster",
+   "dtype": "u8",
+   "encoding": "png",
+   "width": 2048,
+   "height": 2048,
+   "semantics": "ymir.RockClass@v1",
+   "present": false
+  },
+  {
+   "id": "geologie",
+   "file": "geologie.json",
+   "kind": "vector",
+   "semantics": "ymir.Geology@v1",
+   "present": false
+  },
+  {
+   "id": "wetness",
+   "file": "wetness.u8",
+   "kind": "raster",
+   "dtype": "u8",
+   "width": 64,
+   "height": 64,
+   "semantics": "ymir.Wetness@v1",
+   "classes": [
+    {
+     "code": 0,
+     "name": "nothing",
+     "active": true,
+     "source": ""
+    },
+    {
+     "code": 1,
+     "name": "saturated soil",
+     "active": false,
+     "source": "TOPMODEL a.R >= T.tan(beta) (Beven & Kirkby 1979); parked, ADR Finding 215c"
+    },
+    {
+     "code": 2,
+     "name": "lake marsh",
+     "active": true,
+     "source": "the littoral, water < 2 m deep (Cowardin et al. 1979, FWS/OBS-79/31)"
+    },
+    {
+     "code": 3,
+     "name": "playa",
+     "active": true,
+     "source": "an endorheic floor uncovered by the lowering, phi = PE/P > 1 (Briere 2000, J. Arid Environ. 45, 1-7)"
+    }
+   ],
+   "present": true
+  }
+ ]
+}

@@ -3,7 +3,20 @@ clear = "run --release --bin server -- --clear --map=Gaulyia"
 generate = "run --release --bin server -- --generate-world --map=Gaulyia"
 globals = "run --release --bin server -- --generate-globals --map=Gaulyia"
 server = "run --release --bin server -- --map=Gaulyia"
-server-ymir = "run --release --bin server -- --map=seed42_2048"
-clear-ymir = "run --release --bin server -- --clear --map=seed42_2048"
-globals-ymir = "run --release --bin server -- --generate-globals --map=seed42_2048"
+check-ymir = "run --release --bin server -- --check-map --map=seed23_8192"
+server-ymir = "run --release --bin server -- --world-source=ymir --map=seed23_8192"
+clear-ymir = "run --release --bin server -- --clear --map=seed23_8192"
+globals-ymir = "run --release --bin server -- --generate-globals --world-source=ymir --map=seed23_8192"
+client-ymir = ["run", "--release", "--bin", "client", "--config", "env.WORLD_NAME='seed23_8192'"]
 client = "run --release --bin client"
+vitrine = "run --release --bin client --features client/showcase"
+
+# LLVM's linker, shipped with Rust: faster than the MSVC one.
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld.exe"
+
+# Wins over the user's own ~/.cargo/config.toml: one codegen unit with full LTO makes the
+# client take 18 minutes to build and 5 GB of memory.
+[profile.release]
+lto = false
+codegen-units = 16
