@@ -212,7 +212,6 @@ pub fn start_action_rpc_handler(
                         &bridge_sender,
                         &db_tables,
                         &grid_config,
-                        &world_global_state,
                         &dev_config,
                     )
                     .await;
@@ -1706,10 +1705,9 @@ const FOUND_HAMLET_DURATION_SECS: u64 = 30;
 
 async fn handle_found_hamlet(
     player_id: u64,
-    bridge_sender: &BridgeSender,
-    db_tables: &DatabaseTables,
-    grid_config: &shared::grid::GridConfig,
-    world_global_state: &WorldGlobalState,
+    bridge_sender: &Arc<BridgeSender>,
+    db_tables: &Arc<DatabaseTables>,
+    grid_config: &Arc<shared::grid::GridConfig>,
     dev_config: &DevConfig,
 ) {
     tracing::info!("Player {} requesting to found a hamlet", player_id);
@@ -1735,48 +1733,9 @@ async fn handle_found_hamlet(
     let cell = lord.current_cell;
     let chunk = cell.to_chunk_id(&grid_config.layout);
 
-    // Check cell not already in a territory
-    match sqlx::query_scalar::<_, i64>(
-        "SELECT organization_id FROM organizations.territory_cells WHERE cell_q = $1 AND cell_r = $2"
-    ).bind(cell.q).bind(cell.r).fetch_optional(&db_tables.pool).await {
-        Ok(Some(_)) => {
-            bridge_sender.send(BridgeEvent::SendHamletFoundError {
-                player_id, reason: "Cette cellule appartient déjà à un territoire".to_string(),
-            });
-            return;
-        }
-        Err(e) => {
-            bridge_sender.send(BridgeEvent::SendHamletFoundError {
-                player_id, reason: format!("Erreur DB: {}", e),
-            });
-            return;
-        }
-        Ok(None) => {}
-    }
-
-    // Check player doesn't already have an org
-    match sqlx::query_scalar::<_, i64>(
-        "SELECT id FROM organizations.organizations WHERE leader_unit_id = $1",
-    )
-    .bind(lord.id as i64)
-    .fetch_optional(&db_tables.pool)
-    .await
-    {
-        Ok(Some(id)) => {
-            bridge_sender.send(BridgeEvent::SendHamletFoundError {
-                player_id,
-                reason: format!("Vous avez déjà une organisation (ID: {})", id),
-            });
-            return;
-        }
-        Err(e) => {
-            bridge_sender.send(BridgeEvent::SendHamletFoundError {
-                player_id,
-                reason: format!("Erreur DB: {}", e),
-            });
-            return;
-        }
-        Ok(None) => {}
+    if let Err(reason) = can_found_hamlet(db_tables, lord.id, cell).await {
+        bridge_sender.send(BridgeEvent::SendHamletFoundError { player_id, reason });
+        return;
     }
 
     // Validation passed — send Pending status to client
@@ -1808,8 +1767,74 @@ async fn handle_found_hamlet(
         player_id, duration_ms
     );
 
-    // Wait for the duration, then execute the founding
-    tokio::time::sleep(tokio::time::Duration::from_millis(duration_ms)).await;
+    // The other requests go on during the wait.
+    let bridge_sender = bridge_sender.clone();
+    let db_tables = db_tables.clone();
+    let grid_config = grid_config.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(duration_ms)).await;
+        finish_hamlet(
+            player_id,
+            action_id,
+            lord.id,
+            cell,
+            &bridge_sender,
+            &db_tables,
+            &grid_config,
+        )
+        .await;
+    });
+}
+
+/// Why a lord cannot found a hamlet on a cell, if so.
+async fn can_found_hamlet(
+    db_tables: &DatabaseTables,
+    lord_id: u64,
+    cell: GridCell,
+) -> Result<(), String> {
+    let owner: Option<i64> = sqlx::query_scalar(
+        "SELECT organization_id FROM organizations.territory_cells WHERE cell_q = $1 AND cell_r = $2",
+    )
+    .bind(cell.q)
+    .bind(cell.r)
+    .fetch_optional(&db_tables.pool)
+    .await
+    .map_err(|e| format!("Erreur DB: {e}"))?;
+    if owner.is_some() {
+        return Err("Cette cellule appartient déjà à un territoire".to_string());
+    }
+
+    let led: Option<i64> = sqlx::query_scalar(
+        "SELECT id FROM organizations.organizations WHERE leader_unit_id = $1 LIMIT 1",
+    )
+    .bind(lord_id as i64)
+    .fetch_optional(&db_tables.pool)
+    .await
+    .map_err(|e| format!("Erreur DB: {e}"))?;
+    match led {
+        Some(id) => Err(format!("Vous avez déjà une organisation (ID: {id})")),
+        None => Ok(()),
+    }
+}
+
+/// One founding at a time, so that two of them never claim the same land.
+static FOUNDING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+async fn finish_hamlet(
+    player_id: u64,
+    action_id: u64,
+    lord_id: u64,
+    cell: GridCell,
+    bridge_sender: &BridgeSender,
+    db_tables: &DatabaseTables,
+    grid_config: &shared::grid::GridConfig,
+) {
+    let _one_at_a_time = FOUNDING.lock().await;
+    // Things may have changed during the wait.
+    if let Err(reason) = can_found_hamlet(db_tables, lord_id, cell).await {
+        bridge_sender.send(BridgeEvent::SendHamletFoundError { player_id, reason });
+        return;
+    }
 
     tracing::info!("✓ FoundHamlet duration elapsed for player {}, executing...", player_id);
 
@@ -1828,7 +1853,7 @@ async fn handle_found_hamlet(
         organization_type: OrganizationType::Hamlet,
         headquarters_cell: Some(cell),
         parent_organization_id: None,
-        founder_unit_id: lord.id,
+        founder_unit_id: lord_id,
     };
 
     let org_id = match db_tables.organizations.create_organization(request).await {
@@ -1972,7 +1997,7 @@ async fn handle_found_hamlet(
             .unwrap()
             .as_secs(),
         action_name: Some("Fondation du hameau".to_string()),
-        unit_ids: vec![lord.id],
+        unit_ids: vec![lord_id],
     });
 
     bridge_sender.send(BridgeEvent::BroadcastActionCompleted {
