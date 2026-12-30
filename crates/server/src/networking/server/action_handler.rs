@@ -201,6 +201,8 @@ pub fn start_action_rpc_handler(
                         &portrait_layers,
                         &bridge_sender,
                         &db_tables,
+                        &grid_config,
+                        &world_global_state,
                     )
                     .await;
                 }
@@ -1550,6 +1552,8 @@ async fn handle_create_lord(
     portrait_layers: &str,
     bridge_sender: &BridgeSender,
     db_tables: &DatabaseTables,
+    grid_config: &shared::grid::GridConfig,
+    world_global_state: &WorldGlobalState,
 ) {
     tracing::info!(
         "Player {} creating lord: {} ({})",
@@ -1591,8 +1595,17 @@ async fn handle_create_lord(
             }
         };
 
-    let starting_cell = GridCell { q: 0, r: 0 };
-    let starting_chunk = TerrainChunkId { x: 0, y: 0 };
+    let Some(starting_cell) =
+        crate::world::spawn::random_coast(world_global_state, &grid_config.layout)
+    else {
+        bridge_sender.send(BridgeEvent::SendLordCreateError {
+            player_id,
+            reason: "Cette carte n'a pas de côte où naître".to_string(),
+        });
+        return;
+    };
+    let starting_chunk = starting_cell.to_chunk_id(&grid_config.layout);
+    tracing::info!("Player {player_id} is born on the coast at {starting_cell:?}");
     let avatar_url = format!("lord_{}_{}", gender, player_id);
 
     match db_tables
@@ -1625,6 +1638,19 @@ async fn handle_create_lord(
             .await;
             match db_tables.units.load_unit(unit_id).await {
                 Ok(unit_data) => {
+                    // Before the client asks what it may see.
+                    crate::exploration::ensure_spawn_explored(
+                        Some(unit_data.clone()),
+                        db_tables,
+                        player_id as i64,
+                        grid_config,
+                    )
+                    .await;
+                    bridge_sender.send(BridgeEvent::SpawnLord {
+                        player_id,
+                        chunk: starting_chunk,
+                        cell: starting_cell,
+                    });
                     bridge_sender.send(BridgeEvent::SendLordCreated {
                         player_id,
                         unit_data,
