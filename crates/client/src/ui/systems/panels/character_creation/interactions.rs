@@ -278,20 +278,24 @@ pub fn sync_name_input(
 
 /// Push programmatic name changes → TextInput buffer.
 /// Consumes `pending_name_push` to avoid feedback loops.
-///
-/// Uses `TextInputAction::SetContents`. If your version uses a different name
-/// (e.g. `SetText`), update the variant below.
 pub fn push_name_to_input(
     mut creation_state: ResMut<CharacterCreationState>,
-    mut query: Query<&mut TextInputQueue, With<FirstNameInput>>,
+    mut query: Query<(&TextInputBuffer, &mut TextInputQueue), With<FirstNameInput>>,
 ) {
+    // Taking it marks the state as changed: look first.
+    if creation_state.pending_name_push.is_none() {
+        return;
+    }
     let Some(new_name) = creation_state.pending_name_push.take() else {
         return;
     };
 
-    for mut queue in query.iter_mut() {
-        // queue.add(TextInputAction::Edit(TextInputEdit::SelectAll));
-        // queue.add(TextInputAction::Edit(TextInputEdit::Delete));
+    for (typed, mut queue) in query.iter_mut() {
+        // Selecting all panics on an empty field: erase on both sides of the cursor.
+        for _ in typed.get_text().chars() {
+            queue.add(TextInputAction::Edit(TextInputEdit::Backspace));
+            queue.add(TextInputAction::Edit(TextInputEdit::Delete));
+        }
         queue.add(TextInputAction::Edit(TextInputEdit::Paste(
             new_name.clone(),
         )));
