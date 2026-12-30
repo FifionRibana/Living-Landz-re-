@@ -1,3 +1,4 @@
+use super::Condition;
 use super::settings::*;
 
 /// `quality` from 0 to 100.
@@ -9,9 +10,9 @@ pub fn tool_factor(quality: f64) -> f64 {
     }
 }
 
-/// 1 = a craftsman of level 7 with an ordinary tool.
-pub fn work_speed(level: f64, tool: f64) -> f64 {
-    ((0.6 + 0.06 * level) * tool_factor(tool)).max(SLOWEST)
+/// 1 = a craftsman of level 7, content and rested, with an ordinary tool.
+pub fn work_speed(level: f64, tool: f64, condition: &Condition) -> f64 {
+    ((0.6 + 0.06 * level) * tool_factor(tool) * condition.speed()).max(SLOWEST)
 }
 
 /// From 0 to 100, or nothing when the level is below the threshold.

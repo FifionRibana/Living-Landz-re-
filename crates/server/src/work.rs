@@ -7,7 +7,7 @@
 use std::collections::HashSet;
 
 use shared::grid::GridCell;
-use shared::people::{Master, Skill, settings, work_quality, work_speed};
+use shared::people::{Condition, Master, Skill, settings, work_quality, work_speed};
 use shared::{
     ActionBaseData, ActionData, ActionSpecificTypeEnum, ActionStatusEnum, ActionTypeEnum,
     CraftResourceAction, HarvestResourceAction, HarvestYield, ProfessionEnum, Recipe,
@@ -59,7 +59,7 @@ fn best_of(workers: &[Worker], skill: &Skill) -> f64 {
 /// How fast they go together: 1 = one craftsman of level 7.
 fn speed_of(workers: &[Worker], skill: &Skill) -> f64 {
     let speed = |worker: &Worker| {
-        let alone = work_speed(worker.knowledge(skill), settings::ORDINARY_QUALITY);
+        let alone = work_speed(worker.knowledge(skill), settings::ORDINARY_QUALITY, &Condition::FINE);
         let teaching = if worker.teaches { settings::TEACHING_SPEED } else { 1.0 };
         (alone * teaching).max(settings::SLOWEST)
     };

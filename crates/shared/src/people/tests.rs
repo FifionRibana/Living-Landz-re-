@@ -40,7 +40,7 @@ fn catalogue() -> Catalogue {
     let families = ids(&["skill_families"], &people);
     let professions = ids(&["professions"], &lookups);
     let find = |map: &HashMap<String, i16>, value: &Value| value.as_str().map(|slug| map[slug]);
-    Catalogue::new(
+    let mut catalogue = Catalogue::new(
         list(&people, "basic_skills").chain(list(&people, "skills")).map(|row| Skill {
             id: skills[text(&row["slug"])],
             slug: text(&row["slug"]).into(),
@@ -59,7 +59,32 @@ fn catalogue() -> Catalogue {
             };
             (professions[text(&row["profession"])], trade)
         }),
-    )
+    );
+    let needs = list(&people, "needs").map(|row| NeedRule {
+        id: row["id"].as_i64().unwrap() as i16,
+        need: need(text(&row["slug"])),
+        weight: number(&row["weight"]),
+        expected_from: row["expected_from"].as_i64().unwrap() as i16,
+    });
+    catalogue.needs = needs.collect();
+    let goods = list(&people, "item_needs").map(|row| Good {
+        item: item(text(&row["item"])),
+        need: need(text(&row["need"])),
+        parts: number(&row["amount"]),
+        group: row["food_group"].as_str().unwrap_or_default().into(),
+    });
+    catalogue.goods = goods.collect();
+    catalogue
+}
+
+fn need(slug: &str) -> Need {
+    Need::from_slug(slug).unwrap()
+}
+
+fn item(slug: &str) -> i32 {
+    let items = json(include_str!("../../../../tools/game_seed/data/items.json"));
+    let row = list(&items, "items").find(|row| row["slug"] == slug).unwrap();
+    row["id"].as_i64().unwrap() as i32
 }
 
 fn stats(value: &Value) -> Stats {
@@ -134,7 +159,7 @@ fn forgetting_is_that_of_the_reference() {
 fn work_is_that_of_the_reference() {
     for case in list(&expected(), "working") {
         let (level, quality) = (number(&case["level"]), number(&case["quality"]));
-        same(work_speed(level, quality), number(&case["speed"]));
+        same(work_speed(level, quality, &Condition::FINE), number(&case["speed"]));
         match work_quality(level, number(&case["threshold"]), quality) {
             Some(made) => same(made, number(&case["made"])),
             None => assert!(case["made"].is_null()),
@@ -150,4 +175,138 @@ fn a_recruit_can_do_the_simplest_work() {
     for skill in catalogue.skills.values().filter(|skill| skill.base.is_some()) {
         same(knowledge(&known, skill, &Stats::all(11), 18.0), 1.0);
     }
+}
+
+#[test]
+fn happiness_is_that_of_the_reference() {
+    let catalogue = catalogue();
+    assert_eq!(catalogue.needs.len(), Need::ALL.len());
+    for case in list(&expected(), "moods") {
+        let mut satisfaction = Satisfaction::default();
+        for (slug, value) in case["sat"].as_object().unwrap() {
+            satisfaction.set(need(slug), number(value));
+        }
+        let (rank, settler) = (case["rank"].as_i64().unwrap() as i16, case["settler"] == true);
+        let ration = number(&case["ration"]);
+        let aimed = happiness_aimed(&catalogue.needs, &satisfaction, rank, settler, ration);
+        same(aimed, number(&case["aimed"]));
+        let after = happiness_after(number(&case["happiness"]), aimed, number(&case["days"]));
+        same(after, number(&case["after"]));
+        let there = case["there"].as_i64().unwrap() as i32;
+        same(leaving(number(&case["unhappy"]), there, 1.0), number(&case["leaves"]));
+    }
+    for case in list(&expected(), "tables") {
+        let kinds = case["kinds"].as_i64().unwrap() as usize;
+        same(table(number(&case["ration"]), kinds), number(&case["worth"]));
+    }
+}
+
+#[test]
+fn fatigue_and_stress_are_those_of_the_reference() {
+    for case in list(&expected(), "conditions") {
+        let of = |key: &str| number(&case[key]);
+        let who = stats(&case["stats"]);
+        let mut one = Condition {
+            happiness: of("happiness"),
+            fatigue: of("fatigue"),
+            stress: of("stress"),
+            resting: case["resting"] == true,
+        };
+        same(work_speed(of("level"), 50.0, &one), of("speed"));
+        same(StressLevel::of(one.stress).refusal(), of("refusal"));
+        assert_eq!(one.needs_rest(), case["needs_rest"] == true);
+        let mut shocked = one;
+        shocked.shock(of("shock"), &who);
+        same(shocked.stress, of("shocked"));
+
+        let mut rested = Condition { resting: true, ..one };
+        rested.pass(rested.rest_hours(&who, false) + 1e-9, false, &who, false);
+        assert!(!rested.needs_rest());
+
+        one.pass(of("hours"), case["works"] == true, &who, case["soothed"] == true);
+        same(one.fatigue, of("fatigue_after"));
+        same(one.stress, of("stress_after"));
+    }
+}
+
+/// A hamlet of 30 inhabitants, one of whom is known, with enough huts and this much of each item.
+fn hamlet(goods: &[(&str, i64)]) -> Domain {
+    let content = Dweller { happiness: 55.0, ..Default::default() };
+    Domain {
+        home: Home { beds: vec![(30, 1.0)], ..Default::default() },
+        stores: Stores {
+            items: goods.iter().map(|(slug, count)| (item(slug), *count)).collect(),
+            ..Default::default()
+        },
+        notables: vec![content.clone()],
+        crowd: content,
+        inhabitants: 29,
+    }
+}
+
+#[test]
+fn people_eat_a_part_a_day_as_varied_as_they_can() {
+    let catalogue = catalogue();
+    let mut domain = hamlet(&[("bread", 100), ("fish", 100), ("apple", 5), ("beer", 10)]);
+    domain.live(&catalogue, 24, || 1.0);
+    // 30 parts: 1 of apple, the rest half bread, half fish, at half a part each.
+    let used = |slug| domain.stores.used.get(&item(slug)).copied().unwrap_or(0);
+    assert_eq!((used("apple"), used("beer"), used("wood")), (5, 10, 0));
+    assert_eq!((used("bread"), used("fish")), (29, 29));
+    // No more apples nor beer.
+    let eaten = domain.crowd.satisfaction;
+    same(eaten.get(Need::Food).unwrap(), 0.7);
+    same(eaten.get(Need::Drink).unwrap(), 0.5);
+    assert_eq!(eaten.get(Need::Warmth), None);
+}
+
+#[test]
+fn nothing_is_lost_from_one_pass_to_the_next() {
+    let catalogue = catalogue();
+    let goods = [("bread", 40), ("meat", 40), ("milk", 30), ("fabric", 2)];
+    let (mut at_once, mut by_hours) = (hamlet(&goods), hamlet(&goods));
+    at_once.live(&catalogue, 60, || 1.0);
+    for _ in 0..60 {
+        by_hours.live(&catalogue, 1, || 1.0);
+    }
+    assert_eq!(at_once.stores, by_hours.stores);
+    same(at_once.crowd.happiness, by_hours.crowd.happiness);
+}
+
+#[test]
+fn three_weeks_away_leave_a_sad_domain_but_not_an_empty_one() {
+    let mut domain = hamlet(&[]);
+    domain.live(&catalogue(), 21 * 24, || 0.5);
+    assert!((25.0..=31.0).contains(&domain.crowd.happiness), "{}", domain.crowd.happiness);
+    assert_eq!((domain.inhabitants, domain.notables[0].gone), (29, false));
+}
+
+#[test]
+fn misery_empties_a_domain_down_to_the_last_ones() {
+    let mut domain = hamlet(&[]);
+    domain.home = Home { beds: vec![(30, settings::TENT)], cold: true, ..Default::default() };
+    domain.notables = vec![domain.notables[0].clone(); 12];
+    domain.notables[0].lord = true;
+    // Unlucky: everyone who may leave leaves.
+    domain.live(&catalogue(), 60 * 24, || 0.0);
+    let there = domain.notables.iter().filter(|one| !one.gone).count();
+    assert_eq!(there as i32, settings::LAST_ONES + 1);
+    assert!(!domain.notables[0].gone);
+    assert_eq!(domain.inhabitants, 0);
+}
+
+#[test]
+fn a_content_domain_fills_its_beds_and_no_more() {
+    let catalogue = catalogue();
+    let mut domain = hamlet(&[("bread", 9000), ("fish", 9000), ("apple", 9000)]);
+    (domain.inhabitants, domain.home.beds) = (3, vec![(40, 1.0)]);
+    let mut seed = 7_u32;
+    let mut random = move || {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        f64::from(seed) / f64::from(u32::MAX)
+    };
+    domain.live(&catalogue, 10 * 24, &mut random);
+    assert!((12..=22).contains(&domain.inhabitants), "{}", domain.inhabitants);
+    domain.live(&catalogue, 60 * 24, &mut random);
+    assert_eq!(domain.inhabitants, 39);
 }

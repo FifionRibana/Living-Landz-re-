@@ -114,5 +114,34 @@
   {"profession": "settler", "main": "building", "second": "gathering"},
   {"profession": "smelter", "main": "smelting", "second": "smithing"},
   {"profession": "scout", "main": "exploration", "second": "hunting"}
+ ],
+ "needs": [
+  {"id": 1, "slug": "food", "name": "Food", "name_fr": "Se nourrir", "weight": 25, "expected_from": 0},
+  {"id": 2, "slug": "drink", "name": "Drink", "name_fr": "Boire", "weight": 10, "expected_from": 0},
+  {"id": 3, "slug": "housing", "name": "Housing", "name_fr": "Se loger", "weight": 20, "expected_from": 0},
+  {"id": 4, "slug": "clothing", "name": "Clothing", "name_fr": "S'habiller", "weight": 10, "expected_from": 0},
+  {"id": 5, "slug": "warmth", "name": "Warmth", "name_fr": "Se chauffer", "weight": 10, "expected_from": 0},
+  {"id": 6, "slug": "faith", "name": "Faith", "name_fr": "Prier", "weight": 8, "expected_from": 1},
+  {"id": 7, "slug": "care", "name": "Care", "name_fr": "Se soigner", "weight": 7, "expected_from": 1},
+  {"id": 8, "slug": "leisure", "name": "Leisure", "name_fr": "Se distraire", "weight": 10, "expected_from": 2}
+ ],
+ "item_needs": [
+  {"item": "bread", "need": "food", "amount": 0.5, "food_group": "grain"},
+  {"item": "pastry", "need": "food", "amount": 0.4, "food_group": "grain"},
+  {"item": "vegetables", "need": "food", "amount": 0.4, "food_group": "legume"},
+  {"item": "apple", "need": "food", "amount": 0.2, "food_group": "fruit"},
+  {"item": "cookedMeat", "need": "food", "amount": 0.6, "food_group": "viande"},
+  {"item": "meat", "need": "food", "amount": 0.3, "food_group": "viande"},
+  {"item": "fish", "need": "food", "amount": 0.5, "food_group": "poisson"},
+  {"item": "eggs", "need": "food", "amount": 0.3, "food_group": "oeuf"},
+  {"item": "milk", "need": "food", "amount": 0.3, "food_group": "laitage"},
+  {"item": "butter", "need": "food", "amount": 0.3, "food_group": "laitage"},
+  {"item": "honey", "need": "food", "amount": 0.3, "food_group": "sucre"},
+  {"item": "beer", "need": "drink", "amount": 1.0},
+  {"item": "mead", "need": "drink", "amount": 1.0},
+  {"item": "milk", "need": "drink", "amount": 0.5},
+  {"item": "wood", "need": "warmth", "amount": 1},
+  {"item": "fabric", "need": "clothing", "amount": 1},
+  {"item": "leather", "need": "clothing", "amount": 1}
  ]
 }

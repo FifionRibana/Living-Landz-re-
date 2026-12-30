@@ -56,3 +56,58 @@ pub const ORDINARY_QUALITY: f64 = 50.0;
 /// Hours of a training session, before the factor of the development mode. Sessions follow one
 /// another until a new order.
 pub const TRAINING_HOURS: f64 = 0.25;
+
+/// Tiredness and stress go from 0 to 100, and so does happiness. These are points an hour.
+pub const TIRING: f64 = 5.0;
+pub const RECOVERY: f64 = 8.0;
+pub const STRESSING: f64 = 0.35;
+pub const CALMING: f64 = 0.60;
+/// People stop by themselves from this fatigue or this stress, and start again under the others.
+pub const REST_FROM: (f64, f64) = (70.0, 60.0);
+pub const REST_UNTIL: (f64, f64) = (10.0, 40.0);
+/// From this fatigue work slows down, down to this speed.
+pub const EXHAUSTED: (f64, f64) = (80.0, 0.7);
+/// Stress that an order given in spite of a refusal brings.
+pub const INSISTING: f64 = 5.0;
+
+/// Share of the way to the happiness aimed at that is walked in a day.
+pub const HAPPINESS_PER_DAY: f64 = 0.20;
+/// Happiness with nothing to eat, and what a full ration adds to it at most.
+pub const EMPTY_BELLY: (f64, f64) = (30.0, 70.0);
+/// Weight of a need that the rank of the domain does not make people expect.
+pub const UNEXPECTED: f64 = 0.4;
+/// Under this happiness, people think of leaving; from the other on, the domain draws newcomers.
+pub const MISERABLE: f64 = 25.0;
+pub const CONTENT: f64 = 50.0;
+/// They leave after so many days of it, with this chance a day. The player is told before.
+pub const LEAVE_AFTER_DAYS: f64 = 7.0;
+pub const LEAVE_PER_DAY: f64 = 0.02;
+/// These last ones never leave.
+pub const LAST_ONES: i32 = 5;
+
+/// Parts that someone uses in a day.
+pub const FOOD_PER_DAY: f64 = 1.0;
+pub const WOOD_PER_DAY: f64 = 1.0;
+
+/// A stop of the server is made up for hour by hour, up to this.
+pub const CATCH_UP_DAYS: f64 = 30.0;
+
+// ---------- Not in the reference: to be confirmed ----------
+
+/// Drinks that someone uses in a day, and what water alone gives of the need.
+pub const DRINKS_PER_DAY: f64 = 1.0;
+pub const WATER: f64 = 0.5;
+/// A garment lasts a month; without cloth, people keep what they have on their back.
+pub const CLOTHES_PER_DAY: f64 = 1.0 / 30.0;
+pub const RAGS: f64 = 0.3;
+/// Comfort of a bed in a tent. A bed under a roof is worth 1.
+pub const TENT: f64 = 0.2;
+/// What a building of its own gives to faith, care or leisure, and what a shared one gives.
+pub const OWN_PLACE: f64 = 0.8;
+pub const SHARED_PLACE: f64 = 0.5;
+/// The first and the last month when people heat, by the calendar of the player.
+pub const COLD_MONTHS: (u32, u32) = (11, 3);
+/// Newcomers a day, as a share of the inhabitants while there is a lot of room; at least one.
+pub const GROWTH_PER_DAY: f64 = 0.20;
+/// The player is told that someone may leave after so many days of misery.
+pub const WARN_AFTER_DAYS: f64 = 3.0;
