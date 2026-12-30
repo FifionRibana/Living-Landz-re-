@@ -48,7 +48,11 @@ pub struct ScreensPlugin;
 
 impl Plugin for ScreensPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Nav>()
+        let nav = Nav {
+            tabs: [(Group::Tint, settings::DEFAULT_TINT)].into(),
+            ..default()
+        };
+        app.insert_resource(nav)
             .init_resource::<facts::Portraits>()
             .configure_sets(
                 Update,
@@ -84,7 +88,7 @@ impl Plugin for ScreensPlugin {
                         book::update,
                         book::update_search,
                         messages::update,
-                        settings::update,
+                        (settings::dye, settings::update).chain(),
                     ),
                     orders::ask_stock,
                 )

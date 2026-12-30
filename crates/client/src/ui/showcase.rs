@@ -82,12 +82,6 @@ const SCREENS: [(&str, f32, Draw); 39] = [
     ("95_composants", 0.0, parts_screen),
 ];
 
-/// Emblem of Ribanes, the captures' domain.
-const EMBLEM: [Srgba; 2] = [
-    Srgba::rgb(184.0 / 255.0, 50.0 / 255.0, 58.0 / 255.0),
-    Srgba::rgb(0.878, 0.627, 0.184),
-];
-
 #[derive(Resource, Default)]
 struct Current(usize);
 
@@ -174,7 +168,7 @@ fn save_images(
 }
 
 fn dye(mut theme: ResMut<Theme>, current: Res<Current>) {
-    theme.fabric = theme::fabric_color(EMBLEM[0], EMBLEM[1], SCREENS[current.0].1);
+    theme.fabric = theme::fabric_color(theme::EMBLEM[0], theme::EMBLEM[1], SCREENS[current.0].1);
 }
 
 fn draw(

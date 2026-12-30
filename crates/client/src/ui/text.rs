@@ -405,7 +405,7 @@ texts! {
     Disconnect => "Se déconnecter",
     // Settings
     FabricTint => "Teinte du tissu",
-    TintLater => "Elle mélange les deux couleurs de votre emblème, que le serveur n'envoie pas encore : le tissu reste bleu en attendant.",
+    TintLater => "Elle mélange les deux couleurs de votre emblème. Le serveur ne les envoie pas encore : rouge et or en attendant.",
     Language => "Langue",
     French => "Français",
     LanguagesLater => "D'autres langues viendront ici.",

@@ -10,12 +10,23 @@ use crate::ui::theme::{self, Theme};
 use crate::ui::widgets::*;
 
 const TINTS: [u32; 5] = [0, 15, 30, 50, 100];
+/// 30 %, as the charter wants.
+pub const DEFAULT_TINT: usize = 2;
 
 #[derive(PartialEq)]
 pub struct Settings {
     pub reduced: bool,
     pub values: bool,
     pub tint: usize,
+}
+
+pub(super) fn dye(nav: Res<Nav>, mut theme: ResMut<Theme>) {
+    let [first, second] = theme::EMBLEM;
+    let tint = TINTS[nav.at(Group::Tint)] as f32 / 100.0;
+    let fabric = theme::fabric_color(first, second, tint);
+    if theme.fabric != fabric {
+        theme.fabric = fabric;
+    }
 }
 
 pub(super) fn update(

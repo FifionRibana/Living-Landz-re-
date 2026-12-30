@@ -52,6 +52,12 @@ pub const GAP: f32 = 8.0;
 pub const RADIUS: f32 = 5.0;
 pub const BUTTON_RADIUS: f32 = 3.0;
 
+/// The colors of every domain until the server sends those of its emblem: red and gold.
+pub const EMBLEM: [Srgba; 2] = [
+    Srgba::rgb(184.0 / 255.0, 50.0 / 255.0, 58.0 / 255.0),
+    Srgba::rgb(224.0 / 255.0, 160.0 / 255.0, 47.0 / 255.0),
+];
+
 pub type Words = (Text, TextFont, TextColor);
 
 /// Fonts and domain colors. Handles are cheap to clone.
@@ -77,9 +83,8 @@ impl FromWorld for Theme {
             bold: assets.load("fonts/AlegreyaSans-Bold.ttf"),
             assets,
             images: default(),
-            // The server does not send the emblem's colors yet: neutral fabric, no tint.
-            domain: rgb(0xb8323a),
-            fabric: fabric_color(Srgba::WHITE, Srgba::WHITE, 0.0),
+            domain: EMBLEM[0].into(),
+            fabric: fabric_color(EMBLEM[0], EMBLEM[1], 0.3),
         }
     }
 }
