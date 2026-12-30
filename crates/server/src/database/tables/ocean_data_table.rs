@@ -25,8 +25,8 @@ impl OceanDataTable {
 
         sqlx::query(
             r#"
-            INSERT INTO terrain.ocean_data (name, width, height, max_distance, sdf_data, heightmap_data, generated_at)
-            VALUES ($1, $2, $3, $4, $5, $6, $7)
+            INSERT INTO terrain.ocean_data (name, width, height, max_distance, sdf_data, heightmap_data, world_width, world_height, generated_at)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
             ON CONFLICT (name)
             DO UPDATE SET
                 width = $2,
