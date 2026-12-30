@@ -22,7 +22,10 @@ use crate::rendering::terrain::components::TreeChunkMesh;
 use crate::rendering::terrain::materials::{
     BiomeParams, ChunkInfo, HeightmapParams, MetricParams, RoadParams, ShoreParams, TreeMaterial,
 };
+use crate::rendering::water::{WaterMaterial, spawn_chunk_water};
 use crate::state::resources::{ConnectionStatus, WorldCache};
+
+const TERRAIN_Z: f32 = -1000.0;
 
 pub fn initialize_terrain(
     connection: Res<ConnectionStatus>,
@@ -140,6 +143,7 @@ pub fn spawn_terrain(
     mut meshes: ResMut<Assets<Mesh>>,
     mut terrain_materials: ResMut<Assets<TerrainMaterial>>,
     mut tree_materials: ResMut<Assets<TreeMaterial>>,
+    mut water_materials: ResMut<Assets<WaterMaterial>>,
     mut images: ResMut<Assets<Image>>,
     terrains: Query<&Terrain>,
     tree_meshes: Query<&TreeChunkMesh>,
@@ -294,8 +298,10 @@ pub fn spawn_terrain(
             MetricParams::default()
         };
 
+        let mut water = None;
         let material_handle = if let [sea, lake, ..] = terrain.sdf_data.as_slice() {
             let sdf_texture = create_shore_texture(sea, lake, &mut images);
+            water = Some(([sea, lake], sdf_texture.clone()));
 
             let (road_texture, road_params) = if let Some(ref road_sdf) = terrain.road_sdf_data {
                 let road_tex = create_road_sdf_texture(road_sdf, &mut images);
@@ -387,16 +393,21 @@ pub fn spawn_terrain(
             }))
         };
 
-        commands.spawn((
+        let mut chunk = commands.spawn((
             Name::new(format!("Terrain_{}_{}", terrain.id.x, terrain.id.y)),
-            Mesh2d(mesh_handle),
+            Mesh2d(mesh_handle.clone()),
             material_handle,
-            Transform::from_translation(world_position.extend(-1000.0)),
+            Transform::from_translation(world_position.extend(TERRAIN_Z)),
             Terrain {
                 name: terrain_name.clone(),
                 id: terrain.id,
             },
         ));
+        if let Some((shores, sdf_texture)) = water {
+            chunk.with_children(|chunk| {
+                spawn_chunk_water(chunk, &mut water_materials, shores, &mesh_handle, &sdf_texture, TERRAIN_Z);
+            });
+        }
 
         // Spawn per-chunk tree mesh (if not already spawned)
         let already_has_trees = tree_meshes.iter().any(|tm| tm.chunk_id == terrain.id);

@@ -10,7 +10,11 @@ const POINTS: i32 = 64;
 
 /// Signed distance to where `land` crosses 0, in world units, positive on land.
 /// `land` gives the value at the centre of a map cell of `cell` units.
-pub fn shore_distance(land: impl Fn(i32, i32) -> f32, cell: Vec2, origin: Vec2) -> TerrainChunkSdfData {
+pub fn shore_distance(
+    land: impl Fn(i32, i32) -> f32,
+    cell: Vec2,
+    origin: Vec2,
+) -> TerrainChunkSdfData {
     let reach = constants::SHORE_REACH;
     let step = constants::CHUNK_SIZE / (POINTS - 1) as f32;
     let margin = (reach / step.min_element()).ceil() as i32;
@@ -52,12 +56,23 @@ pub fn shore_distance(land: impl Fn(i32, i32) -> f32, cell: Vec2, origin: Vec2) 
 fn smooth(land: impl Fn(i32, i32) -> f32, p: Vec2) -> f32 {
     let centre = p.round();
     let f = p - centre;
-    let weights = |f: f32| [0.5 * (0.5 - f).powi(2), 0.75 - f * f, 0.5 * (0.5 + f).powi(2)];
+    let weights = |f: f32| {
+        [
+            0.5 * (0.5 - f).powi(2),
+            0.75 - f * f,
+            0.5 * (0.5 + f).powi(2),
+        ]
+    };
     let (wx, wy) = (weights(f.x), weights(f.y));
     let mut sum = 0.0;
     for (j, wy) in wy.iter().enumerate() {
         for (i, wx) in wx.iter().enumerate() {
-            sum += wx * wy * land(centre.x as i32 + i as i32 - 1, centre.y as i32 + j as i32 - 1);
+            sum += wx
+                * wy
+                * land(
+                    centre.x as i32 + i as i32 - 1,
+                    centre.y as i32 + j as i32 - 1,
+                );
         }
     }
     sum
@@ -104,7 +119,11 @@ mod tests {
 
     #[test]
     fn a_pond_of_one_cell_stays() {
-        let sdf = shore_distance(|x, y| if (x, y) == (9, 7) { -1.0 } else { 1.0 }, CELL, Vec2::ZERO);
+        let sdf = shore_distance(
+            |x, y| if (x, y) == (9, 7) { -1.0 } else { 1.0 },
+            CELL,
+            Vec2::ZERO,
+        );
         assert!(sdf.values.iter().any(|v| *v < 128));
     }
 }
