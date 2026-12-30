@@ -7,6 +7,7 @@ MMO de stratégie sur carte hexagonale, en Rust et **Bevy 0.18.1** (le `Cargo.to
 - `crates/shared` : types, messages, grille.
 
 La direction du rendu et de l'interface est dans `docs/direction/`. Commence par `PROMPT.md`. `interface/charte.md` l'emporte sur les captures.
+Les maisons sont décrites dans `docs/maisons/regles.md`.
 
 ## Commandes
 
