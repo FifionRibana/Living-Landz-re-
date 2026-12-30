@@ -7,7 +7,9 @@
 use std::collections::HashSet;
 
 use shared::grid::GridCell;
-use shared::people::{Master, Skill, StressLevel, settings, work_quality, work_speed};
+use shared::people::{
+    Character, Master, Skill, StressLevel, Trait, settings, work_quality, work_speed,
+};
 use shared::{
     ActionBaseData, ActionData, ActionSpecificTypeEnum, ActionStatusEnum, ActionTypeEnum,
     CraftResourceAction, HarvestResourceAction, HarvestYield, Manner, ProfessionEnum, Recipe,
@@ -16,7 +18,9 @@ use shared::{
 };
 
 use crate::action_processor::{ActionInfo, ActionProcessor};
-use crate::database::tables::{Worker, consume_items, create_items, feel, load_workers, practise};
+use crate::database::tables::{
+    Worker, consume_items, create_items, feel, load_workers, practise,
+};
 use crate::networking::server::bridge::BridgeEvent;
 use crate::units::PortraitGenerator;
 
@@ -52,9 +56,18 @@ struct Plan {
     lesson: Option<(Worker, ProfessionEnum, i16, Option<Worker>)>,
 }
 
-/// The most skilled of them, and what they know.
+/// The most skilled of them: the one whose hand is seen in the result.
+fn best_at<'a>(workers: &'a [Worker], skill: &Skill) -> Option<&'a Worker> {
+    workers.iter().max_by(|a, b| a.knowledge(skill).total_cmp(&b.knowledge(skill)))
+}
+
+/// What the most skilled knows.
 fn best_of(workers: &[Worker], skill: &Skill) -> f64 {
-    workers.iter().map(|worker| worker.knowledge(skill)).fold(0.0, f64::max)
+    best_at(workers, skill).map_or(0.0, |worker| worker.knowledge(skill))
+}
+
+fn character_of(worker: Option<&Worker>) -> Character {
+    worker.map(|worker| worker.around.character).unwrap_or_default()
 }
 
 /// How fast they go together: 1 = one craftsman of level 7.
@@ -62,14 +75,15 @@ fn speed_of(workers: &[Worker], skill: &Skill) -> f64 {
     let speed = |worker: &Worker| {
         let alone = work_speed(worker.knowledge(skill), settings::ORDINARY_QUALITY, &worker.condition);
         let teaching = if worker.teaches { settings::TEACHING_SPEED } else { 1.0 };
-        (alone * teaching).max(settings::SLOWEST)
+        let character = worker.around.character.work_speed(workers.len() > 1);
+        (alone * teaching * character).max(settings::SLOWEST)
     };
     workers.iter().map(speed).sum()
 }
 
 /// Hours until all of them are rested.
 fn rest_of<'a>(workers: impl IntoIterator<Item = &'a Worker>) -> f64 {
-    let hours = |one: &Worker| one.condition.rest_hours(&one.now(), one.soothed);
+    let hours = |one: &Worker| one.condition.rest_hours(&one.now(), &one.around);
     workers.into_iter().map(hours).fold(0.0, f64::max)
 }
 
@@ -126,7 +140,9 @@ impl ActionProcessor {
             }
             Manner::Ask | Manner::AfterRest => {}
             Manner::Now => {
-                let refusal = |one: &Worker| StressLevel::of(one.condition.stress).refusal();
+                let refusal = |one: &Worker| {
+                    StressLevel::of(one.condition.stress).refusal(one.around.character)
+                };
                 let refusing: Vec<String> = plan
                     .workers
                     .iter()
@@ -141,7 +157,7 @@ impl ActionProcessor {
             Manner::Insist => {
                 for one in &tired {
                     let mut after = one.condition;
-                    after.shock(settings::INSISTING, &one.now());
+                    after.shock(settings::INSISTING, &one.now(), &one.around);
                     sqlx::query("UPDATE units.unit_derived_stats SET stress = $2 WHERE unit_id = $1")
                         .bind(one.id as i64)
                         .bind(after.stress)
@@ -153,6 +169,11 @@ impl ActionProcessor {
         }
         let forced = matches!(manner, Manner::Now | Manner::Insist) && !tired.is_empty();
         self.leave_work(unit_ids).await;
+        sqlx::query("UPDATE units.unit_derived_stats SET task_since = now() WHERE unit_id = ANY($1)")
+            .bind(unit_ids.iter().map(|&id| id as i64).collect::<Vec<_>>())
+            .execute(&self.db_tables.pool)
+            .await
+            .map_err(failed)?;
         if !forced && !tired.is_empty() {
             // Written as a round already over: the next one comes after the rest.
             let info = self.write_round(post, &plan, unit_ids, ActionStatusEnum::Completed, false);
@@ -278,7 +299,9 @@ impl ActionProcessor {
                 } else {
                     format!(", {slower:.0} % plus lent")
                 };
-                let risk = match StressLevel::of(condition.stress) {
+                let level = StressLevel::of(condition.stress);
+                let risk = match level {
+                    _ if level.refusal(one.around.character) == 0.0 => "",
                     StressLevel::Worn => ", peut refuser (une fois sur cinq)",
                     StressLevel::Crisis => ", peut refuser (une fois sur deux)",
                     _ => "",
@@ -526,8 +549,10 @@ impl ActionProcessor {
                 }
                 let threshold = f64::from(recipe.required_skill_level);
                 // They had the level when they began.
+                let maker = best_at(&workers, skill);
                 let best = best_of(&workers, skill).max(threshold);
-                let quality = work_quality(best, threshold, material).unwrap_or_default();
+                let quality = work_quality(best, threshold, material, character_of(maker));
+                let quality = quality.unwrap_or_default();
                 let made = recipe.result_quantity * quantity as i32;
                 create_items(&mut tx, lord, recipe.result_item_id, made, quality / 100.0)
                     .await
@@ -540,8 +565,9 @@ impl ActionProcessor {
                 let first = yields.first().ok_or("Il n'y a rien à récolter ici")?;
                 let skill = self.skill(first.skill_id)?;
                 let best = best_of(&workers, skill);
+                let character = character_of(best_at(&workers, skill));
                 for found in &yields {
-                    let quality = harvest_quality(found, best);
+                    let quality = harvest_quality(found, best, character);
                     create_items(&mut tx, lord, found.result_item_id, found.base_quantity, quality)
                         .await
                         .map_err(failed)?;
@@ -550,17 +576,21 @@ impl ActionProcessor {
                 skill
             }
             Order::Train(trade) => {
-                let taught: Option<(i16, f32)> = sqlx::query_as(
-                    "SELECT master_presence, master_level FROM units.mentorships
+                let taught: Option<(i16, f32, bool)> = sqlx::query_as(
+                    "SELECT master_presence, master_level, EXISTS (
+                         SELECT FROM units.unit_traits k JOIN units.traits t ON t.id = k.trait_id
+                         WHERE k.unit_id = master_id AND t.slug = 'patient')
+                     FROM units.mentorships
                      WHERE apprentice_id = ANY($1) AND ended_at IS NULL",
                 )
                 .bind(info.unit_ids.iter().map(|&id| id as i64).collect::<Vec<_>>())
                 .fetch_optional(&mut *tx)
                 .await
                 .map_err(failed)?;
-                master = taught.map(|(presence, level)| Master {
+                master = taught.map(|(presence, level, patient)| Master {
                     presence: i32::from(presence),
                     level: f64::from(level),
+                    patient,
                 });
                 self.skill(catalogue.trade(trade.to_id()).main)?
             }
@@ -603,7 +633,10 @@ impl ActionProcessor {
     async fn next_round(&self, info: &ActionInfo, post: Post, tied: &[u64]) -> Result<(), String> {
         let order = self.load_order(info).await?;
         let plan = self.plan_work(post, order, tied).await?;
-        if !info.forced && plan.workers.iter().any(|one| one.condition.needs_rest()) {
+        let stops = |one: &Worker| {
+            one.condition.needs_rest() && !one.around.character.refuses_rest(rand::random())
+        };
+        if !info.forced && plan.workers.iter().any(stops) {
             let info = ActionInfo {
                 name: Some(plan.name),
                 unit_ids: tied.to_vec(),
@@ -732,6 +765,7 @@ impl ActionProcessor {
         drop(db);
         let mut able: Vec<Worker> = people
             .into_iter()
+            .filter(|one| !one.around.character.has(Trait::Distrust))
             .filter(|one| one.level(skill.id) >= pupil.level(skill.id) + settings::MASTER_LEAD)
             .collect();
         able.sort_by(|a, b| b.level(skill.id).total_cmp(&a.level(skill.id)));
@@ -809,9 +843,9 @@ impl ActionProcessor {
 }
 
 /// What nature gives counts as the material; no level is needed to pick it. From 0 to 1.
-fn harvest_quality(found: &HarvestYield, best: f64) -> f64 {
+fn harvest_quality(found: &HarvestYield, best: f64, character: Character) -> f64 {
     let material = 50.0 * f64::from(found.quality_min + found.quality_max);
-    work_quality(best, 0.0, material).unwrap_or_default() / 100.0
+    work_quality(best, 0.0, material, character).unwrap_or_default() / 100.0
 }
 
 fn now() -> u64 {

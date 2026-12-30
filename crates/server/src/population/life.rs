@@ -2,7 +2,7 @@
 //! counted by the hours gone by, so a stop of the server is made up for.
 
 use shared::people::{
-    Domain, Dweller, Home, NeedRule, Satisfaction, lacks, settings,
+    Domain, Dweller, Home, NeedRule, Satisfaction, Trait, lacks, settings,
 };
 use shared::{BuildingTypeEnum, OrganizationType, ProfessionEnum};
 use sqlx::{PgConnection, Row};
@@ -135,7 +135,12 @@ impl PopulationSystem {
 
         let people = sqlx::query(
             "SELECT u.id, u.first_name || ' ' || u.last_name AS name, u.id = $2 AS lord,
-                    u.profession_id = $3 AS settler, d.happiness, d.unhappy_days
+                    u.profession_id = $3 AS settler, d.happiness, d.unhappy_days,
+                    ARRAY(SELECT t.slug FROM units.unit_traits k
+                          JOIN units.traits t ON t.id = k.trait_id
+                          WHERE k.unit_id = u.id) AS traits,
+                    count(*) OVER (PARTITION BY u.working_on_action_id) > 1
+                        AND u.working_on_action_id IS NOT NULL AS in_company
              FROM units.units u JOIN units.unit_derived_stats d ON d.unit_id = u.id
              WHERE u.id = $2 OR u.id IN (
                  SELECT unit_id FROM organizations.members WHERE organization_id = $1)
@@ -153,6 +158,12 @@ impl PopulationSystem {
                 happiness: one.get("happiness"),
                 unhappy_days: one.get("unhappy_days"),
                 settler: one.get("settler"),
+                character: one
+                    .get::<Vec<String>, _>("traits")
+                    .iter()
+                    .filter_map(|slug| Trait::from_slug(slug))
+                    .collect(),
+                in_company: one.get("in_company"),
                 lord: one.get("lord"),
                 ..Default::default()
             })

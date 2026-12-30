@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use super::settings::*;
-use super::{Catalogue, Link, Skill, Stats, Trade, global_level};
+use super::{Catalogue, Character, Link, Skill, Stats, Trade, global_level};
 
 /// Hours of practice by skill. The level is deduced from them and never kept.
 pub type Hours = HashMap<i16, f64>;
@@ -40,12 +40,15 @@ pub struct Learner {
     /// At their age.
     pub now: Stats,
     pub trade: Trade,
+    pub character: Character,
 }
 
 #[derive(Debug, Clone, Copy)]
 pub struct Master {
     pub presence: i32,
     pub level: f64,
+    /// Has the trait of the patient.
+    pub patient: bool,
 }
 
 /// What a master adds to the speed of learning; less and less up to level 16.
@@ -81,9 +84,14 @@ pub fn learn(
     } else {
         OUTSIDE_TRADE
     };
+    let taught = mentoring(master, &learner.now, current);
+    let patience =
+        if taught > 0.0 && master.is_some_and(|one| one.patient) { PATIENT } else { 1.0 };
     let speed = (0.6 + 0.04 * talent(skill, &learner.now))
         * (0.7 + 0.03 * f64::from(learner.now.mind))
-        * (1.0 + mentoring(master, &learner.now, current))
+        * (1.0 + taught)
+        * patience
+        * learner.character.learning(place == OUTSIDE_TRADE)
         * place;
     let gained = spent * speed;
 
@@ -110,11 +118,11 @@ pub fn kept_alive(catalogue: &Catalogue, skill: &Skill) -> Vec<i16> {
 }
 
 /// `best`: the most hours ever reached. `idle`: days since the last practice. `apply`: days that
-/// have just gone by.
-pub fn forget(hours: f64, best: f64, idle: f64, apply: f64) -> f64 {
+/// have just gone by. `pace`: 1 for an ordinary person.
+pub fn forget(hours: f64, best: f64, idle: f64, apply: f64, pace: f64) -> f64 {
     let lost = apply.min((idle - FORGET_AFTER_DAYS).max(0.0));
     let floor = hours_for(level(best) * FORGET_FLOOR);
-    hours.min(floor).max(hours - lost * FORGET_HOURS_PER_DAY)
+    hours.min(floor).max(hours - lost * FORGET_HOURS_PER_DAY * pace)
 }
 
 /// Any adult can dig, gather, build, transform and defend a little.

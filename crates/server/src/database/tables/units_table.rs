@@ -1,5 +1,5 @@
 use bevy::prelude::*;
-use shared::people::{Stats, hours_for, settings};
+use shared::people::{Character, Stats, hours_for, settings};
 use shared::{
     EquipmentSlotEnum, EquippedItem, InventoryItem, ProfessionEnum, TerrainChunkId, UnitData,
     grid::GridCell,
@@ -106,6 +106,13 @@ impl UnitsTable {
             .execute(&mut *tx)
             .await
             .map_err(|e| format!("Failed to create basic skills: {}", e))?;
+        }
+        // Son caractère ; le personnage du joueur n'en a pas encore
+        if !is_lord {
+            let traits = Character::at_birth(rand::random::<f64>);
+            super::give_traits(&mut tx, unit_id as u64, &traits)
+                .await
+                .map_err(|e| format!("Failed to give traits: {}", e))?;
         }
         super::start_trade(&mut tx, unit_id as u64, profession)
             .await
@@ -645,7 +652,7 @@ impl UnitsTable {
             .bind(&ids)
             .execute(&self.pool)
             .await?;
-        sqlx::query("UPDATE units.unit_derived_stats SET resting = false WHERE unit_id = ANY($1)")
+        sqlx::query("UPDATE units.unit_derived_stats SET resting = false, task_since = NULL WHERE unit_id = ANY($1)")
             .bind(&ids)
             .execute(&self.pool)
             .await?;

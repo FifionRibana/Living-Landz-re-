@@ -67,6 +67,12 @@ fn catalogue() -> Catalogue {
         expected_from: row["expected_from"].as_i64().unwrap() as i16,
     });
     catalogue.needs = needs.collect();
+    let traits = list(&people, "traits").map(|row| TraitRule {
+        id: row["id"].as_i64().unwrap() as i16,
+        kind: Trait::from_slug(text(&row["slug"])).unwrap(),
+        cure: row["cure"].as_str().map(need),
+    });
+    catalogue.traits = traits.collect();
     let goods = list(&people, "item_needs").map(|row| Good {
         item: item(text(&row["item"])),
         need: need(text(&row["need"])),
@@ -130,10 +136,12 @@ fn learning_is_that_of_the_reference() {
             birth,
             now: birth.at_age(age),
             trade: catalogue.trade(job["id"].as_i64().unwrap() as i16),
+            character: Character::default(),
         };
         let master = case["master"].as_array().map(|master| Master {
             presence: master[0].as_i64().unwrap() as i32,
             level: number(&master[1]),
+            patient: false,
         });
         let skill = catalogue.by_slug(text(&case["skill"])).unwrap();
         let mut known = hours(&catalogue, &case["known"]);
@@ -151,7 +159,7 @@ fn learning_is_that_of_the_reference() {
 fn forgetting_is_that_of_the_reference() {
     for case in list(&expected(), "forgetting") {
         let given: Vec<f64> = list(case, "case").map(number).collect();
-        same(forget(given[0], given[1], given[2], given[3]), number(&case["left"]));
+        same(forget(given[0], given[1], given[2], given[3], 1.0), number(&case["left"]));
     }
 }
 
@@ -160,7 +168,7 @@ fn work_is_that_of_the_reference() {
     for case in list(&expected(), "working") {
         let (level, quality) = (number(&case["level"]), number(&case["quality"]));
         same(work_speed(level, quality, &Condition::FINE), number(&case["speed"]));
-        match work_quality(level, number(&case["threshold"]), quality) {
+        match work_quality(level, number(&case["threshold"]), quality, Character::default()) {
             Some(made) => same(made, number(&case["made"])),
             None => assert!(case["made"].is_null()),
         }
@@ -188,7 +196,7 @@ fn happiness_is_that_of_the_reference() {
         }
         let (rank, settler) = (case["rank"].as_i64().unwrap() as i16, case["settler"] == true);
         let ration = number(&case["ration"]);
-        let aimed = happiness_aimed(&catalogue.needs, &satisfaction, rank, settler, ration);
+        let aimed = happiness_aimed(&catalogue.needs, &satisfaction, rank, settler, number(&case["bonus"]), ration);
         same(aimed, number(&case["aimed"]));
         let after = happiness_after(number(&case["happiness"]), aimed, number(&case["days"]));
         same(after, number(&case["after"]));
@@ -206,6 +214,9 @@ fn fatigue_and_stress_are_those_of_the_reference() {
     for case in list(&expected(), "conditions") {
         let of = |key: &str| number(&case[key]);
         let who = stats(&case["stats"]);
+        let around = Surroundings { soothed: case["soothed"] == true, ..Default::default() };
+        same(breaking(&who, 1.0), of("breaking"));
+        same(virtue_share(&who), of("virtue"));
         let mut one = Condition {
             happiness: of("happiness"),
             fatigue: of("fatigue"),
@@ -213,17 +224,17 @@ fn fatigue_and_stress_are_those_of_the_reference() {
             resting: case["resting"] == true,
         };
         same(work_speed(of("level"), 50.0, &one), of("speed"));
-        same(StressLevel::of(one.stress).refusal(), of("refusal"));
+        same(StressLevel::of(one.stress).refusal(Character::default()), of("refusal"));
         assert_eq!(one.needs_rest(), case["needs_rest"] == true);
         let mut shocked = one;
-        shocked.shock(of("shock"), &who);
+        shocked.shock(of("shock"), &who, &around);
         same(shocked.stress, of("shocked"));
 
         let mut rested = Condition { resting: true, ..one };
-        rested.pass(rested.rest_hours(&who, false) + 1e-9, false, &who, false);
+        rested.pass(rested.rest_hours(&who, &around) + 1e-9, false, &who, &around);
         assert!(!rested.needs_rest());
 
-        one.pass(of("hours"), case["works"] == true, &who, case["soothed"] == true);
+        one.pass(of("hours"), case["works"] == true, &who, &around);
         same(one.fatigue, of("fatigue_after"));
         same(one.stress, of("stress_after"));
     }
@@ -309,4 +320,159 @@ fn a_content_domain_fills_its_beds_and_no_more() {
     assert!((12..=22).contains(&domain.inhabitants), "{}", domain.inhabitants);
     domain.live(&catalogue, 60 * 24, &mut random);
     assert_eq!(domain.inhabitants, 39);
+}
+
+#[test]
+fn the_seed_and_the_code_know_the_same_traits() {
+    let traits = catalogue().traits;
+    let all = Trait::OF_BIRTH.iter().chain(&Trait::AFFLICTIONS).chain(&Trait::VIRTUES);
+    assert!(traits.iter().map(|rule| rule.kind).eq(all.copied()));
+    assert!(traits.iter().all(|rule| rule.kind.is_affliction() == rule.cure.is_some()));
+}
+
+/// Numbers from 0 to 1 that always come the same.
+fn lottery() -> impl FnMut() -> f64 {
+    let mut seed = 7_u32;
+    move || {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        f64::from(seed) / (f64::from(u32::MAX) + 1.0)
+    }
+}
+
+fn who(traits: &[Trait]) -> Character {
+    traits.iter().copied().collect()
+}
+
+#[test]
+fn people_are_born_with_one_or_two_traits_that_go_together() {
+    let mut random = lottery();
+    let births: Vec<Vec<Trait>> = (0..4000).map(|_| Character::at_birth(&mut random)).collect();
+    let twice = births.iter().filter(|traits| traits.len() == 2).count();
+    assert!(births.iter().all(|traits| (1..=2).contains(&traits.len())));
+    assert!((1800..2200).contains(&twice), "{twice}");
+    for one in Trait::OF_BIRTH {
+        let count = births.iter().filter(|traits| traits.contains(&one)).count();
+        assert!((300..560).contains(&count), "{one:?}: {count}");
+    }
+    for (a, b) in [
+        (Trait::Sociable, Trait::Solitary),
+        (Trait::Glutton, Trait::Sober),
+        (Trait::Hardy, Trait::Frail),
+    ] {
+        assert!(!births.iter().any(|traits| traits.contains(&a) && traits.contains(&b)));
+    }
+}
+
+#[test]
+fn traits_change_what_the_rules_say() {
+    let stats = Stats::all(10);
+    // Fatigue and stress after ten hours of work, then after two hours of rest.
+    let day = |traits: &[Trait], others, wrath, away| {
+        let character = who(traits);
+        let around = Surroundings { character, others, wrath, away, soothed: false };
+        let mut one = Condition { happiness: 50.0, fatigue: 0.0, stress: 0.0, resting: false };
+        one.pass(10.0, true, &stats, &around);
+        let mut rested = Condition { fatigue: 50.0, stress: 50.0, ..one };
+        rested.pass(2.0, false, &stats, &around);
+        [one.fatigue, one.stress, 50.0 - rested.fatigue, 50.0 - rested.stress]
+    };
+    let check = |given: [f64; 4], factors: [f64; 4]| {
+        for ((value, ordinary), factor) in given.iter().zip(day(&[], 1, false, false)).zip(factors)
+        {
+            same(*value, ordinary * factor);
+        }
+    };
+    check(day(&[Trait::Lazy], 1, false, false), [0.85, 1.0, 1.0, 1.0]);
+    check(day(&[Trait::Hardy], 1, false, false), [1.0, 1.0, 1.2, 1.0]);
+    check(day(&[Trait::Insomnia], 1, false, false), [1.0, 1.0, 0.7, 0.7]);
+    check(day(&[Trait::Solitary], 0, false, false), [1.0, 1.0, 1.2, 1.2]);
+    check(day(&[Trait::Solitary], 5, false, false), [1.0, 1.0, 0.8, 0.8]);
+    check(day(&[Trait::Homesick], 1, false, true), [1.0, 2.0, 1.0, 1.0]);
+    check(day(&[Trait::Homesick], 1, false, false), [1.0; 4]);
+    check(day(&[Trait::Hardened], 1, true, false), [1.0, 0.8 * 1.1, 1.0, 1.0]);
+
+    same(who(&[Trait::Lazy, Trait::Meticulous]).work_speed(false), 0.92 * 0.94);
+    same(who(&[Trait::Distrust]).work_speed(false), 1.0);
+    same(who(&[Trait::Distrust, Trait::Drunkenness]).work_speed(true), 0.85 * 0.9);
+    let quality = |traits: &[Trait]| work_quality(10.0, 5.0, 50.0, who(traits)).unwrap();
+    same(quality(&[Trait::Meticulous, Trait::Obsession]) - quality(&[]), 10.0);
+    same(who(&[Trait::Curious, Trait::Inspired]).learning(true), 1.1 * 1.15);
+    same(who(&[Trait::Curious, Trait::Despair]).learning(false), 0.7);
+    same(forget(5000.0, 5000.0, 24.0, 10.0, who(&[Trait::Stubborn]).forgetting()), 4940.0);
+
+    let resolute = who(&[Trait::Resolute]);
+    same(StressLevel::of(79.0).refusal(resolute), 0.0);
+    same(StressLevel::of(80.0).refusal(resolute), 0.5);
+}
+
+#[test]
+fn at_the_table_everyone_has_their_ways() {
+    let catalogue = catalogue();
+    let goods = [("bread", 900), ("fish", 900), ("apple", 900), ("beer", 900)];
+    let mut domain = hamlet(&goods);
+    domain.inhabitants = 0;
+    let one = |traits: &[Trait]| Dweller { character: who(traits), ..domain.notables[0].clone() };
+    domain.notables =
+        vec![one(&[]), one(&[Trait::Glutton]), one(&[Trait::Sober]), one(&[Trait::Drunkenness])];
+    domain.live(&catalogue, 100 * 24, || 1.0);
+    let used = |slug| domain.stores.used.get(&item(slug)).copied().unwrap_or(0);
+    // Half a part a loaf and a fish, a fifth an apple: a third of the food each.
+    let eaten = 100.0 * (1.0 + 1.3 + 0.85 + 1.0) / 3.0;
+    assert!((used("bread") as f64 - eaten * 2.0).abs() <= 1.0, "{}", used("bread"));
+    assert_eq!(used("beer"), 100 * (1 + 1 + 3));
+    let happiness: Vec<f64> = domain.notables.iter().map(|one| one.happiness).collect();
+    assert!((happiness[1] - happiness[0] - 4.0).abs() < 0.01, "{happiness:?}");
+    assert!((happiness[2] - happiness[0]).abs() < 0.01, "{happiness:?}");
+}
+
+#[test]
+fn hours_in_crisis_are_counted_from_eighty_of_stress() {
+    let (stats, around) = (Stats::all(10), Surroundings::default());
+    let hours = |stress, works, hours: f64| {
+        let mut at_once = Condition { happiness: 50.0, fatigue: 0.0, stress, resting: false };
+        let mut by_parts = at_once;
+        let all = at_once.pass(hours, works, &stats, &around);
+        let parts = (0..8).map(|_| by_parts.pass(hours / 8.0, works, &stats, &around)).sum();
+        same(all, parts);
+        all
+    };
+    same(hours(20.0, true, 10.0), 0.0);
+    same(hours(85.0, true, 10.0), 10.0);
+    same(hours(100.0, true, 0.0), 0.0);
+    // 0.35 an hour up, 0.6 down.
+    same(hours(76.5, true, 14.0), 4.0);
+    same(hours(83.0, false, 14.0), 5.0);
+}
+
+#[test]
+fn a_crisis_leaves_a_mark_that_fits_it() {
+    let stats = Stats::all(11);
+    let mut random = lottery();
+    let mut marks = |character, causes| -> Vec<Trait> {
+        let one = |_| mark_of_crisis(&stats, character, causes, &mut random);
+        (0..2000).filter_map(one).collect()
+    };
+    let nothing = Character::default();
+    let overworked = marks(nothing, Causes::default());
+    assert_eq!(overworked.len(), 2000);
+    let virtues = overworked.iter().filter(|one| !one.is_affliction()).count();
+    assert!((370..490).contains(&virtues), "a virtue in about one case out of five: {virtues}");
+    assert!(!overworked.contains(&Trait::Despair) && !overworked.contains(&Trait::Melancholy));
+    let all = Causes { hungry_or_cold: true, long_misery: true, same_task: true };
+    let marked = marks(nothing, all);
+    for one in [Trait::Despair, Trait::Melancholy, Trait::Obsession, Trait::Wrath] {
+        assert!(marked.contains(&one));
+    }
+    // Never twice the same, and never a third.
+    let wrathful = marks(who(&[Trait::Wrath]), Causes::default());
+    assert!(wrathful.len() == 2000 && !wrathful.contains(&Trait::Wrath));
+    assert!(marks(who(&[Trait::Wrath, Trait::Drunkenness]), all).is_empty());
+}
+
+#[test]
+fn an_affliction_needs_a_place_to_heal() {
+    assert_eq!(cure_days(0.0, 20.0), None);
+    assert_eq!(cure_days(0.5, 0.0), Some(21.0));
+    assert_eq!(cure_days(0.5, 7.5), Some(14.0));
+    assert_eq!(cure_days(0.8, 20.0), Some(7.0));
 }

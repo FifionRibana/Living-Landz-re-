@@ -91,12 +91,14 @@ pub fn table(ration: f64, kinds: usize) -> f64 {
 }
 
 /// The happiness that the needs lead to. A need that the rank does not make people expect is
-/// never a lack, only a plus. `ration`: the share eaten; nobody is happy on an empty belly.
+/// never a lack, only a plus. `bonus`: points more or fewer. `ration`: the share eaten; nobody is
+/// happy on an empty belly.
 pub fn happiness_aimed(
     rules: &[NeedRule],
     satisfaction: &Satisfaction,
     rank: i16,
     settler: bool,
+    bonus: f64,
     ration: f64,
 ) -> f64 {
     let (mut wanted, mut filled, mut extra) = (0.0, 0.0, 0.0);
@@ -115,7 +117,7 @@ pub fn happiness_aimed(
     if settler && aimed < CONTENT {
         aimed += (CONTENT - aimed) / 2.0;
     }
-    aimed.min(EMPTY_BELLY.0 + EMPTY_BELLY.1 * ration).clamp(0.0, 100.0)
+    (aimed + bonus).min(EMPTY_BELLY.0 + EMPTY_BELLY.1 * ration).clamp(0.0, 100.0)
 }
 
 /// The expected needs that lack something, the one that weighs most first.

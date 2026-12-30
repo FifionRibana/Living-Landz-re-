@@ -1,4 +1,4 @@
-use super::Condition;
+use super::{Character, Condition};
 use super::settings::*;
 
 /// `quality` from 0 to 100.
@@ -16,7 +16,12 @@ pub fn work_speed(level: f64, tool: f64, condition: &Condition) -> f64 {
 }
 
 /// From 0 to 100, or nothing when the level is below the threshold.
-pub fn work_quality(level: f64, threshold: f64, material: f64) -> Option<f64> {
-    (level >= threshold)
-        .then(|| (0.7 * (30.0 + 4.0 * (level - threshold)) + 0.3 * material).clamp(5.0, 100.0))
+pub fn work_quality(
+    level: f64,
+    threshold: f64,
+    material: f64,
+    character: Character,
+) -> Option<f64> {
+    let made = 0.7 * (30.0 + 4.0 * (level - threshold)) + 0.3 * material + character.quality();
+    (level >= threshold).then(|| made.clamp(5.0, 100.0))
 }

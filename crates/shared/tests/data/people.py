@@ -52,9 +52,10 @@ slugs, moods, tables, conditions = [n["slug"] for n in vie.BESOINS], [], [], []
 share = lambda: random.choice([0, 1, r6(draw())])
 for _ in range(120):
     sat, rank, settler, ration = {k: share() for k in slugs}, random.choice(vie.RANGS), draw() < .3, share()
-    aimed = vie.bonheur_vise(sat, rank, colon=settler, ration=ration)
+    bonus = random.choice([0, 4, -10])
+    aimed = vie.bonheur_vise(sat, rank, bonus, colon=settler, ration=ration)
     happiness, days, unhappy, there = r6(100 * draw()), r6(10 * draw()), r6(14 * draw()), random.randint(1, 12)
-    moods.append(dict(sat=sat, rank=vie.RANGS.index(rank), settler=settler, ration=ration, aimed=aimed,
+    moods.append(dict(sat=sat, rank=vie.RANGS.index(rank), settler=settler, bonus=bonus, ration=ration, aimed=aimed,
                       happiness=happiness, days=days, after=vie.bonheur_suit(happiness, aimed, days),
                       unhappy=unhappy, there=there, leaves=vie.part(unhappy, there)))
 for ration in (0, .2, .5, 1, 1.5):
@@ -70,7 +71,8 @@ for _ in range(200):
         stress_after=vie.stress_apres(stress, hours, works, happiness, who, 0, soothed),
         shocked=vie.stress_apres(stress, 0, True, happiness, who, shock),
         speed=vie.vitesse(level, happiness, stress, fatigue), refusal=vie.palier(stress)["refuse"],
-        needs_rest=bool(vie.se_repose(resting, fatigue, stress))))
+        needs_rest=bool(vie.se_repose(resting, fatigue, stress)),
+        breaking=vie.craque(who, happiness), virtue=vie.vertu(who)))
 
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "people.json"), "w") as file:
     lines = lambda rows: "[\n" + ",\n".join(json.dumps(row) for row in rows) + "\n]"

@@ -1,4 +1,4 @@
-use super::Stats;
+use super::{Character, Stats, Surroundings, Trait};
 use super::settings::*;
 
 /// How someone is: three measures from 0 to 100.
@@ -24,7 +24,7 @@ impl StressLevel {
         match stress {
             s if s < 40.0 => Self::Calm,
             s if s < 60.0 => Self::Tense,
-            s if s < 80.0 => Self::Worn,
+            s if s < CRISIS => Self::Worn,
             _ => Self::Crisis,
         }
     }
@@ -38,9 +38,10 @@ impl StressLevel {
     }
 
     /// Chance of refusing an order.
-    pub fn refusal(self) -> f64 {
+    pub fn refusal(self, character: Character) -> f64 {
         match self {
             Self::Calm | Self::Tense => 0.0,
+            Self::Worn if character.has(Trait::Resolute) => 0.0,
             Self::Worn => 0.2,
             Self::Crisis => 0.5,
         }
@@ -77,47 +78,53 @@ impl Condition {
         }
     }
 
-    /// Hours pass, at work or not. `soothed`: a tavern, a temple or baths are at hand.
-    pub fn pass(&mut self, hours: f64, works: bool, now: &Stats, soothed: bool) {
+    /// Hours pass, at work or not. Gives how many were spent in crisis.
+    pub fn pass(&mut self, hours: f64, works: bool, now: &Stats, around: &Surroundings) -> f64 {
+        let before = self.stress;
+        let change;
         if works {
-            self.fatigue += hours * TIRING * (1.5 - f64::from(now.vigor) / 20.0);
+            let tiring = TIRING * around.character.tiring();
+            self.fatigue += hours * tiring * (1.5 - f64::from(now.vigor) / 20.0);
             let mood = match self.happiness {
                 h if h < 25.0 => 1.6,
                 h if h < 50.0 => 1.25,
                 _ => 1.0,
             };
-            self.stress += hours * STRESSING * burden(now) * mood;
+            change = STRESSING * burden(now, around) * mood;
         } else {
-            self.fatigue -= hours * recovery(now);
-            self.stress -= hours * calming(self.happiness, now, soothed);
+            self.fatigue -= hours * recovery(now, around);
+            change = -calming(self.happiness, now, around);
         }
+        self.stress += hours * change;
         self.fatigue = self.fatigue.clamp(0.0, 100.0);
         self.stress = self.stress.clamp(0.0, 100.0);
+        let to_crisis = ((CRISIS - before) / change).clamp(0.0, hours);
+        if works { hours - to_crisis } else { to_crisis }
     }
 
     /// An event weighs on them.
-    pub fn shock(&mut self, points: f64, now: &Stats) {
-        self.stress = (self.stress + points * burden(now)).clamp(0.0, 100.0);
+    pub fn shock(&mut self, points: f64, now: &Stats, around: &Surroundings) {
+        self.stress = (self.stress + points * burden(now, around)).clamp(0.0, 100.0);
     }
 
     /// Hours of rest until they start again by themselves.
-    pub fn rest_hours(&self, now: &Stats, soothed: bool) -> f64 {
-        let tired = (self.fatigue - REST_UNTIL.0) / recovery(now);
-        let stressed = (self.stress - REST_UNTIL.1) / calming(self.happiness, now, soothed);
+    pub fn rest_hours(&self, now: &Stats, around: &Surroundings) -> f64 {
+        let tired = (self.fatigue - REST_UNTIL.0) / recovery(now, around);
+        let stressed = (self.stress - REST_UNTIL.1) / calming(self.happiness, now, around);
         tired.max(stressed).max(0.0)
     }
 }
 
 /// Will protects.
-fn burden(now: &Stats) -> f64 {
-    1.5 - f64::from(now.will) / 20.0
+fn burden(now: &Stats, around: &Surroundings) -> f64 {
+    (1.5 - f64::from(now.will) / 20.0) * around.burden()
 }
 
-fn recovery(now: &Stats) -> f64 {
-    RECOVERY * (0.75 + f64::from(now.vigor) / 40.0)
+fn recovery(now: &Stats, around: &Surroundings) -> f64 {
+    RECOVERY * (0.75 + f64::from(now.vigor) / 40.0) * around.recovery()
 }
 
-fn calming(happiness: f64, now: &Stats, soothed: bool) -> f64 {
-    let places = if soothed { 1.5 } else { 1.0 };
-    CALMING * (0.75 + f64::from(now.will) / 40.0) * (0.5 + happiness / 100.0) * places
+fn calming(happiness: f64, now: &Stats, around: &Surroundings) -> f64 {
+    let places = if around.soothed { 1.5 } else { 1.0 };
+    CALMING * (0.75 + f64::from(now.will) / 40.0) * (0.5 + happiness / 100.0) * places * around.rest()
 }

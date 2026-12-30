@@ -2,7 +2,7 @@ use bevy::prelude::*;
 use sqlx::{PgPool, Row};
 use std::collections::HashMap;
 
-use crate::people::{Catalogue, Good, Link, Need, NeedRule, Skill, Stat, Trade};
+use crate::people::{Catalogue, Good, Link, Need, NeedRule, Skill, Stat, Trade, Trait, TraitRule};
 use crate::{
     BuildingCategory, BuildingSpecificType, BuildingType, ConstructionCost, HarvestYield,
     ItemDefinition, Recipe, RecipeIngredient, ResourceCategory, ResourceSpecificType, ResourceType,
@@ -191,6 +191,21 @@ impl GameState {
             .into_iter()
             .filter_map(|(item, need, parts, group)| {
                 Some(Good { item, need: Need::from_slug(&need)?, parts, group })
+            })
+            .collect();
+
+        // --- Traits, afflictions and virtues ---
+        let traits: Vec<(i16, String, Option<String>)> = sqlx::query_as(
+            "SELECT t.id, t.slug, n.slug FROM units.traits t
+             LEFT JOIN units.needs n ON n.id = t.cure_need_id ORDER BY t.id",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        self.people.traits = traits
+            .into_iter()
+            .filter_map(|(id, slug, cure)| {
+                let cure = cure.and_then(|slug| Need::from_slug(&slug));
+                Some(TraitRule { id, kind: Trait::from_slug(&slug)?, cure })
             })
             .collect();
 

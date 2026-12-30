@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use super::{Good, NeedRule, Stat};
+use super::{Good, NeedRule, Stat, Trait, TraitRule};
 use super::settings::*;
 
 /// A skill, or a basic gesture when it has no family. The table `units.skills` says which exist.
@@ -57,6 +57,7 @@ pub struct Catalogue {
     pub trades: HashMap<i16, Trade>,
     pub needs: Vec<NeedRule>,
     pub goods: Vec<Good>,
+    pub traits: Vec<TraitRule>,
 }
 
 impl Catalogue {
@@ -84,6 +85,10 @@ impl Catalogue {
 
     pub fn trade(&self, profession: i16) -> Trade {
         self.trades.get(&profession).copied().unwrap_or_default()
+    }
+
+    pub fn trait_rule(&self, kind: Trait) -> Option<&TraitRule> {
+        self.traits.iter().find(|rule| rule.kind == kind)
     }
 
     pub fn by_slug(&self, slug: &str) -> Option<&Skill> {

@@ -1,8 +1,8 @@
 //! What people can do: statistics, hours of practice, trades, masters.
 
 use shared::people::{
-    Catalogue, Condition, Hours, Learner, Master, Skill, Stats, forget, kept_alive, knowledge, learn, level,
-    settings, with_basics,
+    Catalogue, Condition, Hours, Learner, Master, Skill, Stats, Surroundings, Trait,
+    forget, kept_alive, knowledge, learn, level, settings, with_basics,
 };
 use shared::{ActionTypeEnum, ProfessionEnum};
 use sqlx::postgres::PgRow;
@@ -22,8 +22,7 @@ pub struct Worker {
     pub teaches: bool,
     /// As it was at the last `feel`.
     pub condition: Condition,
-    /// Whether a place where one breathes again is at hand.
-    pub soothed: bool,
+    pub around: Surroundings,
 }
 
 impl Worker {
@@ -42,6 +41,27 @@ impl Worker {
     }
 }
 
+/// What `surroundings_of` reads, for the unit `u` and its condition `d`.
+const AROUND: &str = "
+    d.soothed, near.others, near.wrath,
+    ARRAY(SELECT t.slug FROM units.unit_traits k JOIN units.traits t ON t.id = k.trait_id
+          WHERE k.unit_id = u.id) AS traits,
+    EXISTS (SELECT FROM organizations.members WHERE unit_id = u.id) AND NOT EXISTS (
+        SELECT FROM organizations.members m JOIN organizations.territory_cells c
+               ON c.organization_id = m.organization_id
+        WHERE m.unit_id = u.id AND c.cell_q = u.current_cell_q AND c.cell_r = u.current_cell_r
+    ) AS away";
+/// Those on the same cell as `u`.
+const NEAR: &str = "
+    CROSS JOIN LATERAL (
+        SELECT count(*)::int AS others, coalesce(bool_or(EXISTS (
+            SELECT FROM units.unit_traits k JOIN units.traits t ON t.id = k.trait_id
+            WHERE k.unit_id = o.id AND t.slug = 'wrath')), false) AS wrath
+        FROM units.units o
+        WHERE o.current_chunk_x = u.current_chunk_x AND o.current_chunk_y = u.current_chunk_y
+          AND o.current_cell_q = u.current_cell_q AND o.current_cell_r = u.current_cell_r
+          AND o.id <> u.id) near";
+
 /// Seconds after the end of a round when it is clear that the server was stopped.
 const LATE: i64 = 5;
 
@@ -55,12 +75,12 @@ pub async fn feel(db: &mut PgConnection, ids: &[u64], speed: u64) -> Result<(), 
         ActionTypeEnum::TrainUnit,
     ];
     // Someone whose round ended while the server was stopped worked until its end only.
-    let rows = sqlx::query(
+    let query = format!(
         "SELECT u.id, s.vigor, s.dexterity, s.perception, s.mind, s.will, s.presence,
                 (extract(epoch FROM now() - u.born_at) / 86400)::float8 AS days,
-                d.happiness, d.fatigue, d.stress, d.resting, d.soothed, a.id IS NOT NULL AS works,
+                d.happiness, d.fatigue, d.stress, d.resting, a.id IS NOT NULL AS works,
                 (extract(epoch FROM until.at - d.felt_at) / 3600)::float8 AS hours,
-                extract(epoch FROM until.at)::float8 AS until
+                extract(epoch FROM until.at)::float8 AS until, {AROUND}
          FROM units.units u
          JOIN units.unit_base_stats s ON s.unit_id = u.id
          JOIN units.unit_derived_stats d ON d.unit_id = u.id
@@ -69,21 +89,25 @@ pub async fn feel(db: &mut PgConnection, ids: &[u64], speed: u64) -> Result<(), 
          CROSS JOIN LATERAL (SELECT greatest(d.felt_at,
               CASE WHEN a.completion_time < extract(epoch FROM now()) - $3
                    THEN to_timestamp(a.completion_time) ELSE now() END) AS at) until
+         {NEAR}
          WHERE u.id = ANY($1) ORDER BY u.id FOR UPDATE OF d",
-    )
+    );
+    let rows = sqlx::query(&query)
     .bind(&ids)
     .bind(works.map(ActionTypeEnum::to_id).to_vec())
     .bind(LATE)
     .fetch_all(&mut *db)
     .await?;
 
-    let (mut who, mut fatigue, mut stress, mut until) = (vec![], vec![], vec![], vec![]);
+    let (mut who, mut until) = (vec![], vec![]);
+    let (mut fatigue, mut stress, mut crisis) = (vec![], vec![], vec![]);
     for row in &rows {
         let age = row.get::<f64, _>("days") / settings::DAYS_PER_YEAR;
         let mut condition = condition_of(row);
         let hours = row.get::<f64, _>("hours") * speed as f64;
         let now = birth_of(row).at_age(age);
-        condition.pass(hours, row.get("works"), &now, row.get("soothed"));
+        let in_crisis = condition.pass(hours, row.get("works"), &now, &surroundings_of(row));
+        crisis.push(in_crisis / 24.0);
         who.push(row.get::<i64, _>("id"));
         fatigue.push(condition.fatigue);
         stress.push(condition.stress);
@@ -91,15 +115,17 @@ pub async fn feel(db: &mut PgConnection, ids: &[u64], speed: u64) -> Result<(), 
     }
     sqlx::query(
         "UPDATE units.unit_derived_stats d
-         SET fatigue = t.fatigue, stress = t.stress, felt_at = to_timestamp(t.until)
-         FROM unnest($1::bigint[], $2::float8[], $3::float8[], $4::float8[])
-              AS t(id, fatigue, stress, until)
+         SET fatigue = t.fatigue, stress = t.stress, felt_at = to_timestamp(t.until),
+             crisis_days = d.crisis_days + t.crisis
+         FROM unnest($1::bigint[], $2::float8[], $3::float8[], $4::float8[], $5::float8[])
+              AS t(id, fatigue, stress, until, crisis)
          WHERE d.unit_id = t.id",
     )
     .bind(&who)
     .bind(&fatigue)
     .bind(&stress)
     .bind(&until)
+    .bind(&crisis)
     .execute(db)
     .await?;
     Ok(())
@@ -125,23 +151,36 @@ fn condition_of(row: &PgRow) -> Condition {
     }
 }
 
+fn surroundings_of(row: &PgRow) -> Surroundings {
+    let traits: Vec<String> = row.get("traits");
+    Surroundings {
+        character: traits.iter().filter_map(|slug| Trait::from_slug(slug)).collect(),
+        soothed: row.get("soothed"),
+        others: row.get("others"),
+        wrath: row.get("wrath"),
+        away: row.get("away"),
+    }
+}
+
 pub async fn load_workers(
     db: &mut PgConnection,
     catalogue: &Catalogue,
     ids: &[u64],
 ) -> Result<Vec<Worker>, sqlx::Error> {
     let ids: Vec<i64> = ids.iter().map(|&id| id as i64).collect();
-    let rows = sqlx::query(
+    let query = format!(
         "SELECT u.id, u.first_name || ' ' || u.last_name AS name, u.profession_id,
                 s.vigor, s.dexterity, s.perception, s.mind, s.will, s.presence,
                 (extract(epoch FROM now() - u.born_at) / 86400)::float8 AS days,
                 EXISTS (SELECT FROM units.mentorships m
                         WHERE m.master_id = u.id AND m.ended_at IS NULL) AS teaches,
-                d.happiness, d.fatigue, d.stress, d.resting, d.soothed
+                d.happiness, d.fatigue, d.stress, d.resting, {AROUND}
          FROM units.units u JOIN units.unit_base_stats s ON s.unit_id = u.id
          JOIN units.unit_derived_stats d ON d.unit_id = u.id
+         {NEAR}
          WHERE u.id = ANY($1) ORDER BY u.id",
-    )
+    );
+    let rows = sqlx::query(&query)
     .bind(&ids)
     .fetch_all(&mut *db)
     .await?;
@@ -157,7 +196,7 @@ pub async fn load_workers(
             known: Hours::new(),
             teaches: row.get("teaches"),
             condition: condition_of(row),
-            soothed: row.get("soothed"),
+            around: surroundings_of(row),
         })
         .collect();
 
@@ -173,7 +212,8 @@ pub async fn load_workers(
     .await?;
     for (unit, skill, hours, best, idle, apply) in practice {
         if let Some(worker) = workers.iter_mut().find(|worker| worker.id == unit as u64) {
-            worker.known.insert(skill, forget(hours, best, idle, apply));
+            let pace = worker.around.character.forgetting();
+            worker.known.insert(skill, forget(hours, best, idle, apply, pace));
         }
     }
     for worker in &mut workers {
@@ -195,6 +235,7 @@ pub async fn practise(
         birth: worker.birth,
         now: worker.now(),
         trade: catalogue.trade(worker.profession.to_id()),
+        character: worker.around.character,
     };
     let before = worker.known.clone();
     learn(catalogue, &mut worker.known, skill, hours, &learner, master);
@@ -246,5 +287,22 @@ pub async fn start_trade(
             .execute(db)
             .await?;
     }
+    Ok(())
+}
+
+pub async fn give_traits(
+    db: &mut PgConnection,
+    unit_id: u64,
+    traits: &[Trait],
+) -> Result<(), sqlx::Error> {
+    let slugs: Vec<&str> = traits.iter().map(|one| one.slug()).collect();
+    sqlx::query(
+        "INSERT INTO units.unit_traits (unit_id, trait_id)
+         SELECT $1, id FROM units.traits WHERE slug = ANY($2) ON CONFLICT DO NOTHING",
+    )
+    .bind(unit_id as i64)
+    .bind(slugs)
+    .execute(db)
+    .await?;
     Ok(())
 }
