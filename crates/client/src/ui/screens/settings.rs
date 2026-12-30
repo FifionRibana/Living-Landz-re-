@@ -1,9 +1,13 @@
 //! What the player chooses for themselves.
 
 use bevy::prelude::*;
+use shared::protocol::messages::DebugTimeMsg;
 
 use super::frame::*;
+use super::orders::Order;
 use super::{Drawn, Go, Group, Kit, Nav, Region, show};
+use crate::networking::client::game_client::SendDebugTime;
+use crate::state::resources::GameDataCache;
 use crate::states::{GameView, Overlay};
 use crate::ui::text::Key;
 use crate::ui::theme::{self, Theme};
@@ -12,12 +16,15 @@ use crate::ui::widgets::*;
 const TINTS: [u32; 5] = [0, 15, 30, 50, 100];
 /// 30 %, as the charter wants.
 pub const DEFAULT_TINT: usize = 2;
+const SPEEDS: [u64; 4] = [1, 10, 100, 1000];
 
 #[derive(PartialEq)]
 pub struct Settings {
     pub reduced: bool,
     pub values: bool,
     pub tint: usize,
+    /// How many times faster the actions run, in dev mode only.
+    pub speed: Option<u64>,
 }
 
 pub(super) fn dye(nav: Res<Nav>, mut theme: ResMut<Theme>) {
@@ -29,11 +36,24 @@ pub(super) fn dye(nav: Res<Nav>, mut theme: ResMut<Theme>) {
     }
 }
 
+/// The server does not answer: keep what was asked.
+pub(super) fn follow_speed(
+    mut asked: MessageReader<SendDebugTime>,
+    mut game: ResMut<GameDataCache>,
+) {
+    for ask in asked.read() {
+        if let DebugTimeMsg::Speed(factor) = ask.0 {
+            game.speed_factor = factor;
+        }
+    }
+}
+
 pub(super) fn update(
     mut commands: Commands,
     mut kit: Kit,
     drawn: Query<(Entity, &Drawn<Settings>)>,
     nav: Res<Nav>,
+    game: Res<GameDataCache>,
     view: Res<State<GameView>>,
     overlay: Res<State<Overlay>>,
 ) {
@@ -42,6 +62,7 @@ pub(super) fn update(
         reduced: nav.reduced,
         values: nav.values,
         tint: nav.at(Group::Tint),
+        speed: game.dev_mode.then_some(game.speed_factor),
     });
     show(&mut commands, &mut kit, &drawn, screen);
 }
@@ -95,6 +116,19 @@ impl Region for Settings {
                     section(p, &theme, Key::Notifications, |p| {
                         note(p, &theme, Key::NotificationsLater);
                     });
+                    if let Some(speed) = self.speed {
+                        section(p, &theme, Key::Debug, |p| {
+                            p.spawn(theme.bold(Key::ActionSpeed, 15.0, theme::TEXT));
+                            let words = SPEEDS.map(|speed| format!("× {speed}"));
+                            let words = words.each_ref().map(String::as_str);
+                            // None is lit when the server started with another one.
+                            let active = SPEEDS.iter().position(|s| *s == speed);
+                            segmented(p, &theme, &words, active.unwrap_or(SPEEDS.len()), |i| {
+                                Order::Speed(SPEEDS[i])
+                            });
+                            note(p, &theme, Key::ActionSpeedNote);
+                        });
+                    }
                 });
             });
         });

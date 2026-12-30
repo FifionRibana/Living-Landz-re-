@@ -4,6 +4,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use shared::constants::CHUNK_SIZE;
 use shared::grid::{GridCell, GridConfig};
+use shared::protocol::messages::DebugTimeMsg;
 use shared::{BuildingTypeEnum, ProfessionEnum, ResourceSpecificTypeEnum, TerrainChunkId};
 
 use super::sheet::Page;
@@ -31,6 +32,10 @@ pub enum Order {
     /// The chosen person learns a trade, where they are.
     Train(ProfessionEnum),
     Dissolve,
+    /// Debug: how many times faster the actions to come run.
+    Speed(u64),
+    /// Debug: end an action now.
+    Finish(u64),
 }
 
 #[derive(SystemParam)]
@@ -45,6 +50,7 @@ pub(super) struct Orders<'w> {
     streets: MessageWriter<'w, SendActionBuildRoad>,
     trainings: MessageWriter<'w, SendActionTrainUnit>,
     ends: MessageWriter<'w, SendLiquidateOrganization>,
+    debug: MessageWriter<'w, SendDebugTime>,
 }
 
 pub(super) fn send(
@@ -86,6 +92,18 @@ pub(super) fn send(
             Order::Dissolve => {
                 orders.ends.write(SendLiquidateOrganization);
                 nav.tabs.remove(&Group::Dissolve);
+                continue;
+            }
+            Order::Speed(factor) => {
+                orders
+                    .debug
+                    .write(SendDebugTime(DebugTimeMsg::Speed(factor)));
+                continue;
+            }
+            Order::Finish(action) => {
+                orders
+                    .debug
+                    .write(SendDebugTime(DebugTimeMsg::Finish(action)));
                 continue;
             }
             _ => {}
@@ -136,7 +154,11 @@ pub(super) fn send(
                     radius: EXPLORED_RADIUS,
                 });
             }
-            Order::Street | Order::Train(_) | Order::Dissolve => {}
+            Order::Street
+            | Order::Train(_)
+            | Order::Dissolve
+            | Order::Speed(_)
+            | Order::Finish(_) => {}
         }
         nav.page = Page::Overview;
     }

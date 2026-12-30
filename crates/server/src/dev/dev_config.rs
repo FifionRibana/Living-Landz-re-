@@ -1,14 +1,15 @@
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Server-side development configuration.
 /// When dev_mode is false, all gameplay behaves normally.
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct DevConfig {
     /// Whether dev mode is active
     pub dev_mode: bool,
     /// Duration divisor: all action durations are divided by this factor.
     /// 1 = normal, 10 = 10x faster, 1000 = near-instant
-    pub speed_factor: u64,
+    /// Can change while the server runs.
+    speed_factor: AtomicU64,
     /// Skip resource validation (allow crafting/building without ingredients)
     pub bypass_resources: bool,
 }
@@ -42,17 +43,27 @@ impl DevConfig {
 
         Self {
             dev_mode,
-            speed_factor,
+            speed_factor: AtomicU64::new(speed_factor),
             bypass_resources,
         }
     }
 
+    pub fn speed_factor(&self) -> u64 {
+        self.speed_factor.load(Ordering::Relaxed)
+    }
+
+    /// For the actions to come.
+    pub fn set_speed_factor(&self, factor: u64) {
+        self.speed_factor.store(factor.max(1), Ordering::Relaxed);
+    }
+
     /// Apply speed factor to a duration in milliseconds.
     pub fn apply_speed(&self, duration_ms: u64) -> u64 {
-        if self.speed_factor <= 1 {
+        let factor = self.speed_factor();
+        if factor <= 1 {
             duration_ms
         } else {
-            (duration_ms / self.speed_factor).max(500) // minimum 500ms
+            (duration_ms / factor).max(500) // minimum 500ms
         }
     }
 

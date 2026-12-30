@@ -406,6 +406,11 @@ texts! {
     // Settings
     FabricTint => "Teinte du tissu",
     TintLater => "Elle mélange les deux couleurs de votre emblème. Le serveur ne les envoie pas encore : rouge et or en attendant.",
+    Debug => "Débug",
+    ActionSpeed => "Vitesse des actions",
+    ActionSpeedNote => "Pour tout le serveur, sur les actions lancées ensuite. Le bouton « Token » d'une action la termine tout de suite.",
+    Token => "Token",
+    EndNow => "Terminer maintenant (débug)",
     Language => "Langue",
     French => "Français",
     LanguagesLater => "D'autres langues viendront ici.",

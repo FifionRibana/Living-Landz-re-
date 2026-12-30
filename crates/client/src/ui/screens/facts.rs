@@ -62,6 +62,8 @@ impl Person {
 /// Something under way on a cell.
 #[derive(Clone, PartialEq)]
 pub struct Task {
+    /// Its number, when it may be ended at once: dev mode only.
+    pub token: Option<u64>,
     pub name: String,
     pub icon: &'static str,
     /// In percent, so that a sheet is not drawn again for nothing.
@@ -156,6 +158,9 @@ impl Facts<'_> {
         actions
             .into_iter()
             .map(|a| Task {
+                // Founding is not among the server's actions: it can't be ended.
+                token: (self.game.dev_mode && a.action_type != shared::ActionTypeEnum::FoundHamlet)
+                    .then_some(a.action_id),
                 name: a
                     .action_name
                     .clone()

@@ -88,7 +88,7 @@ impl Plugin for ScreensPlugin {
                         book::update,
                         book::update_search,
                         messages::update,
-                        (settings::dye, settings::update).chain(),
+                        (settings::dye, settings::follow_speed, settings::update).chain(),
                     ),
                     orders::ask_stock,
                 )

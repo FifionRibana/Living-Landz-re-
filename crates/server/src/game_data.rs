@@ -90,5 +90,6 @@ pub fn build_game_data_payload(game_state: &GameState, dev_config: &DevConfig) -
         harvest_yields,
         translations,
         dev_mode: dev_config.dev_mode,
+        speed_factor: dev_config.speed_factor(),
     }
 }

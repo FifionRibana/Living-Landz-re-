@@ -318,6 +318,7 @@ fn tasks(theme: &Theme) -> Vec<Task> {
         .enumerate()
         .filter(|(_, person)| !person.3.is_empty())
         .map(|(i, (_, _, place, name, end, done))| Task {
+            token: None,
             name: (*name).into(),
             icon: "production",
             done: *done,
@@ -719,6 +720,7 @@ fn settings_screen(p: &mut ChildSpawnerCommands, kit: &mut Kit) {
         reduced: false,
         values: false,
         tint: 2,
+        speed: Some(10),
     }
     .draw(p, kit);
 }

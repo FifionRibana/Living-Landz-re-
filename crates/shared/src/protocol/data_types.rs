@@ -75,6 +75,8 @@ pub struct GameDataPayload {
     pub harvest_yields: Vec<HarvestYieldNet>,
     pub translations: Vec<TranslationEntry>,
     pub dev_mode: bool,
+    /// How many times faster the actions run.
+    pub speed_factor: u64,
 }
 
 #[derive(Debug, Clone, Encode, Decode, Serialize, Deserialize)]

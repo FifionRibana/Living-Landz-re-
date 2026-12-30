@@ -725,6 +725,15 @@ pub fn under_way(p: &mut ChildSpawnerCommands, kit: &mut Kit, theme: &Theme, tas
         )
         .insert((Button, Go::Person(*id)));
     }
+    end_now(p, theme, task);
+}
+
+/// Debug: the button that ends an action.
+pub fn end_now(p: &mut ChildSpawnerCommands, theme: &Theme, task: &Task) {
+    if let Some(action) = task.token {
+        button(p, theme, ButtonLook::Quiet, None, Key::Token.fr(), 0.0)
+            .insert((Order::Finish(action), Tooltip(Key::EndNow.into())));
+    }
 }
 
 pub fn time_left(p: &mut ChildSpawnerCommands, theme: &Theme, time: &str) {

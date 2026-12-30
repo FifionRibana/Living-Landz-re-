@@ -289,6 +289,20 @@ pub fn start_action_rpc_handler(
                 ActionRequest::DestroyBuilding { player_id, cell } => {
                     handle_destroy_building(player_id, cell, &bridge_sender, &db_tables).await;
                 }
+                ActionRequest::DebugSpeed { factor } => {
+                    if dev_config.dev_mode {
+                        tracing::info!("⚡ Actions now run {factor}x faster");
+                        dev_config.set_speed_factor(factor);
+                    }
+                }
+                ActionRequest::DebugFinish {
+                    player_id,
+                    action_id,
+                } => {
+                    if dev_config.dev_mode {
+                        action_processor.finish_now(player_id, action_id).await;
+                    }
+                }
                 ActionRequest::LiquidateOrganization { player_id } => {
                     handle_liquidate_organization(player_id, &bridge_sender, &db_tables).await;
                 }

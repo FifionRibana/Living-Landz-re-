@@ -70,7 +70,7 @@ fn main() {
         if dev_config.dev_mode {
             tracing::warn!(
                 "⚡ DEV MODE ACTIVE — speed: {}x, bypass resources: {}",
-                dev_config.speed_factor,
+                dev_config.speed_factor(),
                 dev_config.bypass_resources
             );
         }

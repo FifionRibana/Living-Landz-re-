@@ -4,7 +4,7 @@ use bevy::prelude::*;
 
 use super::facts::{Facts, Person, Task};
 use super::frame::*;
-use super::sheet::{list, time_left};
+use super::sheet::{end_now, list, time_left};
 use super::{Drawn, Go, Group, Kit, Nav, Region, show};
 use crate::states::Overlay;
 use crate::ui::text::Key;
@@ -94,6 +94,7 @@ fn task_line(p: &mut ChildSpawnerCommands, kit: &mut Kit, theme: &Theme, task: &
         };
         token(p, &mut kit.tokens, token_of, vec2(32.0, 37.0));
     }
+    end_now(p, theme, task);
 }
 
 pub fn face(p: &mut ChildSpawnerCommands, kit: &mut Kit, person: &Person) {

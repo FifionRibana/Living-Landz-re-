@@ -33,7 +33,7 @@ use shared::protocol::messages::{
     DebugCreateOrganizationMsg, DebugDeleteOrganizationMsg, DebugErrorMsg,
     DebugOrganizationCreatedMsg, DebugOrganizationDeletedMsg, DebugSpawnUnitMsg,
     DebugUnitSpawnedMsg, DestroyBuildingMsg, ExplorationPatchMsg, FoundHamletMsg, GameDataMsg,
-    HamletFoundedMsg, InventoryDataMsg, InventoryUpdateMsg, LiquidateOrganizationMsg,
+    HamletFoundedMsg, InventoryDataMsg, InventoryUpdateMsg, DebugTimeMsg, LiquidateOrganizationMsg,
     LoginSuccessMsg, LordCreateErrorMsg, LordCreatedMsg, LordDataMsg, MoveUnitToSlotMsg,
     OrganizationAtCellMsg, OrganizationLiquidatedMsg, PlayerOrganizationDataMsg,
     PopulationChangedMsg, RequestInventoryMsg, RequestOrganizationAtCellMsg,
@@ -128,6 +128,9 @@ pub struct SendDestroyBuilding {
 pub struct SendLiquidateOrganization;
 
 #[derive(Message, Clone)]
+pub struct SendDebugTime(pub DebugTimeMsg);
+
+#[derive(Message, Clone)]
 pub struct SendMoveUnitToSlot {
     pub unit_id: u64,
     pub cell: GridCell,
@@ -213,6 +216,7 @@ impl Plugin for GameClientPlugin {
             .add_message::<SendFoundHamlet>()
             .add_message::<SendDestroyBuilding>()
             .add_message::<SendLiquidateOrganization>()
+            .add_message::<SendDebugTime>()
             .add_message::<SendMoveUnitToSlot>()
             .add_message::<SendAssignUnitToSlot>()
             .add_message::<SendDebugCreateOrganization>()
@@ -244,7 +248,7 @@ impl Plugin for GameClientPlugin {
                     send_debug_delete_organization,
                     send_debug_spawn_unit,
                     send_destroy_building,
-                    send_liquidate_organization,
+                    (send_liquidate_organization, send_debug_time),
                     receive_lord_created,
                     receive_lord_create_error,
                 ),
@@ -1739,6 +1743,17 @@ fn send_liquidate_organization(
     for _event in events.read() {
         if let Some(mut sender) = senders.iter_mut().next() {
             sender.send::<ReliableGameChannel>(LiquidateOrganizationMsg);
+        }
+    }
+}
+
+fn send_debug_time(
+    mut events: MessageReader<SendDebugTime>,
+    mut senders: Query<&mut MessageSender<DebugTimeMsg>>,
+) {
+    for event in events.read() {
+        if let Some(mut sender) = senders.iter_mut().next() {
+            sender.send::<ReliableGameChannel>(event.0.clone());
         }
     }
 }
