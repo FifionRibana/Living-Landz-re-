@@ -1010,6 +1010,14 @@ pub async fn generate_chunk_data(
             }
         }
     }
+    // Read back, as people may have built there before.
+    let building_data = match db_tables.buildings.load_chunk_buildings(chunk_id).await {
+        Ok(saved) => saved,
+        Err(e) => {
+            tracing::error!("Failed to read the buildings back: {}", e);
+            building_data
+        }
+    };
     let t4_elapsed = t4.elapsed();
 
     tracing::info!(

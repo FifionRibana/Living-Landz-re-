@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use bevy::prelude::*;
 
 use shared::{
@@ -19,6 +21,7 @@ impl BuildingsTable {
         Self { pool }
     }
 
+    /// Saves what grows by itself. It never replaces what people built: those cells are skipped.
     pub async fn save_buildings(&self, buildings: &[BuildingData]) -> Result<(), sqlx::Error> {
         const BATCH_SIZE: usize = 1000;
 
@@ -71,10 +74,18 @@ impl BuildingsTable {
                         durability = EXCLUDED.durability,
                         damage = EXCLUDED.damage,
                         created_at = EXCLUDED.created_at
-                "#,
+                    WHERE buildings_base.category_id = "#,
             );
+            query_builder.push_bind(BuildingCategoryEnum::Natural.to_id());
+            query_builder.push(" RETURNING id");
 
-            query_builder.build().execute(&mut *tx).await?;
+            let saved: HashSet<i64> =
+                query_builder.build_query_scalar().fetch_all(&mut *tx).await?.into_iter().collect();
+            let chunk: Vec<_> =
+                chunk.iter().filter(|b| saved.contains(&(b.base_data.id as i64))).collect();
+            if chunk.is_empty() {
+                continue;
+            }
 
             // TREES
             let trees_iter = chunk.iter().filter_map(|b| {
