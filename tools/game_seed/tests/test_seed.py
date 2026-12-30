@@ -48,7 +48,7 @@ class TestLoadSeedData:
         assert recipe is not None
         assert recipe.result_item_id == 30  # ironSword
         assert recipe.required_skill_id == 5  # blacksmithing
-        assert recipe.required_building_type_id == 1  # blacksmith
+        assert recipe.required_building_type_id == 240  # forge
         # Check ingredients resolved
         iron = next(
             (i for i in recipe.ingredients if i.item_id == 6), None
@@ -58,14 +58,14 @@ class TestLoadSeedData:
 
     def test_slug_resolution_buildings(self) -> None:
         data = load_seed_data(DATA_DIR)
-        blacksmith = next(
-            (b for b in data.building_types if b.slug == "blacksmith"), None
+        forge = next(
+            (b for b in data.building_types if b.slug == "forge"), None
         )
-        assert blacksmith is not None
-        assert blacksmith.category_id == 5  # manufacturingWorkshops
+        assert forge is not None
+        assert forge.category_id == 3  # metal
         # Construction costs resolved
         wood_cost = next(
-            (c for c in blacksmith.construction_costs if c.item_id == 1), None
+            (c for c in forge.construction_costs if c.item_id == 1), None
         )
         assert wood_cost is not None
         assert wood_cost.quantity == 10
