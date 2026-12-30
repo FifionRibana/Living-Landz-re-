@@ -101,6 +101,9 @@ impl DatabaseClient {
     }
 }
 
+const ORGANIZATION_REPAIRS: &str =
+    include_str!("../../../../migrations/20261230_repair_organization_triggers.sql");
+
 pub async fn initialize_database() -> (DatabaseTables, GameState) {
     tracing::info!("Setting up database client...");
 
@@ -138,6 +141,10 @@ pub async fn initialize_database() -> (DatabaseTables, GameState) {
             (db, gs)
         })
     });
+
+    if let Err(e) = sqlx::raw_sql(ORGANIZATION_REPAIRS).execute(&db_tables.pool).await {
+        tracing::error!("Triggers of the organizations not repaired: {e}");
+    }
 
     (db_tables, game_state)
 }
