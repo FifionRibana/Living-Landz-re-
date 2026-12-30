@@ -94,7 +94,7 @@ fn houses(
     info!("12 houses, {} triangles", fold.triangles());
     commands.spawn((
         Mesh2d(meshes.add(fold.into_mesh())),
-        MeshMaterial2d(materials.add(HouseMaterial { atlas: atlas.0.clone() })),
+        MeshMaterial2d(materials.add(HouseMaterial::new(atlas.0.clone()))),
         Transform::from_translation(origin().extend(0.0)),
     ));
     commands.spawn((

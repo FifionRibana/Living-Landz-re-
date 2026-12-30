@@ -22,7 +22,7 @@ use shared::{StreetData, TerrainChunkId};
 use crate::networking::client::game_client::world_name;
 use crate::rendering::cliff::is_steep;
 use crate::rendering::terrain::components::TreeChunkMesh;
-use crate::rendering::terrain::systems::{in_water, spawn_trees};
+use crate::rendering::terrain::systems::{biome_at, in_water, spawn_trees};
 use crate::state::resources::WorldCache;
 use crate::states::AppState;
 use crate::ui::debug::layer_state::{DebugLayer, DebugLayerVisibility};
@@ -142,7 +142,7 @@ fn build_chunks(
     let (house_material, shadow_material) = materials
         .get_or_insert_with(|| {
             (
-                house_materials.add(HouseMaterial { atlas: atlas.0.clone() }),
+                house_materials.add(HouseMaterial::new(atlas.0.clone())),
                 shadow_materials.add(ShadowMaterial::default()),
             )
         })
@@ -156,8 +156,11 @@ fn build_chunks(
         let streets = cache.streets_for_chunk(&id).to_vec();
         let origin = Vec2::new(id.x as f32, id.y as f32) * CHUNK_SIZE;
         let steep = |p| cache.get_terrain_global().is_some_and(|map| is_steep(map, p));
-        let (houses, built) = chunk_houses(&grid.layout, origin, &dwellings, &streets, |p| !in_water(terrain, p) && !steep(p));
+        let (mut houses, built) = chunk_houses(&grid.layout, origin, &dwellings, &streets, |p| !in_water(terrain, p) && !steep(p));
 
+        for house in &mut houses {
+            house.ground = biome_at(cache, origin + to_world(house.center));
+        }
         let mut fold = Fold::default();
         houses.iter().for_each(|house| fold.house(house));
         let triangles = fold.triangles();

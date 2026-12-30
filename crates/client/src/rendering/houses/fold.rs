@@ -142,6 +142,8 @@ pub struct House {
     pub dormers: u32,
     pub sign: Option<&'static str>,
     pub snow: bool,
+    /// The biomes under it, see `biome_at`.
+    pub ground: [f32; 3],
     pub seed: i64,
 }
 
@@ -156,12 +158,23 @@ impl House {
     }
 }
 
+/// How the shader matches a face to the ground, in the alpha of its colour.
+#[derive(Clone, Copy)]
+enum Paint {
+    /// Keeps its colours: signs and awnings.
+    Own = 0,
+    Plain = 1,
+    /// Its lit windows keep theirs.
+    Wall = 2,
+}
+
 /// Triangles of many houses. Positions are in metres on the ground.
 #[derive(Default)]
 pub struct Fold {
     positions: Vec<Vec3>,
     uvs: Vec<[f32; 2]>,
-    shades: Vec<[f32; 3]>,
+    colors: Vec<[f32; 4]>,
+    grounds: Vec<[f32; 3]>,
     indices: Vec<u32>,
 }
 
@@ -218,11 +231,14 @@ impl Fold {
     }
 
     /// A flat convex face.
-    fn face(&mut self, points: &[Vec3], uvs: &[[f32; 2]], shades: &[[f32; 3]]) {
+    fn face(&mut self, points: &[Vec3], uvs: &[[f32; 2]], shades: &[[f32; 3]], paint: Paint) {
         let first = self.positions.len() as u32;
         self.positions.extend_from_slice(points);
         self.uvs.extend_from_slice(uvs);
-        self.shades.extend_from_slice(shades);
+        // The light was set by eye on sRGB colours; the shader multiplies linear ones.
+        self.colors.extend(shades.iter().map(|[r, g, b]| {
+            Color::srgb(*r, *g, *b).to_linear().with_alpha(paint as u8 as f32 / 2.0).to_f32_array()
+        }));
         for i in 1..points.len() as u32 - 1 {
             self.indices.extend([first, first + i, first + i + 1]);
         }
@@ -231,7 +247,7 @@ impl Fold {
     /// A face of one colour, from the white piece of the atlas.
     fn plain(&mut self, points: &[Vec3], color: [f32; 3]) {
         let n = points.len();
-        self.face(points, &vec![uv("uni", 1.0, 1.0); n], &vec![color; n]);
+        self.face(points, &vec![uv("uni", 1.0, 1.0); n], &vec![color; n], Paint::Plain);
     }
 
     /// Part of a piece, from `a` to `b` metres and over its whole height, on four points
@@ -239,7 +255,11 @@ impl Fold {
     fn piece(&mut self, name: &str, a: f32, b: f32, points: [Vec3; 4], shade: f32) {
         let height = size(name).1;
         let uvs = [uv(name, a, 0.0), uv(name, b, 0.0), uv(name, b, height), uv(name, a, height)];
-        self.face(&points, &uvs, &[[shade; 3]; 4]);
+        let paint = match name.split('/').next() {
+            Some("auvent" | "enseigne") => Paint::Own,
+            _ => Paint::Wall,
+        };
+        self.face(&points, &uvs, &[[shade; 3]; 4], paint);
     }
 
     pub fn house(&mut self, house: &House) {
@@ -297,6 +317,7 @@ impl Fold {
             let foot = house.center + a * draws.within(-0.3, 0.3) * room;
             self.chimney(foot, u, v, walls_height + shape.rise);
         }
+        self.grounds.resize(self.positions.len(), house.ground);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -400,6 +421,7 @@ impl Fold {
                 &[at(0.0, z, 0.0), at(width, z, 0.0), at(width / 2.0, z + shape.rise, 0.0)],
                 &[uv(&name, 0.0, 0.0), uv(&name, 8.0, 0.0), uv(&name, 4.0, 6.0)],
                 &[[shade; 3]; 3],
+                Paint::Wall,
             );
         }
         if on_street && house.front == Front::Shop {
@@ -458,7 +480,7 @@ impl Fold {
             uvs.push(cut(low - high, length));
         }
         let (dark, bright) = ([shade * 0.93; 3], [shade * 1.08; 3]);
-        self.face(&points, &uvs, &[dark, dark, bright, bright][..points.len()]);
+        self.face(&points, &uvs, &[dark, dark, bright, bright][..points.len()], Paint::Plain);
 
         let edge = scaled(house.roof.color(), 0.62 * shape.tint);
         self.plain(
@@ -570,16 +592,12 @@ impl Fold {
                 [ground.x, ground.y + height, -height]
             })
             .collect();
-        let colors: Vec<[f32; 4]> = self
-            .shades
-            .iter()
-            // The light was set by eye on sRGB colours; the shader multiplies linear ones.
-            .map(|[r, g, b]| Color::srgb(*r, *g, *b).to_linear().to_f32_array())
-            .collect();
         Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uvs)
-            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.colors)
+            // Not a normal: a flat map has no use for one, and the ground needs a place.
+            .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.grounds)
             .with_inserted_indices(Indices::U32(self.indices))
     }
 }
@@ -655,7 +673,7 @@ mod tests {
             assert!((15..=60).contains(&fold.triangles()), "house {i}: {}", fold.triangles());
             assert!(fold.positions.iter().all(|p| p.is_finite()));
             assert_eq!(fold.positions.len(), fold.uvs.len());
-            assert_eq!(fold.positions.len(), fold.shades.len());
+            assert_eq!(fold.positions.len(), fold.colors.len());
         }
     }
 

@@ -1,17 +1,37 @@
 use bevy::prelude::*;
 use bevy::mesh::MeshVertexBufferLayoutRef;
 use bevy::render::render_resource::{
-    AsBindGroup, CompareFunction, RenderPipelineDescriptor, SpecializedMeshPipelineError,
+    AsBindGroup, CompareFunction, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
 };
 use bevy::shader::ShaderRef;
 use bevy::sprite_render::{AlphaMode2d, Material2d, Material2dKey};
+
+use crate::rendering::river::ART_METRES_PER_UNIT;
+
+/// Same fields as in house.wgsl.
+#[derive(Clone, Copy, ShaderType)]
+struct HouseParams {
+    metres_per_unit: f32,
+    tint: f32,
+    _pad: Vec2,
+}
 
 /// One for all the houses.
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
 pub struct HouseMaterial {
     #[texture(0)]
     #[sampler(1)]
-    pub atlas: Handle<Image>,
+    atlas: Handle<Image>,
+    #[uniform(2)]
+    params: HouseParams,
+}
+
+impl HouseMaterial {
+    pub fn new(atlas: Handle<Image>) -> Self {
+        // The same tint as the trees.
+        let params = HouseParams { metres_per_unit: ART_METRES_PER_UNIT, tint: 0.38, _pad: Vec2::ZERO };
+        HouseMaterial { atlas, params }
+    }
 }
 
 impl Material2d for HouseMaterial {

@@ -878,7 +878,7 @@ struct TreeQuad {
 }
 
 /// Biome texel under a point: first id, second id (both over 15) and their blend.
-fn biome_at(cache: &WorldCache, pos: Vec2) -> [f32; 3] {
+pub fn biome_at(cache: &WorldCache, pos: Vec2) -> [f32; 3] {
     let Some(map) = cache.get_terrain_global() else {
         return [5.0 / 15.0, 5.0 / 15.0, 0.0];
     };

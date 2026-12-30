@@ -45,6 +45,8 @@ pub fn twelve_houses() -> [House; 12] {
             dormers: if floors == 4 { 2 } else { 0 },
             sign: (front == Shop).then_some("chope"),
             snow: false,
+            // Grassland.
+            ground: [5.0 / 15.0, 5.0 / 15.0, 0.0],
             seed: i as i64,
         }
     })

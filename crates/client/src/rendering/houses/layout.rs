@@ -374,6 +374,7 @@ pub fn houses(
                 dormers: if level >= 10 && draw(14) < 0.6 { 2 } else { 0 },
                 sign: (front != Front::Home && draw(15) < 0.5).then_some("chope"),
                 snow: false,
+                ground: [0.0; 3],
                 seed: (draw(13) * 1e6) as i64,
             }
         })
