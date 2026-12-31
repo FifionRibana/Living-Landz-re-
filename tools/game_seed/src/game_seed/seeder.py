@@ -10,10 +10,12 @@ import logging
 from typing import Any
 
 import psycopg
+from psycopg.types.json import Jsonb
 
 from game_seed.loader import (
     BiomeTreeWeight,
     BuildingTypeDef,
+    CropDef,
     HarvestYieldDef,
     ItemDef,
     ItemNeed,
@@ -143,6 +145,7 @@ class Seeder:
 
                 # Core
                 report["resources.items"] = self._seed_items(cur, data.items)
+                report["farming.crops"] = self._seed_crops(cur, data.crops)
                 report["buildings.building_types"] = self._seed_building_types(
                     cur, data.building_types
                 )
@@ -526,6 +529,26 @@ class Seeder:
             cur, "resources.items", "id", seed_ids
         )
         return {"upserted": len(items), "archived": archived}
+
+    # ── Crops and orchards ───────────────────────────────────
+
+    def _seed_crops(
+        self, cur: psycopg.Cursor[Any], crops: list[CropDef]
+    ) -> TableStats:
+        if not crops:
+            return {}
+        cur.executemany(
+            "INSERT INTO farming.crops (id, slug, kind, item_id, params, archived) "
+            "VALUES (%s,%s,%s,%s,%s,FALSE) "
+            "ON CONFLICT (id) DO UPDATE SET "
+            "slug=EXCLUDED.slug, kind=EXCLUDED.kind, item_id=EXCLUDED.item_id, "
+            "params=EXCLUDED.params, archived=FALSE",
+            [(c.id, c.slug, c.kind, c.item_id, Jsonb(c.params)) for c in crops],
+        )
+        archived = self._archive_missing(
+            cur, "farming.crops", "id", {c.id for c in crops}
+        )
+        return {"upserted": len(crops), "archived": archived}
 
     # ── Recipes ──────────────────────────────────────────────
 

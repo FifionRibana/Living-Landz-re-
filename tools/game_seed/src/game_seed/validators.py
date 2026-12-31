@@ -15,6 +15,7 @@ logger = logging.getLogger(__name__)
 WEAR_CLASSES = {"tool", "clothing", "weapon", "shield", "armor", "furniture", "saddlery"}
 WEAR_MATERIALS = {"wood", "copper", "bronze", "iron", "steel", "leather", "linen", "wool"}
 KEEPING_GROUPS = {"grain", "legume", "viande", "poisson", "laitage"}
+CROP_KINDS = {"cereal", "fibre", "fine", "table", "fodder", "orchard"}
 STATS = {"vigor", "dexterity", "perception", "mind", "will", "presence"}
 
 
@@ -113,6 +114,18 @@ def validate_seed_data(data: SeedData) -> list[str]:
     for w in data.biome_tree_weights:
         if w.weight <= 0:
             errors.append(f"Tree id={w.tree_type_id}: weight={w.weight}")
+
+    # Crops and orchards
+    _check_duplicates(errors, "crops", [c.id for c in data.crops])
+    _check_duplicates(errors, "crops (slugs)", [c.slug for c in data.crops])
+    orchard_ids = {t.id for t in data.tree_types if t.orchard}
+    for crop in data.crops:
+        if crop.id <= 0:
+            errors.append(f"Crop '{crop.slug}': id={crop.id}, but 0 is a rest")
+        if crop.kind not in CROP_KINDS:
+            errors.append(f"Crop '{crop.slug}': kind={crop.kind!r} unknown")
+        if crop.kind == "orchard" and crop.params["tree_type_id"] not in orchard_ids:
+            errors.append(f"Orchard '{crop.slug}': its species has no fruit")
 
     # Items
     for item in data.items:

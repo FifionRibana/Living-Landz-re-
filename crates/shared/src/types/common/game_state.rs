@@ -2,6 +2,7 @@ use bevy::prelude::*;
 use sqlx::{PgPool, Row};
 use std::collections::HashMap;
 
+use crate::farming::{Crop, Farming, Orchard};
 use crate::people::{Catalogue, Good, Link, Need, NeedRule, Skill, Stat, Trade, Trait, TraitRule};
 use crate::{
     BuildingCategory, BuildingSpecificType, BuildingType, ConstructionCost, HarvestYield,
@@ -24,6 +25,7 @@ pub struct GameState {
     pub resource_types: Vec<ResourceType>,
 
     pub tree_species: Vec<TreeSpecies>,
+    pub farming: Farming,
     /// Which species grow in a biome, and how much: biome id → (species id, weight).
     pub biome_tree_weights: HashMap<i16, Vec<(i16, f32)>>,
     /// The skills and the trades.
@@ -48,6 +50,7 @@ impl GameState {
             building_types: Vec::new(),
             resource_types: Vec::new(),
             tree_species: Vec::new(),
+            farming: Farming::default(),
             biome_tree_weights: HashMap::new(),
             people: Catalogue::default(),
             item_definitions: Vec::new(),
@@ -137,6 +140,26 @@ impl GameState {
         .await?;
         for (biome, species, weight) in weights {
             self.biome_tree_weights.entry(biome).or_default().push((species, weight));
+        }
+
+        // --- Crops and orchards ---
+        self.farming = Farming::default();
+        let plants: Vec<(i16, String, String, i32, String)> = sqlx::query_as(
+            "SELECT id, slug, kind, item_id, params::text FROM farming.crops
+             WHERE archived = FALSE ORDER BY id",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let unread = |e| sqlx::Error::Decode(Box::new(e));
+        for (id, slug, kind, item, params) in plants {
+            if kind == "orchard" {
+                let params = serde_json::from_str(&params).map_err(unread)?;
+                self.farming.orchards.push(Orchard { id, slug, item, params });
+            } else {
+                let kind = serde_json::from_value(kind.into()).map_err(unread)?;
+                let params = serde_json::from_str(&params).map_err(unread)?;
+                self.farming.crops.push(Crop { id, slug, kind, item, params });
+            }
         }
 
         // --- Skills and trades ---
