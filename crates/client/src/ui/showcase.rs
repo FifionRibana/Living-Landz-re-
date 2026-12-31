@@ -34,7 +34,7 @@ use crate::states::{GameView, Overlay};
 type Draw = fn(&mut ChildSpawnerCommands, &mut Kit);
 
 /// File name, close to the capture's, fabric tint, content.
-const SCREENS: [(&str, f32, Draw); 41] = [
+const SCREENS: [(&str, f32, Draw); 42] = [
     ("00_connexion", 0.0, login),
     ("00_compte", 0.0, register),
     ("00_personnage", 0.0, |p, kit| {
@@ -48,6 +48,7 @@ const SCREENS: [(&str, f32, Draw); 41] = [
     ("02_bandeau_reduit", 0.3, reduced_screen),
     ("04_fiche_case", 0.3, cell_screen),
     ("05_fiche_atelier", 0.3, workshop_screen),
+    ("05_avant_un_ordre", 0.3, before_work_screen),
     ("05_ordre_fatigue", 0.3, |p, kit| {
         question_screen(p, kit, false)
     }),
@@ -451,6 +452,7 @@ fn cell_sheet(theme: &Theme) -> CellSheet {
         can_found: false,
         built: false,
         offers: vec![],
+        plan: None,
     }
 }
 
@@ -471,6 +473,23 @@ fn workshop_screen(p: &mut ChildSpawnerCommands, kit: &mut Kit) {
         lines: vec![under_way.next(), under_way.next(), None],
         gathers: vec![],
         can_build: false,
+        built: true,
+        ..cell_sheet(&theme)
+    }
+    .draw(p, kit);
+}
+
+fn before_work_screen(p: &mut ChildSpawnerCommands, kit: &mut Kit) {
+    let theme = kit.theme.clone();
+    map_with(p, kit, Overlay::None, None);
+    let (page, offer, plan) = sample::plan(&everyone(&theme));
+    CellSheet {
+        title: "Forge".into(),
+        icon: building(&theme, "forge"),
+        picture: theme.image("ui/backgrounds/building_forge.jpg"),
+        page,
+        offers: vec![offer],
+        plan: Some(plan),
         built: true,
         ..cell_sheet(&theme)
     }

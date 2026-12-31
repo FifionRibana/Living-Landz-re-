@@ -5,17 +5,19 @@ use std::sync::Arc;
 
 use bevy::prelude::*;
 use lightyear::prelude::{MessageReceiver, MessageSender};
-use shared::grid::GridConfig;
+use shared::grid::{GridCell, GridConfig};
 use shared::people::{Catalogue, Cause, Explained, Need, Stats, StressLevel, Trait, Why};
 use shared::protocol::channels::ReliableGameChannel;
 use shared::protocol::people::*;
 
 use super::facts::Facts;
-use super::orders::chunk_of;
+use super::orders::{Order, chunk_of, workers};
+use super::sheet::Page;
 use super::{Group, Nav, clock, people};
+use crate::grid::resources::SelectedHexes;
 use crate::state::resources::GameDataCache;
 use crate::states::{GameView, Overlay};
-use crate::ui::resources::UnitSelectionState;
+use crate::ui::resources::{CellState, UnitSelectionState};
 use crate::ui::text::{self, Key};
 use crate::ui::theme::{self, Theme};
 use crate::ui::widgets::{PIECES, Piece, Tooltip};
@@ -239,6 +241,7 @@ fn looked_at(
     nav: &Nav,
     facts: &Facts,
     grid: &GridConfig,
+    cell: Option<GridCell>,
     chosen: &UnitSelectionState,
 ) -> Option<RequestForecastMsg> {
     if view == GameView::People && nav.at(Group::People) == people::TRAINING {
@@ -256,7 +259,30 @@ fn looked_at(
             unit_ids: vec![one.id],
         });
     }
-    None
+    let (Page::Work(order), Some(cell)) = (nav.page, cell) else {
+        return None;
+    };
+    Some(RequestForecastMsg {
+        chunk_id: chunk_of(grid, &cell),
+        cell,
+        order: order.work()?,
+        unit_ids: workers(facts, chosen.selected_ids(), &cell),
+    })
+}
+
+impl Order {
+    /// The order as the server knows it, when it is a work.
+    pub fn work(self) -> Option<WorkOrder> {
+        Some(match self {
+            Self::Craft(recipe) => WorkOrder::Craft {
+                recipe,
+                quantity: 1,
+            },
+            Self::Gather(resource) => WorkOrder::Harvest(resource),
+            Self::Train(trade) => WorkOrder::Train(trade),
+            _ => return None,
+        })
+    }
 }
 
 /// What was asked last, and when.
@@ -274,6 +300,8 @@ pub(super) fn ask(
     nav: Res<Nav>,
     facts: Facts,
     grid: Res<GridConfig>,
+    selected: Res<SelectedHexes>,
+    inside: Res<CellState>,
     chosen: Res<UnitSelectionState>,
     mut people: Query<&mut MessageSender<RequestPeopleMsg>>,
     mut forecasts: Query<&mut MessageSender<RequestForecastMsg>>,
@@ -305,7 +333,12 @@ pub(super) fn ask(
         asked.people = None;
     }
 
-    let order = looked_at(*view.get(), &nav, &facts, &grid, &chosen);
+    let cell = match view.get() {
+        GameView::Cell => inside.cell(),
+        GameView::Map if !nav.closed => selected.ids.last().map(GridCell::from_hex),
+        _ => None,
+    };
+    let order = looked_at(*view.get(), &nav, &facts, &grid, cell, &chosen);
     if let Some(order) = &order
         && !asked
             .forecast

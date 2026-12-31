@@ -12,8 +12,10 @@ use shared::protocol::{GameDataPayload, TranslationEntry};
 
 use super::screens::clock;
 use super::screens::facts::Person;
-use super::screens::outlook::{State, pieces};
+use super::screens::orders::Order;
+use super::screens::outlook::{State, Told, pieces};
 use super::screens::people::{LessonView, NeedLine, TradeLine, Wheel, trades};
+use super::screens::sheet::{Hand, HandOutcome, Offer, Page, Plan};
 use crate::state::resources::GameDataCache;
 
 const DATA: &str = include_str!("../../../../tools/game_seed/data/people.json");
@@ -358,4 +360,45 @@ pub fn lesson() -> LessonView {
         alone: "4 j".into(),
         steps: ["30 déc.".into(), clock::date(clock_at(0) + 58 * 86_400)],
     }
+}
+
+/// Four people before an order: two chosen, one below the level, one worn out.
+pub fn plan(people: &[Person]) -> (Page, Offer, Plan) {
+    let told = |value, why: &str| Told {
+        value,
+        why: why.into(),
+    };
+    let outcome = |i: usize| HandOutcome {
+        time: ["2 h", "3 h", "4 h", "3 h"][i].into(),
+        speed: told(
+            [112, 80, 45, 70][i],
+            "Par rapport à un artisan\n+12\u{a0}%  Niveau",
+        ),
+        quality: (i != 2).then(|| told([64, 41, 0, 52][i], "La qualité vient de\n+40  Niveau")),
+        too_low: (i == 2).then(|| "Niveau 2,4, il faut 5".into()),
+        tired: i == 1,
+        refusal: if i == 3 { 15 } else { 0 },
+    };
+    let hands = people.iter().take(4).enumerate().map(|(i, person)| Hand {
+        id: person.id,
+        name: person.first_name.clone(),
+        face: person.face.clone(),
+        chosen: i < 2,
+        outcome: Some(outcome(i)),
+    });
+    let order = Order::Craft(1);
+    let offer = Offer {
+        order,
+        name: "Haches".into(),
+        image: None,
+        time: None,
+        costs: vec![("Fer".into(), 4, 12), ("Bois".into(), 2, 24)],
+    };
+    let plan = Plan {
+        name: "Haches × 6".into(),
+        icon: "production",
+        hands: hands.collect(),
+        together: Some(("1 h".into(), Some(64), 0)),
+    };
+    (Page::Work(order), offer, plan)
 }

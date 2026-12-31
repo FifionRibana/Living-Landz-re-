@@ -142,6 +142,7 @@ impl Nav {
         let before = match self.page {
             sheet::Page::Overview => return false,
             sheet::Page::Building(_) => sheet::Page::Buildings(0),
+            sheet::Page::Work(orders::Order::Craft(_)) => sheet::Page::Recipes,
             _ => sheet::Page::Overview,
         };
         self.page = before;
@@ -204,6 +205,8 @@ pub enum Go {
     /// Choose someone; with Ctrl or Shift, along with the others.
     Person(u64),
     Detail(u64),
+    /// Choose these people, and them only.
+    Crew(Vec<u64>),
     /// Where to build a home.
     Homes,
     ClosePeople,
@@ -323,6 +326,7 @@ fn follow_clicks(
                 chosen.select(*id);
                 open(GameView::People);
             }
+            Go::Crew(ids) => chosen.select_multiple(ids),
             Go::Homes => {
                 nav.tabs.insert(Group::Works, works::HOMES_TAB);
                 next_view.set(GameView::Map);
