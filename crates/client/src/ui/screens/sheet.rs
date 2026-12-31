@@ -126,7 +126,7 @@ pub enum Room {
     Size(u8),
     /// The same, but a quay would have its back on dry land.
     NoShore(u8),
-    None,
+    None(NoRoom),
 }
 
 /// The room for each building on the last cell looked at, as the server will find it.
@@ -151,7 +151,7 @@ impl Rooms {
                     if quay && !good { Room::NoShore(place.largest) } else { Room::Size(place.largest) }
                 }
                 Ok(None) => return None,
-                Err(NoRoom) => Room::None,
+                Err(why) => Room::None(why),
             })
         })
     }
@@ -941,7 +941,8 @@ impl CellSheet {
                                 Room::Size(0) | Room::NoShore(0) => (Key::BodyOnly.into(), theme::MUTED),
                                 Room::Size(size) => (Key::SmallRoom.with(size), theme::MUTED),
                                 Room::NoShore(size) => (Key::SmallRoom.with(size), theme::BAD),
-                                Room::None => (Key::NoRoom.into(), theme::BAD),
+                                Room::None(NoRoom::Streets) => (Key::NoRoom.into(), theme::BAD),
+                                Room::None(NoRoom::Water) => (Key::InWater.into(), theme::BAD),
                             };
                             p.spawn(theme.text(words, ink));
                         }
@@ -972,9 +973,10 @@ impl CellSheet {
             let words = match room {
                 Room::Size(0) | Room::NoShore(0) => Key::RoomForBody.into(),
                 Room::Size(size) | Room::NoShore(size) => Key::RoomFor.with(size),
-                Room::None => Key::NoRoomHere.into(),
+                Room::None(NoRoom::Streets) => Key::NoRoomHere.into(),
+                Room::None(NoRoom::Water) => Key::OnWater.into(),
             };
-            p.spawn(theme.text(words, if room == Room::None { theme::BAD } else { theme::TEXT }));
+            p.spawn(theme.text(words, if matches!(room, Room::None(_)) { theme::BAD } else { theme::TEXT }));
             if matches!(room, Room::NoShore(_)) {
                 p.spawn(theme.text(Key::NoShore, theme::BAD));
             }

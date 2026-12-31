@@ -170,8 +170,8 @@ pub fn strips(center: Vec2, street: &StreetData) -> impl Iterator<Item = Rect> {
 }
 
 /// The place of a new building, chosen by the server and foretold by the client: a quay wants
-/// its back in the water, the others dry land. Nothing for a dwelling, and an error when the
-/// streets leave no room. `streets` and `shores` are those of the chunk of the cell.
+/// its back in the water, the others can only stand on dry land. Nothing for a dwelling, and an
+/// error when there is no room. `streets` and `shores` are those of the chunk of the cell.
 pub fn choose(
     layout: &HexLayout,
     cell: &GridCell,
@@ -179,20 +179,31 @@ pub fn choose(
     streets: &[StreetData],
     shores: &[TerrainChunkSdfData],
 ) -> Result<Option<(Place, bool)>, NoRoom> {
-    let Some(building) = BUILDINGS.get(&kind) else { return Ok(None) };
     let chunk = cell.to_chunk_id(layout);
     let center = layout.hex_to_world_pos(cell.to_hex());
     let wet = |p: Vec2| in_water(shores, &chunk, center + to_world(p));
+    let Some(building) = BUILDINGS.get(&kind) else {
+        return if wet(Vec2::ZERO) { Err(NoRoom::Water) } else { Ok(None) };
+    };
+    let on_water = building.manner == Manner::Water;
     let suits = |front: [Vec2; 2], back: [Vec2; 2]| {
         let dry_front = !front.into_iter().any(wet);
-        dry_front && back.into_iter().all(|p| wet(p) == (building.manner == Manner::Water))
+        dry_front && back.into_iter().all(|p| wet(p) == on_water)
     };
-    place(layout, cell.to_hex(), kind, streets, suits).map(Some).ok_or(NoRoom)
+    match place(layout, cell.to_hex(), kind, streets, suits) {
+        Some((_, false)) if !on_water => Err(NoRoom::Water),
+        found => found.map(Some).ok_or(NoRoom::Streets),
+    }
 }
 
-/// The streets of a cell leave no room for a building.
+/// Why a cell has no room for a building.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct NoRoom;
+pub enum NoRoom {
+    /// The streets leave none.
+    Streets,
+    /// It has no dry land where the building would hold.
+    Water,
+}
 
 /// The best place of a cell for a building: against a street, the closest to the centre, whole
 /// in the cell and on no street. The largest size first, then smaller ones. `streets` are at
@@ -375,6 +386,17 @@ mod tests {
         });
         assert_eq!(a.largest, b.largest);
         assert!(Vec2::new(a.x, a.y).distance(Vec2::new(b.x, b.y)) < 0.1, "{a:?} {b:?}");
+    }
+
+    #[test]
+    fn only_a_quay_stands_on_water() {
+        let shores = |value| [TerrainChunkSdfData { resolution: 2, values: vec![value; 4] }];
+        let on = |kind, value| choose(&layout(), &GridCell { q: 0, r: 0 }, kind, &[], &shores(value));
+        for kind in BuildingTypeEnum::iter().filter(|kind| kind.is_buildable()) {
+            let quay = matches!(kind, BuildingTypeEnum::QuaiPeche | BuildingTypeEnum::QuaiPort);
+            assert_eq!(on(kind, 0).err(), (!quay).then_some(NoRoom::Water), "{kind:?}");
+            assert!(on(kind, 255).is_ok(), "{kind:?}");
+        }
     }
 
     #[test]

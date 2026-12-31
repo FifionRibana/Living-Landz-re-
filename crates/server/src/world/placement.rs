@@ -30,7 +30,10 @@ pub async fn choose_place(
     let chosen = choose(layout, &cell, kind, &streets, &global.chunk_shores(&chunk));
     chosen
         .map(|found| found.map(|(place, _)| place))
-        .map_err(|NoRoom| "Il n'y a pas la place entre les rues de cette case".to_string())
+        .map_err(|why| match why {
+            NoRoom::Streets => "Il n'y a pas la place entre les rues de cette case".to_string(),
+            NoRoom::Water => "Ce bâtiment ne se construit pas sur l'eau".to_string(),
+        })
 }
 
 /// Gives a place and a first size to the buildings that have none: those built before the
