@@ -139,6 +139,70 @@ fn buildings_wear_out_as_in_the_reference() {
 }
 
 #[test]
+fn goods_keep_as_in_the_reference() {
+    for case in file()["keeping"].as_array().unwrap() {
+        let number = |key: &str| case[key].as_f64().unwrap();
+        let place = place_factor(case["place"].as_str().unwrap(), case["group"].as_str());
+        let days = number("days") * season_factor(number("temperature"));
+        let left = keep(number("freshness"), number("per_day"), place * number("leak"), days);
+        same(left, &case["left"]);
+        same(nourishes(left), &case["feeds"]);
+    }
+}
+
+/// The table of the rules: the days that goods stay fresh, brought in on the first of October.
+#[test]
+fn goods_keep_as_long_as_the_rules_say() {
+    use crate::BuildingTypeEnum::{Entrepot, Glaciere, GrenierSilo};
+    let days = |per_day, group, places: &[_]| {
+        let places: Vec<_> = places.iter().map(|&kind| (kind, 100.0)).collect();
+        let place = best_place(&places, Some(group));
+        let mut fresh = 100.0;
+        (0..720).take_while(|day| {
+            let was = fresh;
+            let today = f64::from((274 + day) % 365);
+            fresh = keep(fresh, per_day, place, seasoned_days(10.0, today, 1.0));
+            was >= 50.0
+        }).count()
+    };
+    let all = |per_day, group| {
+        [&[][..], &[Entrepot], &[GrenierSilo], &[Glaciere]].map(|places| days(per_day, group, places))
+    };
+    assert_eq!(all(0.002, "grain"), [165, 288, 720, 720]);
+    assert_eq!(all(0.02, "legume"), [13, 26, 58, 106]);
+    assert_eq!(all(0.12, "fruit"), [3, 5, 6, 14]);
+    assert_eq!(all(0.3, "viande"), [1, 2, 3, 14]);
+}
+
+#[test]
+fn goods_go_to_the_best_place() {
+    use crate::BuildingTypeEnum::{Entrepot, Forge, Glaciere, GrenierSilo};
+    let near = |a: f64, b: f64| assert!((a - b).abs() < 1e-9, "{a} {b}");
+    near(best_place(&[(Forge, 100.0)], None), 2.0);
+    let all = [(Entrepot, 100.0), (GrenierSilo, 100.0), (Glaciere, 100.0)];
+    near(best_place(&all, None), 0.3);
+    near(best_place(&all, Some("viande")), 0.12);
+    // Wheat likes the granary, even when it leaks a little.
+    near(best_place(&all[..2], Some("grain")), 0.35);
+    near(best_place(&[(GrenierSilo, 30.0)], Some("grain")), 0.35 * 1.15);
+    // A closed warehouse is no better than outside.
+    near(best_place(&[(Entrepot, 0.0)], None), 2.0);
+}
+
+#[test]
+fn the_seasons_add_up() {
+    // Ten days at the end of July, then two and a half with the frost of January.
+    assert!((seasoned_days(10.0, 205.0, 10.0) - 14.0).abs() < 1e-9);
+    assert!((seasoned_days(5.0, 19.0, 2.5) - 0.875).abs() < 1e-9);
+    assert_eq!(seasoned_days(10.0, 100.0, 0.0), 0.0);
+}
+
+#[test]
+fn three_tenths_of_what_rots_make_manure() {
+    assert_eq!([(10, 0.0), (10, 0.99), (7, 0.0), (7, 0.95), (0, 0.99)].map(|(n, c)| manure(n, c)), [3, 3, 2, 3, 0]);
+}
+
+#[test]
 fn an_object_is_not_repaired_for_nothing() {
     // As long as it is worth it, the wish of the player is all that counts.
     assert!(needs_repair(49.0, WEAR.repair.retire_below, WEAR.repair.auto_below));

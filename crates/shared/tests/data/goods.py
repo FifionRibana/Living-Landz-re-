@@ -61,9 +61,20 @@ for _ in range(80):
                       "left": qualite.batiment_use(condition, wall, roof, days, lived_in, winter, storms),
                       "level": qualite.batiment_etat(condition)["slug"],
                       "lost": qualite.ruine(days)})
+keeping = []
+for _ in range(80):
+    freshness, per_day, days = r6(random.uniform(0, 100)), r6(random.uniform(0, .4)), r6(random.uniform(0, 9))
+    place = random.choice(list(qualite.J["storage"]))
+    group = random.choice([None, "grain", "legume", "fruit", "viande", "poisson", "laitage"])
+    temperature, leak = r6(random.uniform(-15, 30)), random.choice([1, 1.15, 1.5, 2])
+    left = qualite.fraicheur(freshness, per_day, days, place, group, temperature, leak)
+    keeping.append({"freshness": freshness, "per_day": per_day, "days": days, "place": place,
+                    "group": group, "temperature": temperature, "leak": leak,
+                    "left": left, "feeds": qualite.nourrit(left)})
+
 winters = [essai.temperature(day) < 5 for day in range(365)]
 
 with open(os.path.join(os.path.dirname(__file__), "goods.json"), "w") as out:
     json.dump({"piles": steps, "making": making, "using": using, "repairing": repairing,
-               "buildings": buildings, "winters": winters}, out, separators=(",", ":"))
+               "buildings": buildings, "winters": winters, "keeping": keeping}, out, separators=(",", ":"))
     out.write("\n")

@@ -21,7 +21,37 @@ pub struct Settings {
     pub material_wear: HashMap<String, f64>,
     pub repair: RepairRule,
     pub buildings: Buildings,
+    /// How fast goods go bad, by the kind of place.
+    pub storage: HashMap<String, Storage>,
+    pub season_spoil: SeasonSpoil,
+    pub freshness: Freshness,
     pub stack: Stack,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+pub enum Storage {
+    Any(f64),
+    /// By group of goods, or "default".
+    ByGroup(HashMap<String, f64>),
+}
+
+/// How fast goods go bad, under each temperature in °C.
+#[derive(Debug, Deserialize)]
+pub struct SeasonSpoil {
+    pub below_0: f64,
+    pub below_8: f64,
+    pub below_18: f64,
+    pub above: f64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Freshness {
+    /// Under it, food is worth less.
+    pub stale_below: f64,
+    pub stale_food_value: f64,
+    /// The share of what is rotten that makes manure.
+    pub to_manure_share: f64,
 }
 
 /// How far apart two piles may be and still be put together.
@@ -124,4 +154,6 @@ pub struct BuildingLevel {
     /// Factors of the work done there and of the comfort of those who live there.
     pub speed: f64,
     pub comfort: f64,
+    /// How fast goods go bad there.
+    pub spoil: f64,
 }

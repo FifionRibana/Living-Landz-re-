@@ -1,6 +1,7 @@
 //! What goods are worth and how they are kept. See `docs/qualite/regles.md`.
 //! Quality and freshness go from 0 to 100, 50 being the norm.
 
+mod keeping;
 mod making;
 mod piles;
 mod settings;
@@ -11,6 +12,7 @@ mod using;
 #[cfg(test)]
 mod tests;
 
+pub use keeping::*;
 pub use making::*;
 pub use piles::*;
 pub use settings::*;

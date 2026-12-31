@@ -70,9 +70,14 @@ pub fn weather(
     (condition - per_day * days * empty * cold - stormy).max(0.0)
 }
 
-/// Whether it is cold, where the mean of the year is `mean` °C.
+/// The temperature of a day, where the mean of the year is `mean` °C.
+pub fn temperature(mean: f64, day_of_year: f64) -> f64 {
+    mean - SEASONS * ((day_of_year - COLDEST_DAY) / 365.0 * TAU).cos()
+}
+
+/// Whether it is cold enough to wear out the buildings.
 pub fn is_winter(mean: f64, day_of_year: f64) -> bool {
-    mean - SEASONS * ((day_of_year - COLDEST_DAY) / 365.0 * TAU).cos() < WINTER
+    temperature(mean, day_of_year) < WINTER
 }
 
 /// One of the four states of a building, from its condition.
