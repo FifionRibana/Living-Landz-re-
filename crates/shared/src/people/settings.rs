@@ -32,6 +32,15 @@ pub const DEXTERITY_DECLINE: (f64, f64) = (40.0, 6.0);
 /// The age that gives one point of mind.
 pub const WISE_AGE: f64 = 50.0;
 
+/// Natural death: from this age, this chance a year, times this for each year more.
+pub const DEATH_FROM: f64 = 58.0;
+pub const DEATH_BASE: f64 = 0.03;
+pub const DEATH_RISE: f64 = 1.12;
+/// A child falls between the parents, or this many points beyond.
+pub const INHERITED_SPREAD: f64 = 2.0;
+/// Share of the traits of birth that come from a parent.
+pub const INHERITED_TRAITS: f64 = 0.5;
+
 /// Years of practice looked at for the promise of a level.
 pub const WORKING_YEARS: f64 = 40.0;
 
@@ -183,3 +192,27 @@ pub const GREAT_HEALER: f64 = 15.0;
 pub const EXCEPTIONAL: f64 = 75.0;
 /// The player is told that someone may leave after so many days of misery.
 pub const WARN_AFTER_DAYS: f64 = 3.0;
+
+// ---------- Families: agreed with the player on 2026-12-31 ----------
+
+/// Couples form between these ages, with this difference at most and this chance a year.
+pub const COUPLE_AGES: (f64, f64) = (20.0, 50.0);
+pub const COUPLE_GAP: f64 = 10.0;
+pub const COUPLE_PER_YEAR: f64 = 0.20;
+/// Years before a widowed person may form a couple again.
+pub const MOURNING_YEARS: f64 = 2.0;
+pub const MOTHER_AGES: (f64, f64) = (20.0, 42.0);
+pub const BIRTH_PER_YEAR: f64 = 0.25;
+pub const MOST_CHILDREN: usize = 3;
+pub const YEARS_BETWEEN_BIRTHS: f64 = 2.0;
+/// Inhabitants for one person with a name.
+pub const PEOPLE_PER_NOTABLE: i32 = 25;
+/// Children come while there are fewer known people than this many times their places.
+pub const ROOM_FOR_FAMILIES: f64 = 1.5;
+/// Stress that a death brings to the family, then to the master or the apprentice.
+pub const GRIEF: f64 = 25.0;
+pub const GRIEF_AT_WORK: f64 = 10.0;
+/// Days when a crisis may come from grief.
+pub const GRIEF_DAYS: f64 = 30.0;
+/// The player is told at these ages that a master has nobody to follow.
+pub const HEIRLESS_AGES: [f64; 2] = [50.0, DEATH_FROM];

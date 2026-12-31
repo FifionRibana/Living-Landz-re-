@@ -4,7 +4,7 @@ use shared::people::{
     Catalogue, Condition, Hours, Learner, Master, Skill, Stats, Surroundings, Trait,
     forget, kept_alive, knowledge, learn, level, settings, with_basics,
 };
-use shared::protocol::people::{LifeEvent, Memory};
+use shared::protocol::people::{Kin, LifeEvent, Memory};
 use shared::{ActionTypeEnum, ProfessionEnum};
 use serde_json::json;
 use sqlx::postgres::PgRow;
@@ -133,7 +133,7 @@ pub async fn feel(db: &mut PgConnection, ids: &[u64], speed: u64) -> Result<(), 
     Ok(())
 }
 
-fn birth_of(row: &PgRow) -> Stats {
+pub(crate) fn birth_of(row: &PgRow) -> Stats {
     Stats {
         vigor: row.get("vigor"),
         dexterity: row.get("dexterity"),
@@ -307,6 +307,11 @@ pub async fn remember(
         }
         LifeEvent::Crisis(mark) => ("crisis", json!({ "trait": mark.slug() })),
         LifeEvent::Cured(affliction) => ("cured", json!({ "trait": affliction.slug() })),
+        LifeEvent::Birth => ("birth", json!({})),
+        LifeEvent::Grown => ("grown", json!({})),
+        LifeEvent::Couple(name) => ("couple", json!({ "name": name })),
+        LifeEvent::Child(name) => ("child", json!({ "name": name })),
+        LifeEvent::Grief(name) => ("grief", json!({ "name": name })),
     };
     sqlx::query("INSERT INTO units.life_events (unit_id, kind, data) VALUES ($1, $2, $3::jsonb)")
         .bind(unit_id as i64)
@@ -323,33 +328,71 @@ pub async fn load_stories(
     ids: &[u64],
     most: i64,
 ) -> Result<Vec<(u64, Memory)>, sqlx::Error> {
-    let events: Vec<(i64, i64, String, Option<i16>, Option<i32>, Option<f64>, Option<String>)> =
-        sqlx::query_as(
-            "SELECT u.id, extract(epoch FROM e.at)::bigint, e.kind,
-                    (e.data->>'profession_id')::smallint, (e.data->>'item_id')::int,
-                    (e.data->>'quality')::float8, e.data->>'trait'
-             FROM unnest($1::bigint[]) AS u(id) CROSS JOIN LATERAL (
-                 SELECT * FROM units.life_events WHERE unit_id = u.id
-                 ORDER BY at DESC, id DESC LIMIT $2) e",
-        )
-        .bind(ids.iter().map(|&id| id as i64).collect::<Vec<_>>())
-        .bind(most)
-        .fetch_all(db)
-        .await?;
-    let read = |(unit, at, kind, trade, item, quality, mark): (_, _, String, _, _, _, Option<String>)| {
-        let mark = mark.and_then(|slug| Trait::from_slug(&slug));
-        let event = match kind.as_str() {
+    let events = sqlx::query(
+        "SELECT u.id, extract(epoch FROM e.at)::bigint AS at, e.kind,
+                (e.data->>'profession_id')::smallint AS trade, (e.data->>'item_id')::int AS item,
+                (e.data->>'quality')::float8 AS quality, e.data->>'trait' AS mark,
+                e.data->>'name' AS name
+         FROM unnest($1::bigint[]) AS u(id) CROSS JOIN LATERAL (
+             SELECT * FROM units.life_events WHERE unit_id = u.id
+             ORDER BY at DESC, id DESC LIMIT $2) e",
+    )
+    .bind(ids.iter().map(|&id| id as i64).collect::<Vec<_>>())
+    .bind(most)
+    .fetch_all(db)
+    .await?;
+    let read = |row: &PgRow| {
+        let mark = || Trait::from_slug(&row.get::<Option<String>, _>("mark")?);
+        let name = || row.get::<Option<String>, _>("name");
+        let event = match row.get::<&str, _>("kind") {
             "arrival" => LifeEvent::Arrival,
-            "trade" => LifeEvent::Trade(ProfessionEnum::from_id(trade?)?),
-            "masterpiece" => LifeEvent::Masterpiece { item: item?, quality: quality? },
-            "crisis" => LifeEvent::Crisis(mark?),
-            "cured" => LifeEvent::Cured(mark?),
+            "trade" => {
+                LifeEvent::Trade(ProfessionEnum::from_id(row.get::<Option<i16>, _>("trade")?)?)
+            }
+            "masterpiece" => LifeEvent::Masterpiece {
+                item: row.get::<Option<i32>, _>("item")?,
+                quality: row.get::<Option<f64>, _>("quality")?,
+            },
+            "crisis" => LifeEvent::Crisis(mark()?),
+            "cured" => LifeEvent::Cured(mark()?),
+            "birth" => LifeEvent::Birth,
+            "grown" => LifeEvent::Grown,
+            "couple" => LifeEvent::Couple(name()?),
+            "child" => LifeEvent::Child(name()?),
+            "grief" => LifeEvent::Grief(name()?),
             _ => return None,
         };
-        let (unit, at): (i64, i64) = (unit, at);
-        Some((unit as u64, Memory { at: at as u64, event }))
+        let at = row.get::<i64, _>("at") as u64;
+        Some((row.get::<i64, _>("id") as u64, Memory { at, event }))
     };
-    Ok(events.into_iter().filter_map(read).collect())
+    Ok(events.iter().filter_map(read).collect())
+}
+
+/// What someone is born with, and the state they start in.
+pub async fn write_birth(
+    db: &mut PgConnection,
+    unit_id: i64,
+    stats: &Stats,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO units.unit_base_stats
+             (unit_id, vigor, dexterity, perception, mind, will, presence)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)",
+    )
+    .bind(unit_id)
+    .bind(stats.vigor)
+    .bind(stats.dexterity)
+    .bind(stats.perception)
+    .bind(stats.mind)
+    .bind(stats.will)
+    .bind(stats.presence)
+    .execute(&mut *db)
+    .await?;
+    sqlx::query("INSERT INTO units.unit_derived_stats (unit_id) VALUES ($1)")
+        .bind(unit_id)
+        .execute(db)
+        .await?;
+    Ok(())
 }
 
 pub async fn give_traits(
@@ -367,4 +410,60 @@ pub async fn give_traits(
     .execute(db)
     .await?;
     Ok(())
+}
+
+/// The people of a domain and their families: children, partners, parents and grandparents, the
+/// dead too.
+pub async fn load_kin(
+    db: &mut PgConnection,
+    domain: i64,
+    lord: i64,
+) -> Result<Vec<Kin>, sqlx::Error> {
+    let rows = sqlx::query(
+        "WITH here AS (
+             SELECT u.* FROM units.units u WHERE u.id = $2 OR u.id IN (
+                 SELECT unit_id FROM organizations.members WHERE organization_id = $1)),
+         parents AS (SELECT u.* FROM units.units u WHERE u.id IN (
+             SELECT father_id FROM here UNION SELECT mother_id FROM here)),
+         kin AS (
+             SELECT id FROM here UNION SELECT id FROM parents
+             UNION SELECT father_id FROM parents UNION SELECT mother_id FROM parents
+             UNION SELECT partner_id FROM here UNION SELECT partner_id FROM parents
+             UNION SELECT u.id FROM units.units u JOIN here ON here.id IN (u.father_id, u.mother_id))
+         SELECT u.id, u.first_name, u.last_name, u.avatar_url, u.died_at IS NOT NULL AS dead,
+                (extract(epoch FROM coalesce(u.died_at, now()) - u.born_at) / 86400)::float8 AS days,
+                u.father_id, u.mother_id, u.partner_id,
+                s.vigor, s.dexterity, s.perception, s.mind, s.will, s.presence,
+                ARRAY(SELECT t.slug FROM units.unit_traits k JOIN units.traits t ON t.id = k.trait_id
+                      WHERE k.unit_id = u.id AND t.kind = 'trait' ORDER BY t.id) AS traits,
+                ARRAY(SELECT k.inherited_from FROM units.unit_traits k
+                      JOIN units.traits t ON t.id = k.trait_id
+                      WHERE k.unit_id = u.id AND t.kind = 'trait' ORDER BY t.id) AS origins
+         FROM units.units u JOIN units.unit_base_stats s ON s.unit_id = u.id
+         WHERE u.id IN (SELECT id FROM kin) ORDER BY u.born_at, u.id",
+    )
+    .bind(domain)
+    .bind(lord)
+    .fetch_all(db)
+    .await?;
+    let id = |row: &PgRow, which: &str| row.get::<Option<i64>, _>(which).map(|id| id as u64);
+    let read = |row: &PgRow| Kin {
+        id: row.get::<i64, _>("id") as u64,
+        first_name: row.get("first_name"),
+        last_name: row.get("last_name"),
+        avatar_url: row.get("avatar_url"),
+        age: row.get::<f64, _>("days") / settings::DAYS_PER_YEAR,
+        dead: row.get("dead"),
+        father: id(row, "father_id"),
+        mother: id(row, "mother_id"),
+        partner: id(row, "partner_id"),
+        stats: birth_of(row),
+        traits: row
+            .get::<Vec<String>, _>("traits")
+            .iter()
+            .zip(row.get::<Vec<Option<i64>>, _>("origins"))
+            .filter_map(|(slug, from)| Some((Trait::from_slug(slug)?, from.map(|id| id as u64))))
+            .collect(),
+    };
+    Ok(rows.iter().map(read).collect())
 }

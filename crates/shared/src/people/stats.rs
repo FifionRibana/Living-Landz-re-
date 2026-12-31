@@ -63,6 +63,23 @@ impl Stats {
         }
     }
 
+    /// A child falls between the two parents, two points more or less.
+    pub fn inherited(a: &Self, b: &Self, mut random: impl FnMut() -> f64) -> Self {
+        let mut draw = |a: i32, b: i32| {
+            let between = f64::from(a.min(b)) + random() * f64::from((a - b).abs());
+            let beyond = (random() * 2.0 - 1.0) * INHERITED_SPREAD;
+            (between + beyond).round_ties_even().clamp(4.0, 18.0) as i32
+        };
+        Self {
+            vigor: draw(a.vigor, b.vigor),
+            dexterity: draw(a.dexterity, b.dexterity),
+            perception: draw(a.perception, b.perception),
+            mind: draw(a.mind, b.mind),
+            will: draw(a.will, b.will),
+            presence: draw(a.presence, b.presence),
+        }
+    }
+
     pub fn get(&self, stat: Stat) -> i32 {
         match stat {
             Stat::Vigor => self.vigor,

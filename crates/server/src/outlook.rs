@@ -15,7 +15,7 @@ use shared::protocol::people::{
 use shared::{ProfessionEnum, Recipe};
 
 use crate::action_processor::ActionProcessor;
-use crate::database::tables::{Worker, load_stories, load_workers};
+use crate::database::tables::{Worker, load_kin, load_stories, load_workers};
 use crate::networking::server::bridge::BridgeEvent;
 use crate::population::{OpenDomain, open_domain};
 use crate::work::{Post, best_of, failed, speed_of};
@@ -78,6 +78,10 @@ impl ActionProcessor {
             }
             None => None,
         };
+        let families = match led.filter(|_| everyone) {
+            Some((domain, lord)) => load_kin(&mut db, domain, lord).await.map_err(failed)?,
+            None => Vec::new(),
+        };
         drop(db);
         let stores = open.as_ref().map(|open| open.domain.stores.clone());
         if let Some(open) = &mut open {
@@ -103,7 +107,7 @@ impl ActionProcessor {
             open.domain.stores = stores;
             self.domain_state(&open)
         });
-        Ok(PeopleMsg { people, domain })
+        Ok(PeopleMsg { people, domain, families })
     }
 
     fn domain_state(&self, open: &OpenDomain) -> DomainState {

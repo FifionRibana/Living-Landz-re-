@@ -32,6 +32,8 @@ const FRESH: f32 = 20.0;
 pub struct Outlook {
     pub people: HashMap<u64, Arc<State>>,
     pub domain: Option<DomainState>,
+    /// The people of the domain, children too, and their dead.
+    pub families: Vec<Kin>,
     pub forecast: Option<ForecastMsg>,
 }
 
@@ -196,15 +198,20 @@ fn name_of(why: Why, game: &GameDataCache) -> String {
 
 fn happened(memory: &Memory, game: &GameDataCache) -> String {
     let mark = |one: Trait| name_of(Why::Trait(one), game);
-    match memory.event {
+    match &memory.event {
         LifeEvent::Arrival => Key::Arrived.into(),
         LifeEvent::Trade(trade) => Key::TookUp.with(trade.to_name_fr()),
         LifeEvent::Masterpiece { item, quality } => {
-            let item = game.item_name(item, FRENCH);
+            let item = game.item_name(*item, FRENCH);
             format!("{}, {quality:.0}", Key::Masterpiece.with(item))
         }
-        LifeEvent::Crisis(one) => Key::Broke.with(mark(one)),
-        LifeEvent::Cured(one) => Key::Healed.with(mark(one)),
+        LifeEvent::Crisis(one) => Key::Broke.with(mark(*one)),
+        LifeEvent::Cured(one) => Key::Healed.with(mark(*one)),
+        LifeEvent::Birth => Key::BornHere.into(),
+        LifeEvent::Grown => Key::CameOfAge.into(),
+        LifeEvent::Couple(name) => Key::CoupleWith.with(name),
+        LifeEvent::Child(name) => Key::HadAChild.with(name),
+        LifeEvent::Grief(name) => Key::Mourned.with(name),
     }
 }
 
@@ -225,6 +232,7 @@ pub(super) fn receive(
         }
         if msg.domain.is_some() {
             outlook.domain = msg.domain;
+            outlook.families = msg.families;
         }
     }
     for msg in forecasts

@@ -17,6 +17,8 @@ pub struct PeopleMsg {
     pub people: Vec<PersonState>,
     /// With everyone only, and once the player has a domain.
     pub domain: Option<DomainState>,
+    /// With everyone only: the people of the player, children too, and their dead.
+    pub families: Vec<Kin>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -54,15 +56,15 @@ pub struct SkillState {
     pub cap: f32,
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Memory {
     /// Seconds since 1970.
     pub at: u64,
     pub event: LifeEvent,
 }
 
-/// What someone remembers.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+/// What someone remembers. The others are named, for they may be gone.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub enum LifeEvent {
     Arrival,
     Trade(ProfessionEnum),
@@ -71,6 +73,34 @@ pub enum LifeEvent {
     /// An affliction or a virtue.
     Crisis(Trait),
     Cured(Trait),
+    /// In the domain, to parents who live there.
+    Birth,
+    /// They come of age.
+    Grown,
+    Couple(String),
+    /// They have a child.
+    Child(String),
+    /// Someone close died.
+    Grief(String),
+}
+
+/// Someone in a family: alive or dead, child or grown-up.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Kin {
+    pub id: u64,
+    pub first_name: String,
+    pub last_name: String,
+    pub avatar_url: Option<String>,
+    /// Now, or at their death.
+    pub age: f64,
+    pub dead: bool,
+    pub father: Option<u64>,
+    pub mother: Option<u64>,
+    pub partner: Option<u64>,
+    /// At birth.
+    pub stats: Stats,
+    /// Those of birth, and the parent each one comes from.
+    pub traits: Vec<(Trait, Option<u64>)>,
 }
 
 /// What the people of a domain live on.

@@ -6,6 +6,7 @@ use shared::people::{
     soothes,
 };
 use shared::{BuildingTypeEnum, OrganizationType, ProfessionEnum};
+use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
 
 use super::PopulationSystem;
@@ -14,20 +15,29 @@ use crate::database::tables::feel;
 use crate::networking::server::bridge::BridgeEvent;
 
 /// The language of the messages.
-const FRENCH: i16 = 1;
+pub(super) const FRENCH: i16 = 1;
 /// Crises and cures told one by one in a pass.
 const MOST_TOLD: usize = 4;
 
 /// What changed in a pass, for the player.
 #[derive(Default)]
-struct News {
-    warnings: Vec<String>,
+pub(super) struct News {
+    pub warnings: Vec<String>,
     /// Crises and cures.
-    told: Vec<String>,
+    pub told: Vec<String>,
+    /// Couples, births and deaths.
+    pub family: Vec<String>,
     /// Who left, and their name.
-    gone: Vec<(u64, String)>,
+    pub gone: Vec<(u64, String)>,
+    pub dead: Vec<u64>,
+    /// Those who came of age.
+    pub grown: Vec<u64>,
     /// Items used, and how many are left.
-    used: Vec<(i32, i64, i64)>,
+    pub used: Vec<(i32, i64, i64)>,
+    /// The hours lived, the share of their food that people had, and the beds.
+    pub hours: f64,
+    pub ration: f64,
+    pub beds: i32,
 }
 
 fn home(rank: i16, month: u32, buildings: &[(BuildingTypeEnum, i64)]) -> (Home, bool) {
@@ -50,14 +60,28 @@ fn home(rank: i16, month: u32, buildings: &[(BuildingTypeEnum, i64)]) -> (Home, 
 }
 
 impl PopulationSystem {
-    /// Live the whole hours gone by since the last pass.
-    pub(super) async fn live(&self, org_id: u64, lord: u64) -> Result<(), String> {
+    /// Live the whole hours gone by since the last pass. Gives those who came of age.
+    pub(super) async fn live(&self, org_id: u64, lord: u64) -> Result<Vec<u64>, String> {
         let news = self.live_hours(org_id as i64, lord).await;
         let Some(mut news) = news.map_err(|e| format!("Failed to live: {e}"))? else {
-            return Ok(());
+            return Ok(Vec::new());
         };
+        let left: Vec<u64> = news.gone.iter().map(|(id, _)| *id).collect();
+        if !left.is_empty() {
+            // Their work first: it still counts them.
+            self.action_processor.leave_work(&left).await;
+            let ids: Vec<i64> = left.iter().map(|&id| id as i64).collect();
+            sqlx::query("DELETE FROM units.units WHERE id = ANY($1) AND NOT is_lord")
+                .bind(&ids)
+                .execute(&self.db_tables.pool)
+                .await
+                .map_err(|e| format!("Failed to let people go: {e}"))?;
+        }
+        self.generations(org_id as i64, lord, &mut news)
+            .await
+            .map_err(|e| format!("Failed to live as families: {e}"))?;
         let Ok(player_id) = self.get_player_id(lord).await else {
-            return Ok(());
+            return Ok(news.grown);
         };
         for (item_id, count, left) in news.used {
             self.bridge_sender.send(BridgeEvent::SendInventoryUpdate {
@@ -68,16 +92,8 @@ impl PopulationSystem {
                 new_total: left as i32,
             });
         }
-        let gone: Vec<u64> = news.gone.iter().map(|(id, _)| *id).collect();
+        let gone = [left, news.dead].concat();
         if !gone.is_empty() {
-            // Their work first: it still counts them.
-            self.action_processor.leave_work(&gone).await;
-            let ids: Vec<i64> = gone.iter().map(|&id| id as i64).collect();
-            sqlx::query("DELETE FROM units.units WHERE id = ANY($1) AND NOT is_lord")
-                .bind(&ids)
-                .execute(&self.db_tables.pool)
-                .await
-                .map_err(|e| format!("Failed to let people go: {e}"))?;
             self.bridge_sender.send(BridgeEvent::SendUnitsGone { player_id, unit_ids: gone });
         }
         let gone = news.gone.iter().map(|(_, name)| format!("{name} a quitté votre domaine"));
@@ -87,10 +103,10 @@ impl PopulationSystem {
         if more > 0 {
             news.told.push(format!("Et {more} autres crises ou guérisons parmi vos gens"));
         }
-        for reason in gone.chain(news.told).chain(news.warnings) {
+        for reason in gone.chain(news.family).chain(news.told).chain(news.warnings) {
             self.bridge_sender.send(BridgeEvent::SendActionError { player_id, reason });
         }
-        Ok(())
+        Ok(news.grown)
     }
 
     /// Nothing when less than an hour went by.
@@ -116,7 +132,7 @@ impl PopulationSystem {
         let ids: Vec<i64> = people.iter().map(|one| one.0).collect();
         let (notables, anonymous, rank) =
             (lived.notables.clone(), lived.inhabitants, lived.home.rank);
-        let known = notables.iter().filter(|one| !one.lord).count() as i32;
+        let known = notables.iter().filter(|one| !one.lord && !one.child).count() as i32;
         let crowd_before = lived.crowd.unhappy_days;
         lived.live(catalogue, hours, rand::random::<f64>);
 
@@ -138,13 +154,33 @@ impl PopulationSystem {
         .bind(f64::from(hours) / speed)
         .execute(&mut *tx)
         .await?;
-        // Last, for stress depends on happiness.
-        let all: Vec<u64> = ids.iter().map(|&id| id as u64).collect();
+        // The factor of the development mode makes people older too, and mournings shorter.
+        let faster = f64::from(hours) - gone_by / speed;
+        if faster > 0.0 {
+            sqlx::query(
+                "UPDATE units.units SET born_at = born_at - interval '1 hour' * $2,
+                                        died_at = died_at - interval '1 hour' * $2
+                 WHERE id = ANY($1) OR (died_at IS NOT NULL AND id IN (
+                     SELECT partner_id FROM units.units WHERE id = ANY($1)))",
+            )
+            .bind(&ids)
+            .bind(faster)
+            .execute(&mut *tx)
+            .await?;
+        }
+        // Last, for stress depends on happiness. Children have neither work nor crises.
+        let grown = ids.iter().zip(&lived.notables).filter(|(_, one)| !one.child);
+        let all: Vec<u64> = grown.map(|(&id, _)| id as u64).collect();
         feel(&mut tx, &all, self.dev_config.speed_factor()).await?;
-        let staying = ids.iter().zip(&lived.notables).filter(|(_, one)| !one.gone);
+        let staying = ids.iter().zip(&lived.notables).filter(|(_, one)| !one.gone && !one.child);
         let there: Vec<i64> = staying.map(|(&id, _)| id).collect();
         let days = f64::from(hours) / 24.0;
-        let mut news = News::default();
+        let mut news = News {
+            hours: hours.into(),
+            ration: lived.meal.ration,
+            beds: lived.home.beds.iter().map(|bed| bed.0 as i32).sum(),
+            ..Default::default()
+        };
         news.told = self.heal(&mut tx, &there, &lived.home, days).await?;
         news.told.extend(self.break_down(&mut tx, &there).await?);
         tx.commit().await?;
@@ -162,7 +198,7 @@ impl PopulationSystem {
         for (((id, name), before), now) in people.into_iter().zip(&notables).zip(&lived.notables) {
             if now.gone {
                 news.gone.push((id as u64, name));
-            } else if !now.lord && known > settings::LAST_ONES
+            } else if !now.lord && !now.child && known > settings::LAST_ONES
                 && warned(before.unhappy_days, now.unhappy_days)
             {
                 leaving.push((name, missing(&now.satisfaction)));
@@ -232,6 +268,7 @@ pub(crate) async fn open_domain(
 
     let people = sqlx::query(
         "SELECT u.id, u.first_name || ' ' || u.last_name AS name, u.id = $2 AS lord,
+                u.current_cell_q IS NULL AS child, u.father_id, u.mother_id, u.partner_id,
                 u.profession_id = $3 AS settler, d.happiness, d.unhappy_days,
                 ARRAY(SELECT t.slug FROM units.unit_traits k
                       JOIN units.traits t ON t.id = k.trait_id
@@ -248,6 +285,21 @@ pub(crate) async fn open_domain(
     .bind(ProfessionEnum::Settler.to_id())
     .fetch_all(&mut *db)
     .await?;
+    // A couple and its children leave together.
+    let couple = |id: i64| {
+        let row = people.iter().find(|one| one.get::<i64, _>("id") == id)?;
+        let partner = row.get::<Option<i64>, _>("partner_id");
+        let there = partner.filter(|id| people.iter().any(|one| one.get::<i64, _>("id") == *id));
+        Some(there.map_or(id, |partner| partner.min(id)))
+    };
+    let household = |one: &PgRow| {
+        let parent = |which: &str| one.get::<Option<i64>, _>(which).and_then(couple);
+        if one.get("child") {
+            parent("mother_id").or_else(|| parent("father_id")).unwrap_or(0)
+        } else {
+            couple(one.get("id")).unwrap_or(0)
+        }
+    };
     let notables: Vec<Dweller> = people
         .iter()
         .map(|one| Dweller {
@@ -261,6 +313,8 @@ pub(crate) async fn open_domain(
                 .collect(),
             in_company: one.get("in_company"),
             lord: one.get("lord"),
+            child: one.get("child"),
+            household: household(one),
             ..Default::default()
         })
         .collect();

@@ -140,17 +140,20 @@ impl FromIterator<Trait> for Character {
 }
 
 impl Character {
-    /// One or two traits. `random` gives a number from 0 to 1.
-    pub fn at_birth(mut random: impl FnMut() -> f64) -> Vec<Trait> {
-        let mut pick = |from: &[Trait]| from[(random() * from.len() as f64) as usize];
-        let first = pick(&Trait::OF_BIRTH);
-        let mut traits = vec![first];
-        if random() < TWO_TRAITS {
-            let others = Trait::OF_BIRTH.into_iter();
-            let others: Vec<Trait> = others
-                .filter(|one| *one != first && Some(*one) != first.opposite())
-                .collect();
-            traits.push(others[(random() * others.len() as f64) as usize]);
+    /// One or two traits, some of them those that the `parents` were born with. `random` gives a
+    /// number from 0 to 1.
+    pub fn at_birth(parents: &[Trait], mut random: impl FnMut() -> f64) -> Vec<Trait> {
+        let mut traits: Vec<Trait> = Vec::new();
+        let count = if random() < TWO_TRAITS { 2 } else { 1 };
+        for _ in 0..count {
+            let fits = |one: &Trait| {
+                !traits.contains(one) && !traits.iter().any(|had| had.opposite() == Some(*one))
+            };
+            let mut from: Vec<Trait> = parents.iter().copied().filter(fits).collect();
+            if from.is_empty() || random() >= INHERITED_TRAITS {
+                from = Trait::OF_BIRTH.into_iter().filter(fits).collect();
+            }
+            traits.push(from[(random() * from.len() as f64) as usize]);
         }
         traits
     }
@@ -392,6 +395,8 @@ pub struct Causes {
     pub hungry_or_cold: bool,
     pub long_misery: bool,
     pub same_task: bool,
+    /// Someone close died lately.
+    pub grief: bool,
 }
 
 /// The mark that a crisis leaves. Nothing for someone who already has all they can bear.
@@ -415,7 +420,7 @@ pub fn mark_of_crisis(
         if causes.hungry_or_cold {
             possible.push(Trait::Despair);
         }
-        if causes.long_misery {
+        if causes.long_misery || causes.grief {
             possible.push(Trait::Melancholy);
         }
         if causes.same_task {

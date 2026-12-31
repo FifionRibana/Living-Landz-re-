@@ -1,3 +1,4 @@
+use shared::people::notables_of;
 use shared::{BuildingTypeEnum, GameState, ProfessionEnum, SlotConfiguration, SlotPosition, SlotType, TerrainChunkId, grid::GridCell};
 use sqlx::Row;
 use std::sync::Arc;
@@ -11,7 +12,7 @@ use crate::units::{NameGenerator, PortraitGenerator};
 pub struct PopulationSystem {
     pub(super) db_tables: Arc<DatabaseTables>,
     pub(super) bridge_sender: Arc<BridgeSender>,
-    name_generator: Arc<NameGenerator>,
+    pub(super) name_generator: Arc<NameGenerator>,
     pub(super) game_state: Arc<GameState>,
     pub(super) dev_config: Arc<DevConfig>,
     pub(super) action_processor: Arc<ActionProcessor>,
@@ -77,7 +78,7 @@ impl PopulationSystem {
     /// Tick a domain: its people live the hours gone by, and a named one may emerge.
     async fn tick_organization(&self, org_id: u64, leader_unit_id: u64) -> Result<(), String> {
         let before = self.load_population(org_id).await?;
-        self.live(org_id, leader_unit_id).await?;
+        let grown = self.live(org_id, leader_unit_id).await?;
 
         let capacity = self.calculate_housing_capacity(org_id).await?;
         let new_pop = self.load_population(org_id).await?;
@@ -98,10 +99,13 @@ impl PopulationSystem {
             );
         }
 
-        // Named unit emergence check
-        let emergence_threshold = 25 * (named_count as i32 + 1);
+        for id in grown {
+            let unit = self.db_tables.units.load_unit(id).await?;
+            self.welcome(org_id, leader_unit_id, new_pop, named_count, capacity, unit).await;
+        }
 
-        if new_pop >= emergence_threshold {
+        // Someone comes out of the crowd when children did not take every place.
+        if notables_of(new_pop) > named_count as i32 {
             match self.find_cell_with_free_slot(org_id).await {
                 Ok((cell, chunk, building_type)) => {
                     match self
@@ -118,21 +122,15 @@ impl PopulationSystem {
                                 new_pop,
                                 new_named
                             );
-                            self.notify_population_changed(
+                            self.welcome(
                                 org_id,
                                 leader_unit_id,
                                 new_pop,
-                                new_named as i32,
-                                capacity as i32,
-                                Some(unit_data.clone()),
+                                new_named,
+                                capacity,
+                                unit_data,
                             )
                             .await;
-                            if let Ok(player_id) = self.get_player_id(leader_unit_id).await {
-                                self.bridge_sender.send(BridgeEvent::SendDebugUnitSpawned {
-                                    player_id,
-                                    unit_data,
-                                });
-                            }
                         }
                         Err(e) => {
                             tracing::debug!("No emergence for org {}: {}", org_id, e);
@@ -144,6 +142,25 @@ impl PopulationSystem {
         }
 
         Ok(())
+    }
+
+    /// Show the player someone new with a name.
+    async fn welcome(
+        &self,
+        org_id: u64,
+        leader_unit_id: u64,
+        population: i32,
+        named: usize,
+        capacity: u32,
+        unit_data: shared::UnitData,
+    ) {
+        let (named, capacity) = (named as i32, capacity as i32);
+        let shown = Some(unit_data.clone());
+        self.notify_population_changed(org_id, leader_unit_id, population, named, capacity, shown)
+            .await;
+        if let Ok(player_id) = self.get_player_id(leader_unit_id).await {
+            self.bridge_sender.send(BridgeEvent::SendDebugUnitSpawned { player_id, unit_data });
+        }
     }
 
     // ─── Helpers ────────────────────────────────────────────────────────
@@ -227,7 +244,7 @@ impl PopulationSystem {
     }
 
     /// Find a cell in the territory with a building that has a free slot
-    async fn find_cell_with_free_slot(
+    pub(super) async fn find_cell_with_free_slot(
         &self,
         org_id: u64,
     ) -> Result<(GridCell, TerrainChunkId, BuildingTypeEnum), String> {
@@ -327,7 +344,7 @@ impl PopulationSystem {
     }
 
     /// Assign a random free slot to a unit on a cell
-    async fn assign_random_slot(
+    pub(super) async fn assign_random_slot(
         &self,
         unit_id: u64,
         cell: &GridCell,

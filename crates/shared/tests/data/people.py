@@ -74,8 +74,17 @@ for _ in range(200):
         needs_rest=bool(vie.se_repose(resting, fatigue, stress)),
         breaking=vie.craque(who, happiness), virtue=vie.vertu(who)))
 
+families, deaths = [], []
+for _ in range(60):
+    father, mother, draws = vie.naitre(draw), vie.naitre(draw), [r6(draw()) for _ in range(12)]
+    families.append(dict(father=father, mother=mother, draws=draws,
+                         child=vie.heriter(father, mother, iter(draws).__next__)))
+for _ in range(60):
+    age = r6(40 + 60 * draw())
+    deaths.append(dict(age=age, chance=vie.meurt(age)))
+
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "people.json"), "w") as file:
     lines = lambda rows: "[\n" + ",\n".join(json.dumps(row) for row in rows) + "\n]"
     file.write("{" + ",\n".join(f'"{k}": {lines(v)}' for k, v in dict(
         stats=stats, learning=learning, forgetting=forgetting, working=working,
-        moods=moods, tables=tables, conditions=conditions).items()) + "}\n")
+        moods=moods, tables=tables, conditions=conditions, families=families, deaths=deaths).items()) + "}\n")

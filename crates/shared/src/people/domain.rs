@@ -1,7 +1,7 @@
 use super::settings::*;
 use super::{
-    Catalogue, Character, Need, Satisfaction, Stores, Trait, happiness_after, happiness_aimed,
-    leaving, table,
+    Catalogue, Character, Need, Satisfaction, Stores, Trait, children_to_come, happiness_after,
+    happiness_aimed, leaving, table,
 };
 use crate::BuildingTypeEnum;
 
@@ -50,6 +50,10 @@ pub struct Dweller {
     pub in_company: bool,
     /// The lord does not leave, and has a bed whatever happens.
     pub lord: bool,
+    /// Children stay with their parents, and are not counted among the last ones.
+    pub child: bool,
+    /// The same number for a couple and its children, who leave together. 0 for nobody else.
+    pub household: i64,
     pub gone: bool,
 }
 
@@ -165,21 +169,41 @@ impl Domain {
             one.unhappy_days =
                 if one.happiness < MISERABLE { one.unhappy_days + DAY } else { 0.0 };
         };
-        let mut staying = self.notables.iter().filter(|one| !one.gone && !one.lord).count() as i32;
+        let grown = |all: &[Dweller]| {
+            all.iter().filter(|one| !one.gone && !one.lord && !one.child).count() as i32
+        };
         for one in self.notables.iter_mut().filter(|one| !one.gone) {
             let comfort = if one.lord { best } else { lodge(1) };
             feel(one, comfort);
-            if !one.lord && random() < leaving(one.unhappy_days, staying, DAY) {
-                one.gone = true;
-                staying -= 1;
+        }
+        for i in 0..self.notables.len() {
+            let one = &self.notables[i];
+            if one.gone || one.lord || one.child {
+                continue;
+            }
+            let staying = grown(&self.notables);
+            if random() >= leaving(one.unhappy_days, staying, DAY) {
+                continue;
+            }
+            let home = one.household;
+            let mut without = self.notables.clone();
+            without[i].gone = true;
+            for other in without.iter_mut().filter(|other| home != 0 && other.household == home) {
+                other.gone = true;
+            }
+            if grown(&without) >= LAST_ONES {
+                self.notables = without;
             }
         }
+        let staying = self.notables.iter().filter(|one| !one.gone && !one.lord).count() as i32;
         let comfort = if self.inhabitants > 0 { lodge(self.inhabitants) } else { best };
         feel(&mut self.crowd, comfort);
 
         // They come or go by whole persons: a tenth of someone is one chance in ten.
         let settled = self.inhabitants + staying;
-        let room = home.beds.iter().map(|bed| bed.0 as i32).sum::<i32>() - settled;
+        let room = home.beds.iter().map(|bed| bed.0 as i32).sum::<i32>()
+            - settled
+            - children_to_come(settled, staying);
         let moved = if self.crowd.happiness >= CONTENT && room > 0 {
             let full = f64::from(settled) / f64::from(settled + room);
             (GROWTH_PER_DAY * f64::from(settled) * (1.0 - full)).max(1.0) * DAY

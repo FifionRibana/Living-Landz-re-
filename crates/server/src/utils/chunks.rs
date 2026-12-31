@@ -136,7 +136,7 @@ pub async fn fix_chunk_assignments(pool: &PgPool, layout: &HexLayout) {
     }
 
     // units
-    let rows = sqlx::query("SELECT id, current_cell_q, current_cell_r, current_chunk_x, current_chunk_y FROM units.units")
+    let rows = sqlx::query("SELECT id, current_cell_q, current_cell_r, current_chunk_x, current_chunk_y FROM units.units WHERE current_cell_q IS NOT NULL")
         .fetch_all(pool).await.unwrap();
     
     for row in &rows {

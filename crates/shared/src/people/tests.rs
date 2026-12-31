@@ -320,7 +320,8 @@ fn a_content_domain_fills_its_beds_and_no_more() {
     domain.live(&catalogue, 10 * 24, &mut random);
     assert!((12..=22).contains(&domain.inhabitants), "{}", domain.inhabitants);
     domain.live(&catalogue, 60 * 24, &mut random);
-    assert_eq!(domain.inhabitants, 39);
+    // One bed is left for a child: a place for 25 people, half as many again with children.
+    assert_eq!(domain.inhabitants, 38);
 }
 
 #[test]
@@ -347,7 +348,7 @@ fn who(traits: &[Trait]) -> Character {
 #[test]
 fn people_are_born_with_one_or_two_traits_that_go_together() {
     let mut random = lottery();
-    let births: Vec<Vec<Trait>> = (0..4000).map(|_| Character::at_birth(&mut random)).collect();
+    let births: Vec<Vec<Trait>> = (0..4000).map(|_| Character::at_birth(&[], &mut random)).collect();
     let twice = births.iter().filter(|traits| traits.len() == 2).count();
     assert!(births.iter().all(|traits| (1..=2).contains(&traits.len())));
     assert!((1800..2200).contains(&twice), "{twice}");
@@ -482,7 +483,7 @@ fn a_crisis_leaves_a_mark_that_fits_it() {
     let virtues = overworked.iter().filter(|one| !one.is_affliction()).count();
     assert!((370..490).contains(&virtues), "a virtue in about one case out of five: {virtues}");
     assert!(!overworked.contains(&Trait::Despair) && !overworked.contains(&Trait::Melancholy));
-    let all = Causes { hungry_or_cold: true, long_misery: true, same_task: true };
+    let all = Causes { hungry_or_cold: true, long_misery: true, same_task: true, grief: true };
     let marked = marks(nothing, all);
     for one in [Trait::Despair, Trait::Melancholy, Trait::Obsession, Trait::Wrath] {
         assert!(marked.contains(&one));
@@ -602,4 +603,90 @@ fn a_career_takes_the_days_of_the_reference() {
         let days = days_to(&catalogue, &known, smithing, &learner, 18.0, hours, master, levels);
         assert_eq!(days, expected);
     }
+}
+
+#[test]
+fn children_and_deaths_are_those_of_the_reference() {
+    let expected = expected();
+    for case in list(&expected, "families") {
+        let mut draws = list(case, "draws").map(number);
+        let (father, mother) = (stats(&case["father"]), stats(&case["mother"]));
+        let child = Stats::inherited(&father, &mother, || draws.next().unwrap());
+        assert_eq!(child, stats(&case["child"]));
+    }
+    for case in list(&expected, "deaths") {
+        same(dying(number(&case["age"])), number(&case["chance"]));
+    }
+}
+
+#[test]
+fn half_of_the_traits_of_a_child_come_from_the_parents() {
+    let mut random = lottery();
+    let parents = [Trait::Sober, Trait::Hardy, Trait::Frail];
+    let births: Vec<Vec<Trait>> =
+        (0..4000).map(|_| Character::at_birth(&parents, &mut random)).collect();
+    let drawn = births.iter().map(Vec::len).sum::<usize>() as f64;
+    let theirs = births.iter().flatten().filter(|one| parents.contains(one)).count() as f64;
+    // One in two, and those that the lottery gives: 3 in 14 of the other half.
+    assert!((0.58..0.63).contains(&(theirs / drawn)), "{}", theirs / drawn);
+    let both = |a, b| births.iter().any(|one| one.contains(&a) && one.contains(&b));
+    assert!(!both(Trait::Hardy, Trait::Frail) && !both(Trait::Sober, Trait::Glutton));
+}
+
+#[test]
+fn couples_and_children_wait_for_the_right_moment() {
+    let man = Relative { id: 1, age: 30.0, man: true, happiness: 60.0, ..Default::default() };
+    let woman = Relative { id: 2, age: 26.0, man: false, ..man.clone() };
+    assert!(man.suits(&woman) && woman.suits(&man));
+    let but = |change: fn(&mut Relative)| {
+        let mut other = woman.clone();
+        change(&mut other);
+        man.suits(&other)
+    };
+    assert!(!but(|one| one.age = 19.0));
+    assert!(!but(|one| one.age = 41.0));
+    assert!(!but(|one| one.happiness = 49.0));
+    assert!(!but(|one| one.lord = true));
+    assert!(!but(|one| one.man = true));
+    assert!(!but(|one| one.partner = Some(9)));
+    assert!(!but(|one| one.father = Some(1)));
+    assert!(!but(|one| (one.partner, one.widowed) = (Some(9), Some(1.0))));
+    assert!(but(|one| (one.partner, one.widowed) = (Some(9), Some(2.0))));
+    let [brother, sister] = [&man, &woman].map(|one| Relative { mother: Some(7), ..one.clone() });
+    assert!(!brother.suits(&sister));
+
+    let mother = Relative { partner: Some(1), ..woman.clone() };
+    assert!(mother.may_bear(&man, &[2.0, 5.0], 0.5));
+    assert!(!mother.may_bear(&man, &[1.0], 1.0));
+    assert!(!mother.may_bear(&man, &[3.0, 6.0, 9.0], 1.0));
+    assert!(!mother.may_bear(&man, &[], 0.4));
+    assert!(!woman.may_bear(&man, &[], 1.0));
+
+    // Four places, six people with a name at most.
+    assert!(room_for_a_child(100, 5, 101) && !room_for_a_child(100, 6, 101));
+    assert!(!room_for_a_child(100, 0, 100));
+    assert!(worth_a_warning(49.9, 50.0) && !worth_a_warning(50.0, 57.9));
+}
+
+#[test]
+fn a_family_leaves_together_and_never_among_the_last_ones() {
+    let mut domain = hamlet(&[]);
+    let unhappy = Dweller { unhappy_days: 60.0, ..Default::default() };
+    let of = |household, child| Dweller { household, child, ..unhappy.clone() };
+    domain.notables = vec![unhappy.clone(); 5];
+    domain.notables.extend([of(8, false), of(8, false), of(8, true)]);
+    // Only the last grown-up is unlucky.
+    let mut turn = 0;
+    domain.live(&catalogue(), 1, || {
+        turn += 1;
+        if turn == 7 { 0.0 } else { 1.0 }
+    });
+    assert!(domain.notables[..5].iter().all(|one| !one.gone));
+    assert!(domain.notables[5..].iter().all(|one| one.gone));
+
+    domain.notables[0].gone = true;
+    domain.notables[5..].iter_mut().for_each(|one| one.gone = false);
+    domain.live(&catalogue(), 24, || 0.0);
+    let there = domain.notables.iter().filter(|one| !one.gone && !one.child).count();
+    assert!(there as i32 >= settings::LAST_ONES, "{there}");
 }

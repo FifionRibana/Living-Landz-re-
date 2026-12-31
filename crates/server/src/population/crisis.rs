@@ -27,8 +27,11 @@ impl PopulationSystem {
         ids: &[i64],
     ) -> Result<Vec<String>, sqlx::Error> {
         let catalogue = &self.game_state.people;
+        let speed = self.dev_config.speed_factor() as f64;
         let rows = sqlx::query(
             "SELECT d.unit_id, d.crisis_days, d.unhappy_days,
+                    EXISTS (SELECT FROM units.life_events e WHERE e.unit_id = d.unit_id
+                            AND e.kind = 'grief' AND e.at > now() - interval '1 day' * $3) AS grief,
                     (extract(epoch FROM now() - d.task_since) / 86400)::float8 AS task_days,
                     EXISTS (SELECT FROM units.unit_needs k JOIN units.needs n ON n.id = k.need_id
                             WHERE k.unit_id = d.unit_id AND n.slug IN ('food', 'warmth')
@@ -37,6 +40,7 @@ impl PopulationSystem {
         )
         .bind(ids)
         .bind(settings::HUNGRY)
+        .bind(settings::GRIEF_DAYS / speed)
         .fetch_all(&mut *db)
         .await?;
         if rows.is_empty() {
@@ -48,7 +52,6 @@ impl PopulationSystem {
             .await?;
         let who: Vec<u64> = rows.iter().map(|row| row.get::<i64, _>("unit_id") as u64).collect();
         let people = load_workers(db, catalogue, &who).await?;
-        let speed = self.dev_config.speed_factor() as f64;
 
         let mut news = Vec::new();
         for row in &rows {
@@ -63,6 +66,7 @@ impl PopulationSystem {
                 hungry_or_cold: row.get("hungry_or_cold"),
                 long_misery: row.get::<f64, _>("unhappy_days") >= settings::LEAVE_AFTER_DAYS,
                 same_task: task_days.is_some_and(|days| days * speed >= settings::SAME_TASK_DAYS),
+                grief: row.get("grief"),
             };
             let character = one.around.character;
             let Some(mark) = mark_of_crisis(&stats, character, causes, rand::random::<f64>) else {
