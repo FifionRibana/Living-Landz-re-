@@ -1077,6 +1077,14 @@ impl Writer<'_> {
                     self.facts.push((text::stat(stat).1.into(), words, None));
                 }
                 self.fact(Key::Mind, Key::GainsAPoint.with(WISE_AGE));
+                let ages = |(from, to): (f64, f64)| {
+                    Key::BetweenAges.with(from).replacen("{}", &to.to_string(), 1)
+                };
+                self.fact(Key::ComesOfAge, Key::AtAge.with(ADULT_AGE));
+                self.fact(Key::FormsACouple, ages(COUPLE_AGES));
+                self.fact(Key::MotherOf, ages(MOTHER_AGES));
+                self.fact(Key::ChildrenOfACouple, Key::AtMost.with(MOST_CHILDREN));
+                self.fact(Key::NaturalDeath, Key::FromAge.with(DEATH_FROM));
             }
             Topic::Quality => {
                 const ABOVE: f64 = 5.0;

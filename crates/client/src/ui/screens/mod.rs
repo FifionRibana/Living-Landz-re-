@@ -24,6 +24,7 @@ pub mod clock;
 pub mod domain;
 pub mod events;
 pub mod facts;
+pub mod families;
 pub mod frame;
 pub mod header;
 pub mod map;
@@ -121,6 +122,8 @@ pub struct Nav {
     tabs: HashMap<Group, usize>,
     /// The page of the encyclopedia; the first one of the category until it is chosen.
     pub entry: Option<Subject>,
+    /// Whose family is shown, when it is not the one chosen.
+    kin: Option<u64>,
     /// What is looked for in the encyclopedia.
     pub search: String,
     /// Where the player was before each page they opened, to go back there.
@@ -239,6 +242,8 @@ pub enum Go {
     /// Choose someone; with Ctrl or Shift, along with the others.
     Person(u64),
     Detail(u64),
+    /// Whose family is shown: maybe a child, or a dead person.
+    Kin(u64),
     /// Choose these people, and them only.
     Crew(Vec<u64>),
     /// Where to build a home.
@@ -358,7 +363,9 @@ fn follow_clicks(
             Go::Sort => nav.by_free = !nav.by_free,
             Go::Move => nav.moving = !nav.moving,
             Go::Everyone => open(&mut nav, GameView::People),
+            Go::Kin(id) => nav.kin = Some(*id),
             Go::Person(id) => {
+                nav.kin = None;
                 if keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]) {
                     chosen.toggle(*id);
                 } else if keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) {
@@ -368,6 +375,7 @@ fn follow_clicks(
                 }
             }
             Go::Detail(id) => {
+                nav.kin = None;
                 chosen.select(*id);
                 open(&mut nav, GameView::People);
             }

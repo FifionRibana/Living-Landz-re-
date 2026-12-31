@@ -8,6 +8,7 @@ use shared::protocol::people::{NeedState, WorkOrder};
 use shared::{EquipmentSlotEnum, ProfessionEnum, trainable_professions};
 
 use super::facts::{Facts, Person, now};
+use super::families::{Tree, tree};
 use super::frame::*;
 use super::orders::Order;
 use super::outlook::{State as How, Told, figure, pieces, value};
@@ -68,6 +69,7 @@ pub struct People {
     pub needs: Option<Vec<NeedLine>>,
     pub trades: Vec<TradeLine>,
     pub lesson: Option<LessonView>,
+    pub tree: Option<Tree>,
 }
 
 /// The wheel and the skill chosen on it.
@@ -190,6 +192,10 @@ pub(super) fn update(
                 .map(|(i, trade)| trade_line(&facts, &people, person, trade, i < open))
                 .collect(),
             lesson: person.and_then(|person| lesson_of(&facts, person, nav.at(Group::Trade))),
+            tree: nav
+                .kin
+                .or(person.map(|person| person.id))
+                .and_then(|id| tree(&facts, id)),
             tab: nav.at(Group::People),
             detail: nav.at(Group::Detail),
             filter: nav.at(Group::Filter),
@@ -231,6 +237,7 @@ pub fn subject(nav: &Nav, facts: &Facts, person: &Person) -> Option<Subject> {
             .map(Subject::Skill)
         }
         (2, _) => Some(Subject::Topic(Topic::Happiness)),
+        (3, _) => Some(Subject::Topic(Topic::Ageing)),
         (TRAINING, _) => {
             let trades = trades(person.job).0;
             let at = nav.at(Group::Trade).min(trades.len() - 1);
@@ -522,12 +529,33 @@ impl Region for People {
             }
             3 => {
                 columns(p).with_children(|p| {
-                    main(p).with_children(|p| {
-                        tabs_of(p);
-                        note(p, &theme, Key::FamiliesLater);
+                    p.spawn(Node {
+                        width: px(212),
+                        flex_shrink: 0.0,
+                        ..column(8.0)
+                    })
+                    .with_children(|p| {
+                        p.spawn(Node {
+                            width: px(310),
+                            ..default()
+                        })
+                        .with_children(tabs_of);
+                        self.names(p, kit, &theme);
                     });
-                    block(p, 360.0).with_children(|p| {
-                        self.who(p, kit, &theme);
+                    main(p)
+                        .insert(Node {
+                            flex_grow: 1.0,
+                            align_items: AlignItems::Center,
+                            justify_content: JustifyContent::Center,
+                            ..column(12.0)
+                        })
+                        .with_children(|p| match &self.tree {
+                            Some(tree) => tree.draw(p, kit, &theme),
+                            None => note(p, &theme, Key::NotYetKnown),
+                        });
+                    block(p, 350.0).with_children(|p| match &self.tree {
+                        Some(tree) => tree.detail(p, kit, &theme),
+                        None => self.who(p, kit, &theme),
                     });
                 });
             }

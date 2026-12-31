@@ -7,7 +7,7 @@ use shared::people::{
     Catalogue, Cause, Explained, Good, Link, Need, NeedRule, Skill, Stat, Stats, Trade, Trait,
     TraitRule, Why, cap,
 };
-use shared::protocol::people::{LifeEvent, Memory, PersonState, SkillState};
+use shared::protocol::people::{Kin, LifeEvent, Memory, PersonState, SkillState};
 use shared::protocol::{
     ConstructionCostNet, GameDataPayload, HarvestYieldNet, ItemDefinitionNet, RecipeIngredientNet,
     RecipeNet, TranslationEntry,
@@ -15,6 +15,7 @@ use shared::protocol::{
 
 use super::screens::clock;
 use super::screens::facts::Person;
+use super::screens::families::{Tree, grow};
 use super::screens::orders::Order;
 use super::screens::outlook::{State, Told, pieces};
 use super::screens::pages::Subject;
@@ -540,4 +541,48 @@ pub fn plan(people: &[Person]) -> (Page, Offer, Plan) {
         together: Some(("1 h".into(), Some(64), 0)),
     };
     (Page::Work(order), offer, plan)
+}
+
+/// The family of the third person of the sample, dead and children included.
+pub fn family(game: &GameDataCache, people: &[Person]) -> Option<Tree> {
+    let kin = |id: u64, name: &str, age: f64, parents: Option<(u64, u64)>, partner| Kin {
+        id,
+        first_name: name.into(),
+        last_name: String::new(),
+        avatar_url: None,
+        age,
+        dead: false,
+        father: parents.map(|two| two.0),
+        mother: parents.map(|two| two.1),
+        partner,
+        stats: Stats { vigor: 8 + (id % 7) as i32, presence: 16, ..Stats::all(12) },
+        traits: vec![],
+    };
+    let named = |id: usize, age, parents, partner| {
+        kin(id as u64, &people[id].first_name, age, parents, partner)
+    };
+    let families = [
+        Kin { dead: true, ..kin(20, "Harald", 71.0, None, Some(21)) },
+        kin(21, "Sigrid", 68.0, None, Some(20)),
+        named(1, 45.0, Some((20, 21)), None),
+        Kin {
+            traits: vec![(Trait::CarryingVoice, Some(20)), (Trait::Patient, None)],
+            ..named(2, 41.0, Some((20, 21)), Some(3))
+        },
+        named(3, 39.0, Some((22, 23)), Some(2)),
+        kin(22, "Gautier", 66.0, None, Some(23)),
+        kin(23, "Sibylle", 62.0, None, Some(22)),
+        named(4, 20.0, Some((2, 3)), None),
+        kin(24, "Perrin", 17.0, Some((2, 3)), None),
+        kin(25, "Blanche", 4.0, Some((2, 3)), None),
+    ];
+    let trait_name = |one: Trait| {
+        let id = game.people.trait_rule(one).map(|rule| rule.id);
+        id.and_then(|id| game.name("trait", id.into(), 1)).unwrap_or_default()
+    };
+    grow(&families, 2, trait_name, |kin| {
+        let person = people.iter().find(|one| one.id == kin.id);
+        let face = person.unwrap_or(&people[(kin.id % 5) as usize]).face.clone();
+        (face, person.map(|one| one.job_name().to_owned()))
+    })
 }

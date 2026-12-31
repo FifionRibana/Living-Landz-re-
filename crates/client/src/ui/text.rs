@@ -274,7 +274,6 @@ texts! {
     CoupleWith => "En couple avec {}",
     HadAChild => "Un enfant : {}",
     Mourned => "Deuil : {}",
-    FamiliesLater => "Ici viendra l'arbre des familles : parents, maîtres et traits.",
     // Families
     AChild => "Enfant",
     DiedAt => "† à {} ans",

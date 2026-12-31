@@ -139,11 +139,12 @@ impl Facts<'_> {
     fn face(&self, unit: &UnitData) -> Handle<Image> {
         unit.parse_portrait_layers()
             .and_then(|layers| self.portraits.0.get(&layers).cloned())
-            .unwrap_or_else(|| {
-                let path = unit.avatar_url.as_deref();
-                self.assets
-                    .load(path.unwrap_or("ui/icons/unit_placeholder.png").to_owned())
-            })
+            .unwrap_or_else(|| self.portrait(unit.avatar_url.as_deref()))
+    }
+
+    pub fn portrait(&self, path: Option<&str>) -> Handle<Image> {
+        self.assets
+            .load(path.unwrap_or("ui/icons/unit_placeholder.png").to_owned())
     }
 
     /// Everything of ours that is waiting or under way, the first to end first.

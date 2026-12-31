@@ -630,6 +630,7 @@ fn people(p: &mut ChildSpawnerCommands, kit: &mut Kit, tab: usize, detail: usize
         needs: Some(sample::needs()),
         trades: sample::trade_lines(&game, &everyone[chosen]),
         lesson: Some(sample::lesson()),
+        tree: sample::family(&game, &everyone),
         people: everyone,
         chosen,
         worn: vec![
