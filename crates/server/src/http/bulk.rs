@@ -11,8 +11,10 @@ use shared::TerrainChunkId;
 use shared::grid::GridConfig;
 use shared::protocol::{TerritoryContourChunkData, ColorData};
 use shared::GameState;
+use shared::farming::{Countryside, Field};
 
 use crate::database::client::DatabaseTables;
+use crate::database::tables::load_fields;
 use crate::road::{RoadConfig, compute_intersections, generate_road_sdf, streets_around};
 use crate::world::resources::WorldGlobalState;
 
@@ -83,7 +85,8 @@ pub async fn terrain_chunks(
             let road_sdf = load_road_sdf(&db, &cid).await;
             let contours = load_territory_contours(&db, &cid).await;
             let streets = load_streets(&db, &cid).await;
-            (cid, terrain_result, cell_data, building_data, unit_data, road_sdf, contours, streets)
+            let fields = load_chunk_fields(&db, cid).await;
+            (cid, terrain_result, cell_data, building_data, unit_data, road_sdf, contours, streets, fields)
         });
     }
 
@@ -93,20 +96,21 @@ pub async fn terrain_chunks(
     let mut chunks_data: Vec<(TerrainChunkId, Vec<u8>)> = Vec::with_capacity(total);
     let mut to_generate: Vec<TerrainChunkId> = Vec::new();
 
-    for (cid, mut terrain_result, cell_data, building_data, unit_data, road_sdf, contours, streets) in loaded {
+    for (cid, mut terrain_result, cell_data, building_data, unit_data, road_sdf, contours, streets, fields) in loaded {
         // Chunks saved before the lakes had their own distance.
         if let Ok((Some(terrain_data), _)) = &mut terrain_result
             && terrain_data.sdf_data.len() == 1
         {
             terrain_data.sdf_data = world_global_state.chunk_shores(&cid);
         }
+        let country = Countryside { mean: world_global_state.chunk_mean(&cid), fields };
         match terrain_result {
             Ok((Some(terrain_data), Some(biome_data))) => {
-                let compressed = encode_terrain_chunk(&terrain_data, &biome_data, &cell_data, &building_data, &unit_data, &road_sdf, &contours, &streets);
+                let compressed = encode_terrain_chunk(&terrain_data, &biome_data, &cell_data, &building_data, &unit_data, &road_sdf, &contours, &streets, &country);
                 chunks_data.push((cid, compressed));
             }
             Ok((Some(terrain_data), None)) => {
-                let compressed = encode_terrain_chunk(&terrain_data, &[], &cell_data, &building_data, &unit_data, &road_sdf, &contours, &streets);
+                let compressed = encode_terrain_chunk(&terrain_data, &[], &cell_data, &building_data, &unit_data, &road_sdf, &contours, &streets, &country);
                 chunks_data.push((cid, compressed));
             }
             Ok((None, _)) => {
@@ -126,7 +130,9 @@ pub async fn terrain_chunks(
         let road_sdf = load_road_sdf(db_tables, chunk_id).await;
         let contours = load_territory_contours(db_tables, chunk_id).await;
         let streets = load_streets(db_tables, chunk_id).await;
-        let compressed = encode_terrain_chunk(&terrain_data, &[], &cell_data, &building_data, &unit_data, &road_sdf, &contours, &streets);
+        let country =
+            Countryside { mean: world_global_state.chunk_mean(chunk_id), fields: load_chunk_fields(db_tables, *chunk_id).await };
+        let compressed = encode_terrain_chunk(&terrain_data, &[], &cell_data, &building_data, &unit_data, &road_sdf, &contours, &streets, &country);
         chunks_data.push((*chunk_id, compressed));
     }
 
@@ -164,8 +170,9 @@ fn encode_terrain_chunk(
     road_sdf: &Option<shared::RoadChunkSdfData>,
     contours: &Vec<TerritoryContourChunkData>,
     streets: &Vec<shared::StreetData>,
+    country: &Countryside,
 ) -> Vec<u8> {
-    let payload = (terrain_data, biome_data, cell_data, building_data, unit_data, road_sdf, contours, streets);
+    let payload = (terrain_data, biome_data, cell_data, building_data, unit_data, road_sdf, contours, streets, country);
     let raw = bincode::encode_to_vec(&payload, bincode::config::standard())
         .expect("Failed to encode terrain chunk payload");
     shared::protocol::bulk_compress::compress(&raw)
@@ -193,6 +200,14 @@ async fn load_streets(db_tables: &DatabaseTables, chunk_id: &TerrainChunkId) -> 
             Vec::new()
         }
     }
+}
+
+async fn load_chunk_fields(db_tables: &DatabaseTables, chunk_id: TerrainChunkId) -> Vec<Field> {
+    let read = async { load_fields(&mut *db_tables.pool.acquire().await?, chunk_id).await };
+    read.await.unwrap_or_else(|e| {
+        tracing::error!("Failed to load the fields of chunk ({},{}): {}", chunk_id.x, chunk_id.y, e);
+        Vec::new()
+    })
 }
 
 async fn load_territory_contours(

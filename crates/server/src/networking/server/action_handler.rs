@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::action_processor::ActionProcessor;
 use crate::database::client::DatabaseTables;
-use crate::database::tables::{BuildingsTable, Place, stock};
+use crate::database::tables::{BuildingsTable, IS_FIELD, Place, is_field, stock};
 use crate::dev::DevConfig;
 use crate::units::PortraitGenerator;
 use crate::work::{Order, Post};
@@ -144,6 +144,9 @@ pub fn start_action_rpc_handler(
                     action_processor
                         .order_work(post, Order::Train(target_profession), vec![unit_id], manner)
                         .await;
+                }
+                ActionRequest::PaintFields { player_id, asked } => {
+                    action_processor.paint_fields(player_id, asked).await;
                 }
                 ActionRequest::SetUpkeep { player_id, rule } => {
                     action_processor.set_upkeep(player_id, rule).await;
@@ -315,7 +318,7 @@ pub fn start_action_rpc_handler(
                     action_processor.finish_now(player_id, action_id).await;
                 }
                 ActionRequest::LiquidateOrganization { player_id } => {
-                    handle_liquidate_organization(player_id, &bridge_sender, &db_tables).await;
+                    handle_liquidate_organization(player_id, &bridge_sender, &db_tables, &action_processor).await;
                 }
             }
         }
@@ -652,6 +655,9 @@ async fn can_build_on(
     .map_err(|e| format!("Erreur DB: {e}"))?;
     if elsewhere {
         return Err("Cette terre appartient à un autre domaine".to_string());
+    }
+    if is_field(&db_tables.pool, cell).await.map_err(|e| format!("Erreur DB: {e}"))? {
+        return Err(IS_FIELD.to_string());
     }
     let standing = db_tables.buildings.load_on(&cell).await?;
     standing.map_or(Ok(()), |building| can_grow(&building, kind).map(|_| ()))
@@ -1286,6 +1292,9 @@ async fn can_found_hamlet(
     if db_tables.buildings.is_built_on(cell).await? {
         return Err("Il y a déjà un bâtiment sur cette case".to_string());
     }
+    if is_field(&db_tables.pool, cell).await.map_err(|e| format!("Erreur DB: {e}"))? {
+        return Err(IS_FIELD.to_string());
+    }
     match led {
         Some(id) => Err(format!("Vous avez déjà une organisation (ID: {id})")),
         None => Ok(()),
@@ -1919,6 +1928,7 @@ async fn handle_liquidate_organization(
     player_id: u64,
     bridge_sender: &BridgeSender,
     db_tables: &DatabaseTables,
+    action_processor: &ActionProcessor,
 ) {
     let lord = match db_tables.units.load_lord_for_player(player_id).await {
         Ok(Some(lord)) => lord,
@@ -1966,7 +1976,8 @@ async fn handle_liquidate_organization(
     })
     .collect();
 
-    // Order matters: delete buildings first (needs territory_cells), then clean up
+    // Order matters: the fields know their farms and the buildings their territory
+    action_processor.leave_fields(org_id).await;
 
     // 1. Delete player-built buildings in territory. The first camp too: domains
     // founded before the zones were computed may have it outside their land.

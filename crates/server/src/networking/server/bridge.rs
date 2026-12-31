@@ -5,7 +5,7 @@ use shared::{
     TerrainChunkId,
 };
 use shared::protocol::InventoryItemData;
-use shared::protocol::messages::EquipItemMsg;
+use shared::protocol::messages::{EquipItemMsg, PaintFieldsMsg};
 use shared::protocol::people::{ForecastMsg, PeopleMsg, RequestForecastMsg};
 
 // ─── tokio → Bevy events (existing + new) ───────────────────────────
@@ -125,6 +125,9 @@ pub enum BridgeEvent {
     BroadcastBuilding {
         cell: GridCell,
         building: Option<shared::BuildingData>,
+    },
+    BroadcastFields {
+        fields: Vec<shared::farming::Field>,
     },
     BroadcastStreetsUpdate {
         chunk_id: TerrainChunkId,
@@ -343,6 +346,10 @@ pub enum ActionRequest {
     },
     DebugSpeed {
         factor: u64,
+    },
+    PaintFields {
+        player_id: u64,
+        asked: PaintFieldsMsg,
     },
     SetUpkeep {
         player_id: u64,

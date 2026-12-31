@@ -109,6 +109,7 @@ pub fn build_game_data_payload(game_state: &GameState, dev_config: &DevConfig) -
         harvest_yields,
         tree_species: game_state.tree_species.clone(),
         people: game_state.people.clone(),
+        farming: game_state.farming.clone(),
         translations,
         dev_mode: dev_config.dev_mode,
         speed_factor: dev_config.speed_factor(),

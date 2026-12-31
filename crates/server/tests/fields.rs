@@ -3,10 +3,10 @@
 mod common;
 
 use common::on_new_database;
-use server::database::tables::{hold_field, load_fields, save_field};
+use server::database::tables::{BuildingsTable, hold_field, load_fields, save_field};
 use shared::farming::{Climate, Field, FieldState, ORDINARY_WATER, Plant};
 use shared::grid::GridCell;
-use shared::{GameState, TerrainChunkId};
+use shared::{BuildingBaseData, BuildingData, BuildingTypeEnum, GameState, TerrainChunkId};
 
 /// Written as game-seed does.
 const CROPS: &str = r#"
@@ -69,6 +69,43 @@ async fn a_field_is_read_as_it_was_written_and_grows() {
         for wrong in [Field { row_angle: 180, ..rest.clone() }, Field { crop: Some(7), ..rest }] {
             assert!(save_field(&mut db, &wrong).await.is_err());
         }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_cell_carries_a_field_or_a_building() {
+    on_new_database("land", TYPES, |pool| async move {
+        sqlx::raw_sql(CROPS).execute(&pool).await.unwrap();
+        // The types and the categories come from game-seed.
+        sqlx::raw_sql("ALTER TABLE buildings.buildings_base DROP CONSTRAINT IF EXISTS buildings_base_category_id_fkey,
+            DROP CONSTRAINT IF EXISTS buildings_base_building_type_id_fkey").execute(&pool).await.unwrap();
+        let mut db = pool.acquire().await.unwrap();
+        let mut wheat = field(4, Some(1));
+        save_field(&mut db, &wheat).await.unwrap();
+        let farm = BuildingData {
+            base_data: BuildingBaseData {
+                id: 12,
+                category: BuildingTypeEnum::Ferme.category(),
+                building_type_id: BuildingTypeEnum::Ferme.to_id(),
+                chunk: wheat.chunk,
+                cell: wheat.cell,
+                place: None,
+                tiers: [None; 3],
+                worked: false,
+                created_at: 0,
+                quality: 50.0,
+                condition: 100.0,
+                lost: 0,
+            },
+        };
+        let refused = BuildingsTable::insert(&mut db, &farm, true).await.unwrap_err();
+        assert!(refused.contains("champ"), "{refused}");
+        // Given back to the grass, it keeps its soil and lets anything be built.
+        wheat.leave();
+        save_field(&mut db, &wheat).await.unwrap();
+        BuildingsTable::insert(&mut db, &farm, true).await.unwrap();
+        assert_eq!(hold_field(&mut db, wheat.cell).await.unwrap().unwrap().fertility, 70.1);
     })
     .await;
 }

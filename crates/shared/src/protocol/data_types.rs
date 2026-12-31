@@ -77,6 +77,8 @@ pub struct GameDataPayload {
     pub tree_species: Vec<crate::TreeSpecies>,
     /// Skills, trades, needs and traits.
     pub people: crate::people::Catalogue,
+    /// What can be grown.
+    pub farming: crate::farming::Farming,
     pub translations: Vec<TranslationEntry>,
     pub dev_mode: bool,
     /// How many times faster the actions run.

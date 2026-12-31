@@ -20,7 +20,7 @@ use shared::protocol::{
         OrganizationAtCellMsg, PlayerOrganizationDataMsg, PopulationChangedMsg,
         RequestInventoryMsg,
         RequestOrganizationAtCellMsg,
-        RoadChunkSdfUpdateMsg, BuildingUpdateMsg, StreetsUpdateMsg,
+        RoadChunkSdfUpdateMsg, BuildingUpdateMsg, StreetsUpdateMsg, FieldsUpdateMsg, PaintFieldsMsg,
         TerritoryBorderCellsMsg, TerritoryBorderSdfUpdateMsg,
         TerritoryContourUpdateMsg, UnitPositionUpdatedMsg, UnitProfessionChangedMsg,
         UnitSlotUpdatedMsg, UnitWorkStatusUpdateMsg,
@@ -116,6 +116,7 @@ impl Plugin for NetworkGamePlugin {
                     receive_stop_work_messages,
                     receive_equip_item_messages,
                     receive_set_upkeep_messages,
+                    receive_paint_fields_messages,
                 ),
             );
     }
@@ -540,6 +541,14 @@ pub fn poll_bridge_events(
                 let msg = BuildingUpdateMsg { cell, building };
                 if let Err(e) = msg_sender.send::<_, ReliableGameChannel>(&msg, srv, &NetworkTarget::All) {
                     tracing::error!("Failed to broadcast BuildingUpdateMsg: {:?}", e);
+                }
+            }
+
+            BridgeEvent::BroadcastFields { fields } => {
+                let Some(srv) = srv else { continue; };
+                let msg = FieldsUpdateMsg(fields);
+                if let Err(e) = msg_sender.send::<_, ReliableGameChannel>(&msg, srv, &NetworkTarget::All) {
+                    tracing::error!("Failed to broadcast FieldsUpdateMsg: {:?}", e);
                 }
             }
 
@@ -1285,6 +1294,18 @@ fn receive_equip_item_messages(
         let player_id = remote_id.0.to_bits();
         for asked in receiver.receive() {
             bridge.send_action(super::bridge::ActionRequest::EquipItem { player_id, asked });
+        }
+    }
+}
+
+fn receive_paint_fields_messages(
+    mut receivers: Query<(&mut MessageReceiver<PaintFieldsMsg>, &RemoteId)>,
+    bridge: Res<NetworkBridge>,
+) {
+    for (mut receiver, remote_id) in receivers.iter_mut() {
+        let player_id = remote_id.0.to_bits();
+        for asked in receiver.receive() {
+            bridge.send_action(super::bridge::ActionRequest::PaintFields { player_id, asked });
         }
     }
 }

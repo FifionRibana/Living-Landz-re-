@@ -257,6 +257,17 @@ pub struct StreetsUpdateMsg {
     pub streets: Vec<StreetData>,
 }
 
+/// Fields that changed, those given back to the grass included. Sent to everyone.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct FieldsUpdateMsg(pub Vec<crate::farming::Field>);
+
+/// Cells painted in one gesture, to grow a plant there or to give them back to the grass.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct PaintFieldsMsg {
+    pub plant: Option<i16>,
+    pub cells: Vec<GridCell>,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct TerritoryContourUpdateMsg {
     pub chunk_id: TerrainChunkId,

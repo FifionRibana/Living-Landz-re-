@@ -11,8 +11,9 @@ use shared::{
     grid::GridCell,
 };
 use sqlx::postgres::PgRow;
-use sqlx::{FromRow, PgConnection, PgPool, Row};
+use sqlx::{Connection, FromRow, PgConnection, PgPool, Row};
 
+use super::{IS_FIELD, hold_land, is_field};
 use crate::world::placement::is_near;
 
 /// A building and its place, before its sizes.
@@ -80,9 +81,15 @@ impl BuildingsTable {
         .map_err(|e| format!("Erreur DB: {e}"))
     }
 
-    /// Puts a building on its cell, finished or not.
+    /// Puts a building on its cell, finished or not. A field there refuses it.
     pub async fn insert(db: &mut PgConnection, building: &BuildingData, built: bool) -> Result<(), String> {
         let base = &building.base_data;
+        let mut db = db.begin().await.map_err(|e| format!("Erreur DB: {e}"))?;
+        // Nobody paints a field there meanwhile.
+        hold_land(&mut db).await.map_err(|e| format!("Erreur DB: {e}"))?;
+        if is_field(&mut *db, base.cell).await.map_err(|e| format!("Erreur DB: {e}"))? {
+            return Err(IS_FIELD.to_string());
+        }
         sqlx::query(
             r#"
             INSERT INTO buildings.buildings_base
@@ -105,12 +112,12 @@ impl BuildingsTable {
         .await
         .map_err(|e| format!("Failed to create building: {e}"))?;
         if let Some(place) = &base.place {
-            Self::insert_place(db, base.id, base.cell, place).await?;
+            Self::insert_place(&mut db, base.id, base.cell, place).await?;
         }
         if let Some(tier) = &base.tiers[0] {
-            Self::insert_tier(db, base.id, 1, tier, base.id, base.created_at).await?;
+            Self::insert_tier(&mut db, base.id, 1, tier, base.id, base.created_at).await?;
         }
-        Ok(())
+        db.commit().await.map_err(|e| format!("Erreur DB: {e}"))
     }
 
     /// A size of a building. `action`: the one that builds it, if it is under way; `now` is for

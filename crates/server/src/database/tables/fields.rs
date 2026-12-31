@@ -4,7 +4,7 @@ use shared::TerrainChunkId;
 use shared::farming::Field;
 use shared::grid::GridCell;
 use sqlx::postgres::PgRow;
-use sqlx::{PgConnection, Row};
+use sqlx::{PgConnection, PgExecutor, Row};
 
 const COLUMNS: &str = "cell_q, cell_r, chunk_x, chunk_y, crop_id, farm_id, row_angle, state, growth,
      care, fertility, waiting_days, age_days, rotation,
@@ -43,6 +43,28 @@ pub async fn hold_field(db: &mut PgConnection, cell: GridCell) -> Result<Option<
         format!("SELECT {COLUMNS} FROM farming.fields WHERE cell_q = $1 AND cell_r = $2 FOR UPDATE");
     let row = sqlx::query(&field).bind(cell.q).bind(cell.r).fetch_optional(db).await?;
     row.map(read).transpose()
+}
+
+/// Why nothing can be built there.
+pub const IS_FIELD: &str = "Il y a un champ sur cette case : rendez-la d'abord à l'herbe";
+
+/// Whether a cell is cultivated, rather than given back to the grass: see `Field::is_left`.
+pub async fn is_field<'a>(db: impl PgExecutor<'a>, cell: GridCell) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM farming.fields WHERE cell_q = $1 AND cell_r = $2
+             AND (crop_id IS NOT NULL OR farm_id IS NOT NULL OR rotation <> '{}'))",
+    )
+    .bind(cell.q)
+    .bind(cell.r)
+    .fetch_one(db)
+    .await
+}
+
+/// A cell carries a field or a building, never both: whoever puts one there calls this first.
+/// The others wait for the end of the transaction.
+pub async fn hold_land(db: &mut PgConnection) -> Result<(), sqlx::Error> {
+    // Any number that nothing else holds.
+    sqlx::query("SELECT pg_advisory_xact_lock(7001)").execute(db).await.map(|_| ())
 }
 
 /// Write a field, new or not.
