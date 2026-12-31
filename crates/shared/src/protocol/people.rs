@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::goods::Pace;
 use crate::people::{Explained, Need, Stats, Trait};
 use crate::{ProfessionEnum, ResourceSpecificTypeEnum, TerrainChunkId, grid::GridCell};
 
@@ -68,7 +69,7 @@ pub struct Memory {
 pub enum LifeEvent {
     Arrival,
     Trade(ProfessionEnum),
-    /// The first exceptional object. Quality from 0 to 100.
+    /// Quality from 0 to 100.
     Masterpiece { item: i32, quality: f64 },
     /// An affliction or a virtue.
     Crisis(Trait),
@@ -130,7 +131,8 @@ pub struct NeedState {
 /// A work that people can be asked to do.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 pub enum WorkOrder {
-    Craft { recipe: i32, quantity: u32 },
+    /// `least`: quality asked of the materials.
+    Craft { recipe: i32, quantity: u32, pace: Pace, least: f64 },
     Harvest(ResourceSpecificTypeEnum),
     Train(ProfessionEnum),
 }
@@ -171,10 +173,12 @@ pub struct Outcome {
     pub refusal: f64,
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Together {
     pub seconds: u64,
-    pub quality: Option<f64>,
+    pub quality: Option<Explained>,
+    /// The worst and the best quality that chance can give.
+    pub range: Option<(f64, f64)>,
     /// Chance that one of them at least refuses.
     pub refusal: f64,
 }

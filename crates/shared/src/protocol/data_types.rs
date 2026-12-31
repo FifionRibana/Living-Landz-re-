@@ -168,6 +168,12 @@ pub struct InventoryItemData {
     pub freshness: f32,
     /// Of one of them.
     pub weight_kg: f32,
-    pub is_equipped: bool,
-    pub equipment_slot: Option<EquipmentSlotEnum>,
+    /// What is left of it after use, from 0 to 100.
+    pub condition: f32,
+    /// Who made it, and out of what: items and their quality.
+    pub maker: Option<String>,
+    pub made_of: Vec<(i32, f32)>,
+    pub masterwork: bool,
+    /// Who has it on them, and where.
+    pub worn: Option<(u64, EquipmentSlotEnum)>,
 }

@@ -1,9 +1,11 @@
+use shared::goods::Pace;
 use shared::grid::GridCell;
 use shared::{
     ActionStatusEnum, ActionTypeEnum, BuildingTypeEnum, Manner, ProfessionEnum, ResourceSpecificTypeEnum,
     TerrainChunkId,
 };
 use shared::protocol::InventoryItemData;
+use shared::protocol::messages::EquipItemMsg;
 use shared::protocol::people::{ForecastMsg, PeopleMsg, RequestForecastMsg};
 
 // ─── tokio → Bevy events (existing + new) ───────────────────────────
@@ -247,6 +249,8 @@ pub enum ActionRequest {
         cell: GridCell,
         recipe_id: String,
         quantity: u32,
+        pace: Pace,
+        least: f64,
         unit_ids: Vec<u64>,
         manner: Manner,
     },
@@ -335,6 +339,10 @@ pub enum ActionRequest {
     },
     DebugSpeed {
         factor: u64,
+    },
+    EquipItem {
+        player_id: u64,
+        asked: EquipItemMsg,
     },
     StopWork {
         player_id: u64,

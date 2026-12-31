@@ -211,10 +211,11 @@ impl GameState {
 
         // --- Item definitions ---
         let item_rows = sqlx::query(
-            r#"SELECT id, name, item_type_id, category_id, weight_kg::float8 AS weight_kg,
+            r#"SELECT id, slug, name, item_type_id, category_id, weight_kg::float8 AS weight_kg,
                       volume_liters::float8 AS volume_liters, base_price, is_perishable,
                       base_decay_rate_per_day::float8 AS base_decay_rate_per_day,
-                      is_equipable, equipment_slot_id, is_craftable, description, image_url
+                      is_equipable, equipment_slot_id, is_craftable, description, image_url,
+                      wear_class IS NOT NULL AS wears
                FROM resources.items WHERE archived = FALSE ORDER BY id"#,
         )
         .fetch_all(&self.pool)
@@ -226,6 +227,7 @@ impl GameState {
                 use crate::{EquipmentSlotEnum, ItemTypeEnum, ResourceCategoryEnum};
                 ItemDefinition {
                     id: row.get("id"),
+                    slug: row.get("slug"),
                     name: row.get("name"),
                     item_type: ItemTypeEnum::from_id(row.get("item_type_id"))
                         .unwrap_or(ItemTypeEnum::Unknown),
@@ -243,6 +245,7 @@ impl GameState {
                     equipment_slot: row
                         .get::<Option<i16>, _>("equipment_slot_id")
                         .and_then(EquipmentSlotEnum::from_id),
+                    wears: row.get("wears"),
                     is_craftable: row.get("is_craftable"),
                     description: row.get("description"),
                     image_url: row.get("image_url"),
@@ -363,6 +366,14 @@ impl GameState {
     }
 
     // ============ ECONOMY HELPERS ============
+
+    pub fn item(&self, id: i32) -> Option<&ItemDefinition> {
+        self.item_definitions.iter().find(|item| item.id == id)
+    }
+
+    pub fn item_by_slug(&self, slug: &str) -> Option<&ItemDefinition> {
+        self.item_definitions.iter().find(|item| item.slug == slug)
+    }
 
     /// Translated name for an item
     pub fn item_name(&self, item_id: i32, lang_id: i16) -> String {

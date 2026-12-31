@@ -1,9 +1,11 @@
 //! The goods, by piles: `resources.item_instances`. Only `transfer` writes there, so nothing is
-//! made or lost on the way.
+//! made or lost on the way, and `wear_out` for the condition of the objects.
 
 use std::collections::HashMap;
 
-use shared::goods::{Pile, mean, pick};
+use serde::{Deserialize, Serialize};
+use shared::EquipmentSlotEnum;
+use shared::goods::{Pile, mean, pick, wear};
 use shared::grid::GridCell;
 use shared::protocol::InventoryItemData;
 use sqlx::{FromRow, PgConnection};
@@ -36,11 +38,26 @@ impl Place {
     }
 }
 
+/// A material of an object.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Part {
+    pub item: i32,
+    pub quality: f64,
+}
+
+/// The history of an object, told only of those that wear out.
+#[derive(Debug, Clone)]
+pub struct Made {
+    pub maker: (u64, String),
+    pub parts: Vec<Part>,
+    pub masterwork: bool,
+}
+
 /// What moves.
 #[derive(Debug, Clone, Copy)]
-pub enum Goods {
+pub enum Goods<'a> {
     /// Just made or gathered.
-    New { item: i32, pile: Pile },
+    New { item: i32, pile: Pile, made: Option<&'a Made> },
     /// So many of an item, the oldest first, none of them under this quality.
     Some { from: Place, item: i32, quantity: i32, least: f64 },
     /// Everything there is.
@@ -111,18 +128,18 @@ async fn read(
 /// when there are not enough of them. With no place to go to, they are used up.
 pub async fn transfer(
     db: &mut PgConnection,
-    goods: Goods,
+    goods: Goods<'_>,
     to: Option<Place>,
 ) -> Result<Option<f64>, sqlx::Error> {
     let (from, item, quantity, least) = match goods {
-        Goods::New { item, pile } => {
+        Goods::New { item, pile, made } => {
             if let Some(to) = to {
                 hold(db, &[to]).await?;
                 let wears = "SELECT wear_class IS NOT NULL FROM resources.items WHERE id = $1";
                 let wears = sqlx::query_scalar(wears).bind(item).fetch_one(&mut *db).await?;
                 let now = "SELECT extract(epoch FROM now())::float8";
                 let computed_at = sqlx::query_scalar(now).fetch_one(&mut *db).await?;
-                put(db, to, item, pile, computed_at, wears).await?;
+                put(db, to, item, pile, computed_at, wears, made).await?;
             }
             return Ok(Some(pile.quality));
         }
@@ -147,8 +164,12 @@ pub async fn transfer(
     for &(i, taken) in &picked {
         let row = &rows[i];
         match to {
-            // The very same object goes there.
+            // The very same object goes there, and nobody has it on them any more.
             Some(to) if row.wears => {
+                sqlx::query("DELETE FROM units.unit_equipment WHERE item_instance_id = $1")
+                    .bind(row.id)
+                    .execute(&mut *db)
+                    .await?;
                 let (owner, building, q, r) = to.columns();
                 sqlx::query(
                     "UPDATE resources.item_instances
@@ -166,7 +187,7 @@ pub async fn transfer(
             }
             Some(to) => {
                 let part = Pile { quantity: taken, ..piles[i] };
-                put(db, to, row.item_id, part, row.computed_at, false).await?;
+                put(db, to, row.item_id, part, row.computed_at, false, None).await?;
             }
             None => {}
         }
@@ -188,6 +209,7 @@ async fn put(
     pile: Pile,
     computed_at: f64,
     wears: bool,
+    made: Option<&Made>,
 ) -> Result<(), sqlx::Error> {
     if pile.quantity <= 0 {
         return Ok(());
@@ -212,11 +234,15 @@ async fn put(
     }
     let (rows, each) = if wears { (pile.quantity, 1) } else { (1, pile.quantity) };
     let (owner, building, q, r) = to.columns();
+    let made = made.filter(|_| wears);
+    let parts = made.map_or("[]".into(), |made| serde_json::to_string(&made.parts).unwrap());
     sqlx::query(
         "INSERT INTO resources.item_instances
              (item_id, quantity, quality, freshness, computed_at,
-              owner_unit_id, building_id, world_cell_q, world_cell_r)
-         SELECT $1, $2, $3, $4, to_timestamp($5), $6, $7, $8, $9 FROM generate_series(1, $10)",
+              owner_unit_id, building_id, world_cell_q, world_cell_r,
+              maker_id, maker_name, made_of, masterwork)
+         SELECT $1, $2, $3, $4, to_timestamp($5), $6, $7, $8, $9, $11, $12, $13::jsonb, $14
+         FROM generate_series(1, $10)",
     )
     .bind(item)
     .bind(each)
@@ -228,17 +254,52 @@ async fn put(
     .bind(q)
     .bind(r)
     .bind(rows)
+    .bind(made.map(|made| made.maker.0 as i64))
+    .bind(made.map(|made| &made.maker.1))
+    .bind(parts)
+    .bind(made.is_some_and(|made| made.masterwork))
     .execute(db)
     .await?;
     Ok(())
 }
 
-/// How many of each item are at a place.
-pub async fn stock(db: &mut PgConnection, place: Place) -> Result<HashMap<i32, i64>, sqlx::Error> {
+/// Use objects: each loses condition for so much use, in the unit of its class. To be called in a
+/// transaction that holds the goods they are among.
+pub async fn wear_out(db: &mut PgConnection, used: &[(u64, f64)]) -> Result<(), sqlx::Error> {
+    for &(id, amount) in used {
+        let object: Option<(f32, f32, String, String)> = sqlx::query_as(
+            "SELECT x.quality, x.condition, i.wear_class, i.wear_material
+             FROM resources.item_instances x JOIN resources.items i ON i.id = x.item_id
+             WHERE x.id = $1 AND i.wear_class IS NOT NULL",
+        )
+        .bind(id as i64)
+        .fetch_optional(&mut *db)
+        .await?;
+        let Some((quality, condition, class, material)) = object else {
+            continue;
+        };
+        let left = wear(&class, condition.into(), quality.into(), amount, &material);
+        sqlx::query("UPDATE resources.item_instances SET condition = $2 WHERE id = $1")
+            .bind(id as i64)
+            .bind(left as f32)
+            .execute(&mut *db)
+            .await?;
+    }
+    Ok(())
+}
+
+/// How many of each item are at a place, of this quality at least.
+pub async fn stock(
+    db: &mut PgConnection,
+    place: Place,
+    least: f64,
+) -> Result<HashMap<i32, i64>, sqlx::Error> {
     let counts: Vec<(i32, i64)> = sqlx::query_as(&format!(
-        "SELECT x.item_id, sum(x.quantity) FROM resources.item_instances x WHERE {} GROUP BY 1",
+        "SELECT x.item_id, sum(x.quantity) FROM resources.item_instances x
+         WHERE {} AND x.quality >= $1 GROUP BY 1",
         place.condition(),
     ))
+    .bind(least)
     .fetch_all(db)
     .await?;
     Ok(counts.into_iter().collect())
@@ -250,6 +311,7 @@ pub async fn quality_ahead(
     from: Place,
     item: i32,
     quantity: i32,
+    least: f64,
 ) -> Result<Vec<(i32, f64)>, sqlx::Error> {
     let piles: Vec<(i32, f32, f32)> = sqlx::query_as(&format!(
         "SELECT x.quantity, x.quality, x.freshness FROM resources.item_instances x
@@ -265,32 +327,61 @@ pub async fn quality_ahead(
         freshness: freshness.into(),
     };
     let piles: Vec<Pile> = piles.iter().map(pile).collect();
-    let picked = pick(&piles, quantity, 0.0);
+    let picked = pick(&piles, quantity, least);
     Ok(picked.into_iter().map(|(i, taken)| (taken, piles[i].quality)).collect())
 }
 
-/// What someone has, pile by pile, for their player.
+/// A row of the inventory.
+#[derive(FromRow)]
+struct Object {
+    id: i64,
+    item_id: i32,
+    quantity: i32,
+    quality: f32,
+    freshness: f32,
+    weight: f64,
+    condition: f32,
+    maker_name: Option<String>,
+    made_of: String,
+    masterwork: bool,
+    wearer: Option<i64>,
+    slot: Option<i16>,
+}
+
+/// What someone has, pile by pile, for their player. What a lord lends is there too.
 pub async fn inventory(
     db: &mut PgConnection,
     unit: u64,
 ) -> Result<Vec<InventoryItemData>, sqlx::Error> {
-    let rows: Vec<(i64, i32, i32, f32, f32, f64)> = sqlx::query_as(
-        "SELECT x.id, x.item_id, x.quantity, x.quality, x.freshness, i.weight_kg::float8
+    let rows: Vec<Object> = sqlx::query_as(
+        "SELECT x.id, x.item_id, x.quantity, x.quality, x.freshness,
+                i.weight_kg::float8 AS weight, x.condition, x.maker_name,
+                x.made_of::text AS made_of, x.masterwork, e.unit_id AS wearer,
+                e.equipment_slot_id AS slot
          FROM resources.item_instances x JOIN resources.items i ON i.id = x.item_id
+         LEFT JOIN units.unit_equipment e ON e.item_instance_id = x.id
          WHERE x.owner_unit_id = $1 ORDER BY x.item_id, x.quality DESC, x.id",
     )
     .bind(unit as i64)
     .fetch_all(db)
     .await?;
-    let read = |(id, item_id, quantity, quality, freshness, weight)| InventoryItemData {
-        instance_id: id as u64,
-        item_id,
-        quantity,
-        quality,
-        freshness,
-        weight_kg: weight as f32,
-        is_equipped: false,
-        equipment_slot: None,
+    let read = |row: Object| InventoryItemData {
+        instance_id: row.id as u64,
+        item_id: row.item_id,
+        quantity: row.quantity,
+        quality: row.quality,
+        freshness: row.freshness,
+        weight_kg: row.weight as f32,
+        condition: row.condition,
+        maker: row.maker_name,
+        made_of: serde_json::from_str::<Vec<Part>>(&row.made_of)
+            .unwrap_or_default()
+            .iter()
+            .map(|part| (part.item, part.quality as f32))
+            .collect(),
+        masterwork: row.masterwork,
+        worn: row.wearer.zip(row.slot.and_then(EquipmentSlotEnum::from_id))
+            .map(|(id, slot)| (id as u64, slot)),
     };
     Ok(rows.into_iter().map(read).collect())
 }

@@ -1,6 +1,7 @@
 mod actions_table;
 mod buildings_table;
 mod cells_table;
+mod equipment;
 mod exploration_table;
 mod exploration_voronoi_table;
 mod goods;
@@ -19,6 +20,7 @@ mod voronoi_zones_table;
 pub use actions_table::*;
 pub use buildings_table::*;
 pub use cells_table::*;
+pub use equipment::*;
 pub use exploration_table::*;
 pub use exploration_voronoi_table::*;
 pub use goods::*;

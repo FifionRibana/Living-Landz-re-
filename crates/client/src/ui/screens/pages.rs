@@ -2,10 +2,11 @@
 //! game, plus one translated sentence: no number is written here.
 
 use bevy::prelude::*;
+use shared::goods::{Making, WEAR};
 use shared::grid::GridCell;
 use shared::people::settings::*;
 use shared::people::{
-    Link, Need, Stat, Stats, StressLevel, Trait, cap, comforts, hours_for, soothes, work_quality,
+    Link, Need, Stat, Stats, StressLevel, Trait, cap, comforts, hours_for, soothes,
 };
 use shared::protocol::{HarvestYieldNet, ItemDefinitionNet, RecipeNet};
 use shared::{
@@ -1094,12 +1095,13 @@ impl Writer<'_> {
                 const ABOVE: f64 = 5.0;
                 let made = |above: f64| {
                     let quality =
-                        work_quality(COMPANION + above, COMPANION, ORDINARY_QUALITY, default());
+                        Making::new(COMPANION + above, COMPANION).quality(default(), 0.5);
                     text::decimal(quality.unwrap_or(0.0).round())
                 };
                 self.fact(Key::JustGoodEnough, made(0.0));
                 self.fact(Key::SoManyAbove.with(ABOVE), made(ABOVE));
-                self.fact(Key::ExceptionalFrom, text::decimal(EXCEPTIONAL));
+                self.fact(Key::MasterworkFrom, text::decimal(WEAR.quality.masterwork_from));
+                self.fact(Key::SpeedBareHanded, percent(NO_TOOL));
             }
         }
         if topic == Topic::Ageing || topic == Topic::Ceiling {

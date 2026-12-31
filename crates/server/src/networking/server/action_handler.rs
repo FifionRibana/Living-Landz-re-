@@ -119,6 +119,8 @@ pub fn start_action_rpc_handler(
                     cell,
                     recipe_id,
                     quantity,
+                    pace,
+                    least,
                     unit_ids,
                     manner,
                 } => {
@@ -127,9 +129,8 @@ pub fn start_action_rpc_handler(
                     // An unknown recipe is refused with the other checks.
                     let recipe = recipe.unwrap_or_default();
                     let quantity = quantity.max(1);
-                    action_processor
-                        .order_work(post, Order::Craft { recipe, quantity }, unit_ids, manner)
-                        .await;
+                    let order = Order::Craft { recipe, quantity, pace, least };
+                    action_processor.order_work(post, order, unit_ids, manner).await;
                 }
                 ActionRequest::TrainUnit {
                     player_id,
@@ -143,6 +144,9 @@ pub fn start_action_rpc_handler(
                     action_processor
                         .order_work(post, Order::Train(target_profession), vec![unit_id], manner)
                         .await;
+                }
+                ActionRequest::EquipItem { player_id, asked } => {
+                    action_processor.equip(player_id, asked).await;
                 }
                 ActionRequest::StopWork {
                     player_id,
@@ -513,7 +517,7 @@ async fn handle_build_building(
 
         if !costs.is_empty() {
             let read = async {
-                stock(&mut *db_tables.pool.acquire().await?, Place::Person(lord_unit_id)).await
+                stock(&mut *db_tables.pool.acquire().await?, Place::Person(lord_unit_id), 0.0).await
             };
             let stock = match read.await {
                 Ok(stock) => stock,

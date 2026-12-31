@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use serde_json::Value;
 
 use super::*;
+use crate::goods::Making;
 
 fn json(text: &str) -> Value {
     serde_json::from_str(text).unwrap()
@@ -167,8 +168,9 @@ fn forgetting_is_that_of_the_reference() {
 fn work_is_that_of_the_reference() {
     for case in list(&expected(), "working") {
         let (level, quality) = (number(&case["level"]), number(&case["quality"]));
-        same(work_speed(level, quality, &Condition::FINE), number(&case["speed"]));
-        match work_quality(level, number(&case["threshold"]), quality, Character::default()) {
+        same(work_speed(level, Some(quality), &Condition::FINE), number(&case["speed"]));
+        let making = Making { material: quality, ..Making::new(level, number(&case["threshold"])) };
+        match making.quality(Character::default(), 0.5) {
             Some(made) => same(made, number(&case["made"])),
             None => assert!(case["made"].is_null()),
         }
@@ -223,7 +225,7 @@ fn fatigue_and_stress_are_those_of_the_reference() {
             stress: of("stress"),
             resting: case["resting"] == true,
         };
-        same(work_speed(of("level"), 50.0, &one), of("speed"));
+        same(work_speed(of("level"), Some(50.0), &one), of("speed"));
         same(StressLevel::of(one.stress).refusal(Character::default()), of("refusal"));
         assert_eq!(one.needs_rest(), case["needs_rest"] == true);
         let mut shocked = one;
@@ -396,7 +398,7 @@ fn traits_change_what_the_rules_say() {
     same(who(&[Trait::Lazy, Trait::Meticulous]).work_speed(false), 0.92 * 0.94);
     same(who(&[Trait::Distrust]).work_speed(false), 1.0);
     same(who(&[Trait::Distrust, Trait::Drunkenness]).work_speed(true), 0.85 * 0.9);
-    let quality = |traits: &[Trait]| work_quality(10.0, 5.0, 50.0, who(traits)).unwrap();
+    let quality = |traits: &[Trait]| Making::new(10.0, 5.0).quality(who(traits), 0.5).unwrap();
     same(quality(&[Trait::Meticulous, Trait::Obsession]) - quality(&[]), 10.0);
     same(who(&[Trait::Curious, Trait::Inspired]).learning(true), 1.1 * 1.15);
     same(who(&[Trait::Curious, Trait::Despair]).learning(false), 0.7);
@@ -533,14 +535,10 @@ fn causes_account_for_the_whole_number() {
 
         // Speed.
         let (level, team, teaches) = (20.0 * random(), random() < 0.5, random() < 0.5);
-        let causes = speed_causes(level, 50.0, &condition, character, team, teaches);
+        let causes = speed_causes(level, Some(50.0), &condition, character, team, teaches);
         let product: f64 = causes.iter().map(|cause| 1.0 + cause.value / 100.0).product();
-        let speed = speed_at_work(level, 50.0, &condition, character, team, teaches);
+        let speed = speed_at_work(level, Some(50.0), &condition, character, team, teaches);
         same(product.max(settings::SLOWEST), speed);
-
-        // Quality.
-        let made = work_quality(level, 0.0, 60.0, character).unwrap();
-        same(total(&quality_causes(level, 0.0, 60.0, character)).clamp(5.0, 100.0), made);
 
         // Stress, far from both ends.
         let around = Surroundings {

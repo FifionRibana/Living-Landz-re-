@@ -44,7 +44,7 @@ Les tests des biens (`crates/server/tests/goods.rs`) créent leur propre base pu
 - Monde : x vers l'est, y vers le nord. La ligne 0 de tout tampon est le **sud**, comme chez Ymir. Seuls les PNG d'Azgaar se retournent. L'interface de Bevy a y vers le bas.
 - Un point Ymir est le centre d'une cellule : `TerrainGlobalData::cell_to_world`.
 - Le terrain, la mer et les lacs passent par HTTP, le reste par lightyear.
-- Les biens sont des piles, chacune à un seul endroit : une personne, un bâtiment ou une case. Seul `transfer` (`database/tables/goods.rs`) écrit dans leur table. La qualité va de 0 à 100.
+- Les biens sont des piles, chacune à un seul endroit : une personne, un bâtiment ou une case. Seul `transfer` (`database/tables/goods.rs`) écrit dans leur table, et `wear_out` pour l'état d'un objet. Ce que les gens portent (`equipment.rs`) reste au seigneur, qui le prête. La qualité va de 0 à 100.
 - `GameView` et `Overlay` (`states.rs`) pilotent les écrans.
 
 ## Conventions

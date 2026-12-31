@@ -285,6 +285,8 @@ impl Order {
             Self::Craft(recipe) => WorkOrder::Craft {
                 recipe,
                 quantity: 1,
+                pace: default(),
+                least: 0.0,
             },
             Self::Gather(resource) => WorkOrder::Harvest(resource),
             Self::Train(trade) => WorkOrder::Train(trade),

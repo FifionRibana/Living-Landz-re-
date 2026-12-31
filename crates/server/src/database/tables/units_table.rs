@@ -1,7 +1,7 @@
 use bevy::prelude::*;
 use shared::people::{Character, Stats, hours_for, settings};
 use shared::{
-    EquipmentSlotEnum, EquippedItem, ProfessionEnum, TerrainChunkId, UnitData,
+    ProfessionEnum, TerrainChunkId, UnitData,
     grid::GridCell,
 };
 use sqlx::{PgPool, Row};
@@ -317,77 +317,6 @@ impl UnitsTable {
         .execute(&self.pool)
         .await
         .map_err(|e| format!("Failed to update unit position: {}", e))?;
-
-        Ok(())
-    }
-
-
-    // ============ EQUIPMENT ============
-
-    /// Charge l'équipement d'une unité
-    pub async fn load_equipment(&self, unit_id: u64) -> Result<Vec<EquippedItem>, String> {
-        let rows = sqlx::query(
-            r#"
-            SELECT equipment_slot_id, item_id
-            FROM units.unit_equipment
-            WHERE unit_id = $1
-            "#,
-        )
-        .bind(unit_id as i64)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(|e| format!("Failed to load equipment: {}", e))?;
-
-        Ok(rows
-            .iter()
-            .filter_map(|row| {
-                let slot_id: i16 = row.get("equipment_slot_id");
-                EquipmentSlotEnum::from_id(slot_id).map(|slot| EquippedItem {
-                    slot,
-                    item_id: row.get("item_id"),
-                })
-            })
-            .collect())
-    }
-
-    /// Équipe un item
-    pub async fn equip_item(
-        &self,
-        unit_id: u64,
-        slot: EquipmentSlotEnum,
-        item_id: i32,
-    ) -> Result<(), String> {
-        sqlx::query(
-            r#"
-            INSERT INTO units.unit_equipment (unit_id, equipment_slot_id, item_id)
-            VALUES ($1, $2, $3)
-            ON CONFLICT (unit_id, equipment_slot_id)
-            DO UPDATE SET item_id = $3
-            "#,
-        )
-        .bind(unit_id as i64)
-        .bind(slot.to_id())
-        .bind(item_id)
-        .execute(&self.pool)
-        .await
-        .map_err(|e| format!("Failed to equip item: {}", e))?;
-
-        Ok(())
-    }
-
-    /// Déséquipe un item
-    pub async fn unequip_item(&self, unit_id: u64, slot: EquipmentSlotEnum) -> Result<(), String> {
-        sqlx::query(
-            r#"
-            DELETE FROM units.unit_equipment
-            WHERE unit_id = $1 AND equipment_slot_id = $2
-            "#,
-        )
-        .bind(unit_id as i64)
-        .bind(slot.to_id())
-        .execute(&self.pool)
-        .await
-        .map_err(|e| format!("Failed to unequip item: {}", e))?;
 
         Ok(())
     }

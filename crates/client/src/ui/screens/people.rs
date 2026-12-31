@@ -206,13 +206,13 @@ pub(super) fn update(
                 .map(|place| {
                     let item = items
                         .iter()
-                        .find(|item| item.is_equipped && item.equipment_slot == Some(place));
+                        .find(|item| item.worn.is_some_and(|(_, slot)| slot == place));
                     (place, item.map(|i| (facts.item(i.item_id), i.quality)))
                 })
                 .to_vec(),
             carried: items
                 .iter()
-                .filter(|item| !item.is_equipped)
+                .filter(|item| item.worn.is_none())
                 .fold(BTreeMap::new(), |mut all, pile| {
                     *all.entry(facts.item(pile.item_id)).or_default() += pile.quantity;
                     all

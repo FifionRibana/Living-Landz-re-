@@ -28,7 +28,7 @@ use shared::protocol::{
         DebugCreateOrganizationMsg, DebugDeleteOrganizationMsg, DebugSpawnUnitMsg,
         LordCreatedMsg, LordCreateErrorMsg,
         DestroyBuildingMsg, BuildingDestroyedMsg,
-        DebugTimeMsg, StopWorkMsg, LiquidateOrganizationMsg, OrganizationLiquidatedMsg,
+        DebugTimeMsg, StopWorkMsg, EquipItemMsg, LiquidateOrganizationMsg, OrganizationLiquidatedMsg,
     },
 };
 
@@ -114,6 +114,7 @@ impl Plugin for NetworkGamePlugin {
                     receive_liquidate_organization_messages,
                     receive_debug_time_messages,
                     receive_stop_work_messages,
+                    receive_equip_item_messages,
                 ),
             );
     }
@@ -1016,6 +1017,8 @@ fn receive_craft_resource_messages(
                 cell: msg.cell,
                 recipe_id: msg.recipe_id,
                 quantity: msg.quantity,
+                pace: msg.pace,
+                least: msg.least,
                 unit_ids: msg.unit_ids,
                 manner: msg.manner,
             });
@@ -1260,6 +1263,18 @@ fn receive_stop_work_messages(
                 player_id,
                 action_id: msg.action_id,
             });
+        }
+    }
+}
+
+fn receive_equip_item_messages(
+    mut receivers: Query<(&mut MessageReceiver<EquipItemMsg>, &RemoteId)>,
+    bridge: Res<NetworkBridge>,
+) {
+    for (mut receiver, remote_id) in receivers.iter_mut() {
+        let player_id = remote_id.0.to_bits();
+        for asked in receiver.receive() {
+            bridge.send_action(super::bridge::ActionRequest::EquipItem { player_id, asked });
         }
     }
 }

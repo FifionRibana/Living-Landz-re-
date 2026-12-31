@@ -14,7 +14,7 @@ pub async fn open_stores(
     lord: u64,
 ) -> Result<Stores, sqlx::Error> {
     let useful: Vec<i32> = catalogue.goods.iter().map(|good| good.item).collect();
-    let mut items = stock(&mut *db, Place::Person(lord)).await?;
+    let mut items = stock(&mut *db, Place::Person(lord), 0.0).await?;
     items.retain(|item, _| useful.contains(item));
     let started: Vec<(String, String, f64)> = sqlx::query_as(
         "SELECT n.slug, g.food_group, g.parts FROM organizations.started_goods g
@@ -46,7 +46,7 @@ pub async fn close_stores(
         let goods = |quantity| Goods::Some { from, item, quantity, least: 0.0 };
         if transfer(db, goods(count as i32), None).await?.is_none() {
             // A craft took some meanwhile: people had the last bite.
-            let left = stock(db, from).await?.get(&item).copied().unwrap_or(0);
+            let left = stock(db, from, 0.0).await?.get(&item).copied().unwrap_or(0);
             transfer(db, goods(left as i32), None).await?;
         }
     }

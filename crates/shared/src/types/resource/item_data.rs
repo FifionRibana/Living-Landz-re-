@@ -9,6 +9,7 @@ use super::{ResourceCategoryEnum};
 #[derive(Debug, Clone, Encode, Decode)]
 pub struct ItemDefinition {
     pub id: i32,
+    pub slug: String,
     pub name: String,
     pub item_type: ItemTypeEnum,
     pub category: Option<ResourceCategoryEnum>,
@@ -27,6 +28,8 @@ pub struct ItemDefinition {
     // Équipement
     pub is_equipable: bool,
     pub equipment_slot: Option<EquipmentSlotEnum>,
+    /// It wears out when used, and has a history of its own.
+    pub wears: bool,
 
     // Craft
     pub is_craftable: bool,

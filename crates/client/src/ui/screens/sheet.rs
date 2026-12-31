@@ -389,11 +389,11 @@ fn plan(facts: &Facts, page: Page, cell: GridCell, chosen: &UnitSelectionState) 
         // Those of another choice would mislead.
         together: forecast
             .filter(|f| f.asked.unit_ids == working)
-            .and_then(|f| f.together)
+            .and_then(|f| f.together.as_ref())
             .map(|all| {
                 (
                     time(all.seconds),
-                    all.quality.map(|q| q.round() as i32),
+                    all.quality.as_ref().map(|q| q.value.round() as i32),
                     percent(all.refusal),
                 )
             }),

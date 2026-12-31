@@ -854,6 +854,8 @@ fn send_pending_craft_resource_actions(
                 cell: event.cell,
                 recipe_id: event.recipe_id.clone(),
                 quantity: event.quantity,
+                pace: Default::default(),
+                least: 0.0,
                 unit_ids: event.unit_ids.clone(),
                 manner: event.manner,
             });

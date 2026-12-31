@@ -1474,7 +1474,7 @@ impl ActionProcessor {
             for (item, quantity) in &back {
                 // The quality of what the site took is not kept.
                 let quality = shared::people::settings::ORDINARY_QUALITY;
-                let goods = Goods::New { item: *item, pile: Pile::fresh(*quantity, quality) };
+                let goods = Goods::New { item: *item, pile: Pile::fresh(*quantity, quality), made: None };
                 transfer(&mut tx, goods, Some(Place::Person(lord))).await.map_err(failed)?;
             }
         }

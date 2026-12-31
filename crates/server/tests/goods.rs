@@ -3,7 +3,10 @@
 mod common;
 
 use common::on_new_database;
-use server::database::tables::{Goods, Place, inventory, stock, transfer};
+use server::database::tables::{
+    Goods, Made, Part, Place, equip, inventory, stock, tools, transfer, wear_out,
+};
+use shared::EquipmentSlotEnum::MainHand;
 use shared::goods::Pile;
 use shared::grid::GridCell;
 use sqlx::{PgConnection, PgPool};
@@ -15,6 +18,7 @@ const BEFORE: &str = "
         (id, slug, name, item_type_id, weight_kg, volume_liters, base_decay_rate_per_day, is_perishable, description)
     VALUES (1, 'apple', 'Apple', 2, 0.2, 0.3, 0.15, true, ''),
            (2, 'hammer', 'Hammer', 2, 1.5, 1, 0, false, '');
+    INSERT INTO resources.equipment_slots (id, name) VALUES (6, 'MainHand') ON CONFLICT DO NOTHING;
     INSERT INTO units.professions (id, name) VALUES (0, 'Unknown') ON CONFLICT DO NOTHING;
     INSERT INTO units.units
         (id, first_name, last_name, current_cell_q, current_cell_r, current_chunk_x, current_chunk_y, born_at)
@@ -30,7 +34,7 @@ const APPLE: i32 = 1;
 const HAMMER: i32 = 2;
 
 async fn count(db: &mut PgConnection, place: Place, item: i32) -> i64 {
-    stock(db, place).await.unwrap().get(&item).copied().unwrap_or(0)
+    stock(db, place, 0.0).await.unwrap().get(&item).copied().unwrap_or(0)
 }
 
 /// How many piles, at all places.
@@ -60,7 +64,7 @@ async fn goods_join_move_and_are_used() {
         let mut db = pool.acquire().await.unwrap();
         let some = |from, item, quantity, least| Goods::Some { from, item, quantity, least };
 
-        let new = Goods::New { item: APPLE, pile: Pile::fresh(20, 61.0) };
+        let new = Goods::New { item: APPLE, pile: Pile::fresh(20, 61.0), made: None };
         transfer(&mut db, new, Some(AUDE)).await.unwrap();
         assert_eq!(piles(&pool).await, 4);
         assert_eq!(count(&mut db, AUDE, APPLE).await, 201);
@@ -88,7 +92,7 @@ async fn goods_join_move_and_are_used() {
         assert_eq!(count(&mut db, REMI, HAMMER).await, 2);
         let after: Vec<i64> = sqlx::query_scalar(hammers).fetch_one(&pool).await.unwrap();
         assert_eq!(before, after);
-        let new = Goods::New { item: HAMMER, pile: Pile::fresh(3, 50.0) };
+        let new = Goods::New { item: HAMMER, pile: Pile::fresh(3, 50.0), made: None };
         transfer(&mut db, new, Some(REMI)).await.unwrap();
         assert_eq!(count(&mut db, REMI, HAMMER).await, 5);
         assert_eq!(piles(&pool).await, 5 + 2 + 1);
@@ -117,7 +121,7 @@ async fn no_unit_is_made_or_lost() {
                 0 => {
                     let freshness = f64::from(draw(101));
                     let pile = Pile { quantity, quality: least, freshness };
-                    transfer(&mut tx, Goods::New { item: APPLE, pile }, Some(to)).await.unwrap();
+                    transfer(&mut tx, Goods::New { item: APPLE, pile, made: None }, Some(to)).await.unwrap();
                     expected += i64::from(quantity);
                 }
                 1 => {
@@ -167,6 +171,66 @@ async fn many_can_move_goods_at_once() {
         assert_eq!((apples, hammers), (181, 2));
         // No two piles alike at the same place: two qualities, two people, two hammers.
         assert!(piles(&pool).await <= 6);
+    })
+    .await;
+}
+
+/// A hammer keeps its history, wears out in the hand of someone, and leaves it with its owner.
+#[tokio::test]
+async fn an_object_has_a_history() {
+    on_new_database("object", BEFORE, |pool| async move {
+        let mut db = pool.acquire().await.unwrap();
+        let parts = vec![Part { item: APPLE, quality: 64.0 }];
+        let made = Made { maker: (8, "Remi B".into()), parts, masterwork: true };
+        let new = Goods::New { item: HAMMER, pile: Pile::fresh(1, 90.0), made: Some(&made) };
+        transfer(&mut db, new, Some(AUDE)).await.unwrap();
+        let hammers = tools(&mut db, 7, HAMMER).await.unwrap();
+        assert_eq!(hammers.len(), 3);
+        let best = hammers[2];
+        assert_eq!((best.quality, best.condition, best.holder), (90.0, 100.0, None));
+
+        equip(&mut db, 7, MainHand, Some(hammers[0].id), false).await.unwrap();
+        equip(&mut db, 8, MainHand, Some(best.id), true).await.unwrap();
+        // One hand holds one object, and an object is in one hand.
+        equip(&mut db, 7, MainHand, Some(hammers[1].id), true).await.unwrap();
+        let holders = |tools: Vec<shared::goods::Tool>| -> Vec<_> {
+            tools.iter().map(|tool| (tool.holder, tool.chosen)).collect()
+        };
+        let now = holders(tools(&mut db, 7, HAMMER).await.unwrap());
+        assert_eq!(now, [(None, false), (Some(7), true), (Some(8), true)]);
+
+        // Ten hours: 1.7 points, less for a good one. The others are as they were.
+        wear_out(&mut db, &[(best.id, 10.0)]).await.unwrap();
+        let has = inventory(&mut db, 7).await.unwrap();
+        let worn = has.iter().find(|item| item.instance_id == best.id).unwrap();
+        assert!((worn.condition - 98.98).abs() < 0.001, "{}", worn.condition);
+        assert_eq!(worn.maker.as_deref(), Some("Remi B"));
+        assert_eq!((&worn.made_of[..], worn.masterwork), (&[(APPLE, 64.0)][..], true));
+        assert_eq!(worn.worn, Some((8, MainHand)));
+        assert_eq!(has.iter().filter(|item| item.condition < 100.0).count(), 1);
+
+        // Its maker dies: the name stays. It goes elsewhere: nobody has it in hand.
+        sqlx::query("UPDATE resources.item_instances SET maker_id = NULL").execute(&pool).await.unwrap();
+        transfer(&mut db, Goods::All { from: AUDE }, Some(REMI)).await.unwrap();
+        let has = inventory(&mut db, 8).await.unwrap();
+        let there = has.iter().find(|item| item.instance_id == best.id).unwrap();
+        assert_eq!((there.maker.as_deref(), there.worn), (Some("Remi B"), None));
+    })
+    .await;
+}
+
+/// Materials under the quality asked for are neither counted nor taken.
+#[tokio::test]
+async fn an_order_may_ask_for_good_materials() {
+    on_new_database("least", BEFORE, |pool| async move {
+        let mut db = pool.acquire().await.unwrap();
+        for (least, count) in [(0.0, 181), (55.0, 180), (75.0, 0)] {
+            let there = stock(&mut db, AUDE, least).await.unwrap();
+            assert_eq!(there.get(&APPLE).copied().unwrap_or(0), count);
+        }
+        let asked = Goods::Some { from: AUDE, item: APPLE, quantity: 180, least: 55.0 };
+        assert_eq!(transfer(&mut db, asked, None).await.unwrap(), Some(64.0));
+        assert_eq!(count(&mut db, AUDE, APPLE).await, 1);
     })
     .await;
 }

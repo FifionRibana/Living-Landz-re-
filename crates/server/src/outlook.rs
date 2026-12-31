@@ -3,11 +3,11 @@
 
 use std::collections::HashMap;
 
-use shared::goods::mean;
+use shared::goods::{Making, mean};
 use shared::people::{
     Catalogue, Cause, Character, Explained, Learner, Master, Need, Satisfaction, Skill, Trait,
-    Why, cap, days_to, happiness_causes, hours_a_day, lacks, quality_causes, settings,
-    speed_at_work, speed_causes, stress_causes, work_quality,
+    Why, cap, days_to, happiness_causes, hours_a_day, lacks, settings, speed_at_work,
+    speed_causes, stress_causes,
 };
 use shared::protocol::people::{
     DomainState, ForecastMsg, Lesson, Memory, NeedState, Outcome, PeopleMsg, PersonState,
@@ -19,7 +19,7 @@ use crate::action_processor::ActionProcessor;
 use crate::database::tables::{Place, Worker, load_kin, load_stories, load_workers, quality_ahead};
 use crate::networking::server::bridge::BridgeEvent;
 use crate::population::{OpenDomain, open_domain};
-use crate::work::{Post, best_of, failed, speed_of};
+use crate::work::{Post, best_of, failed, gathering, speed_of, tool_of, workshop_quality};
 
 /// Events of a life sent to the player.
 const EVENTS: i64 = 12;
@@ -166,6 +166,8 @@ impl ActionProcessor {
         asked: RequestForecastMsg,
     ) -> Result<ForecastMsg, String> {
         let catalogue = &self.game_state.people;
+        let lord = self.find_lord_unit_id(player_id).await?.ok_or("Aucun seigneur trouvé")?;
+        let kind = self.tool_for(asked.order);
         let mine = self.db_tables.units.ids_of(player_id).await?;
         let mut there = self.db_tables.units.ids_on_cell(&asked.cell).await?;
         there.retain(|id| mine.contains(id));
@@ -177,21 +179,25 @@ impl ActionProcessor {
         let workers = load_workers(&mut db, catalogue, &there).await.map_err(failed)?;
         drop(db);
 
-        // The skill, the time for a speed of 1, and the threshold and material when it is made
-        // of something.
-        let (skill, seconds, made) = match asked.order {
-            WorkOrder::Craft { recipe, quantity } => {
+        // The skill, the time for a speed of 1, and what the quality comes from, when there is one.
+        let standing = self.db_tables.buildings.load_on(&asked.cell).await?;
+        let workshop = workshop_quality(standing.as_ref());
+        let (skill, seconds, making) = match asked.order {
+            WorkOrder::Craft { recipe, quantity, pace, least } => {
                 let recipe = self.recipe(recipe)?;
-                let seconds = f64::from(recipe.craft_duration_seconds) * f64::from(quantity);
-                let material = self.material_of(player_id, recipe, quantity).await?;
+                let seconds = f64::from(recipe.craft_duration_seconds)
+                    * f64::from(quantity)
+                    * pace.rule().time;
+                let material = self.material_of(lord, recipe, quantity, least).await?;
                 let threshold = f64::from(recipe.required_skill_level);
-                (self.skill(recipe.required_skill_id)?, seconds, Some((threshold, material)))
+                let making = Making { material, workshop, pace, ..Making::new(0.0, threshold) };
+                (self.skill(recipe.required_skill_id)?, seconds, Some(making))
             }
             WorkOrder::Harvest(resource) => {
                 let yields = self.game_state.harvest_yields_for(resource.to_id());
                 let first = yields.first().ok_or("nothing to gather")?;
-                let made = Some((0.0, first.material()));
-                (self.skill(first.skill_id)?, f64::from(first.duration_seconds), made)
+                let making = Making { workshop, ..gathering(first, 0.0) };
+                (self.skill(first.skill_id)?, f64::from(first.duration_seconds), Some(making))
             }
             WorkOrder::Train(trade) => {
                 let skill = self.skill(catalogue.trade(trade.to_id()).main)?;
@@ -200,12 +206,28 @@ impl ActionProcessor {
         };
         let trains = matches!(asked.order, WorkOrder::Train(_));
         let quality_of = |level: f64, one: &Worker| {
-            let (threshold, material) = made?;
+            let tool = kind.and_then(|kind| tool_of(one, kind));
+            let making = Making { level, tool, ..making? };
             let character = one.around.character;
-            let value = work_quality(level, threshold, material, character)?;
-            Some(Explained::new(value, quality_causes(level, threshold, material, character)))
+            let value = Explained::new(making.quality(character, 0.5)?, making.causes(character));
+            Some((value, making.range(character)?))
         };
-        let each = workers
+        let threshold = making.map_or(0.0, |making| making.threshold);
+        let tool = |one: &Worker| match kind {
+            Some(_) => one.tool.map(|tool| tool.value()),
+            None => Some(settings::ORDINARY_QUALITY),
+        };
+        // Alone, each would take the best tool left.
+        let mut alone = workers.clone();
+        let mut team: Vec<Worker> =
+            workers.iter().filter(|one| asked.unit_ids.contains(&one.id)).cloned().collect();
+        if let Some(kind) = kind {
+            for one in &mut alone {
+                self.choose_tools(lord, kind, skill, std::slice::from_mut(one)).await?;
+            }
+            self.choose_tools(lord, kind, skill, &mut team).await?;
+        }
+        let each = alone
             .iter()
             .map(|one| {
                 let alone = std::slice::from_ref(one);
@@ -215,23 +237,22 @@ impl ActionProcessor {
                 Outcome {
                     unit_id: one.id,
                     level,
-                    able: made.is_none_or(|(threshold, _)| level >= threshold),
+                    able: level >= threshold,
                     seconds: self.seconds(seconds / speed),
-                    speed: explained_speed(one, skill),
-                    quality: quality_of(level, one),
+                    speed: explained_speed(one, skill, tool(one)),
+                    quality: quality_of(level, one).map(|(quality, _)| quality),
                     tired: one.condition.needs_rest(),
                     refusal: one.condition.refusal(one.around.character),
                 }
             })
             .collect();
-        let team: Vec<Worker> =
-            workers.iter().filter(|one| asked.unit_ids.contains(&one.id)).cloned().collect();
         let best = best_of(&team, skill);
         let maker = team.iter().find(|one| one.knowledge(skill) == best);
-        let able = made.is_none_or(|(threshold, _)| best >= threshold);
-        let together = maker.filter(|_| able).map(|maker| Together {
+        let quality = maker.and_then(|maker| quality_of(best, maker)).unzip();
+        let together = maker.filter(|_| best >= threshold).map(|_| Together {
             seconds: self.seconds(seconds / if trains { 1.0 } else { speed_of(&team, skill) }),
-            quality: quality_of(best, maker).map(|quality| quality.value),
+            quality: quality.0,
+            range: quality.1,
             refusal: 1.0
                 - team
                     .iter()
@@ -250,21 +271,26 @@ impl ActionProcessor {
     }
 
     /// Mean quality of what a recipe would use, from 0 to 100.
-    async fn material_of(&self, player_id: u64, recipe: &Recipe, quantity: u32) -> Result<f64, String> {
+    async fn material_of(
+        &self,
+        lord: u64,
+        recipe: &Recipe,
+        quantity: u32,
+        least: f64,
+    ) -> Result<f64, String> {
         if self.dev_config.skip_resource_check() || recipe.ingredients.is_empty() {
             return Ok(settings::ORDINARY_QUALITY);
         }
-        let lord = self.find_lord_unit_id(player_id).await?.ok_or("Aucun seigneur trouvé")?;
         let mut db = self.db_tables.pool.acquire().await.map_err(failed)?;
         let mut parts = Vec::new();
         for one in &recipe.ingredients {
             let needed = one.quantity * quantity as i32;
-            let there = quality_ahead(&mut db, Place::Person(lord), one.item_id, needed);
+            let there = quality_ahead(&mut db, Place::Person(lord), one.item_id, needed, least);
             let there = there.await.map_err(failed)?;
-            // What is missing is counted as ordinary.
+            // What is missing is counted as ordinary, or as good as asked.
             let missing = needed - there.iter().map(|part| part.0).sum::<i32>();
             parts.extend(there);
-            parts.push((missing, settings::ORDINARY_QUALITY));
+            parts.push((missing, settings::ORDINARY_QUALITY.max(least)));
         }
         Ok(mean(parts))
     }
@@ -309,8 +335,8 @@ impl ActionProcessor {
 }
 
 /// In percent of an ordinary craftsman, alone.
-fn explained_speed(one: &Worker, skill: &Skill) -> Explained {
-    let (level, tool) = (one.knowledge(skill), settings::ORDINARY_QUALITY);
+fn explained_speed(one: &Worker, skill: &Skill, tool: Option<f64>) -> Explained {
+    let level = one.knowledge(skill);
     let (condition, character) = (&one.condition, one.around.character);
     let speed = speed_at_work(level, tool, condition, character, false, one.teaches);
     let causes = speed_causes(level, tool, condition, character, false, one.teaches);
@@ -364,7 +390,8 @@ fn person_state(
         age: one.age,
         stats: now,
         speed: match catalogue.skills.get(&at_skill) {
-            Some(skill) => explained_speed(one, skill),
+            // The tool depends on the work: an ordinary one.
+            Some(skill) => explained_speed(one, skill, Some(settings::ORDINARY_QUALITY)),
             None => Explained::default(),
         },
         at_skill,

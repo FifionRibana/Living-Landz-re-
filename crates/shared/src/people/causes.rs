@@ -16,7 +16,10 @@ pub enum Why {
     Settler,
     Level,
     Tool,
+    BareHands,
     Material,
+    Workshop,
+    Pace,
     Teaching,
     Mood,
     Stress,
@@ -28,6 +31,12 @@ pub enum Why {
     Places,
     /// Someone full of wrath on the cell.
     WrathNearby,
+}
+
+impl Why {
+    pub fn of_tool(tool: Option<f64>) -> Self {
+        if tool.is_some() { Self::Tool } else { Self::BareHands }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -94,7 +103,7 @@ pub fn happiness_causes(
 /// Percents more or fewer, each on top of the others. Without any, the speed is 1.
 pub fn speed_causes(
     level: f64,
-    tool: f64,
+    tool: Option<f64>,
     condition: &Condition,
     character: Character,
     team: bool,
@@ -106,7 +115,7 @@ pub fn speed_causes(
     let feeling = if mood < stress { (Why::Mood, mood) } else { (Why::Stress, stress) };
     let mut factors = vec![
         (Why::Level, 0.6 + 0.06 * level),
-        (Why::Tool, tool_factor(tool)),
+        (Why::of_tool(tool), tool_factor(tool)),
         feeling,
         (Why::Fatigue, condition.tired_speed()),
         (Why::Teaching, if teaches { TEACHING_SPEED } else { 1.0 }),
@@ -114,22 +123,6 @@ pub fn speed_causes(
     factors.extend(character.speeds(team).map(|(one, factor)| (Why::Trait(one), factor)));
     let percents = |(why, factor)| Cause { why, value: 100.0 * (factor - 1.0) };
     factors.into_iter().map(percents).collect()
-}
-
-/// Points of quality: their sum is the quality.
-pub fn quality_causes(
-    level: f64,
-    threshold: f64,
-    material: f64,
-    character: Character,
-) -> Vec<Cause> {
-    let mut causes = vec![
-        Cause { why: Why::Level, value: 0.7 * (30.0 + 4.0 * (level - threshold)) },
-        Cause { why: Why::Material, value: 0.3 * material },
-    ];
-    let points = character.qualities();
-    causes.extend(points.map(|(one, value)| Cause { why: Why::Trait(one), value }));
-    causes
 }
 
 /// Points of stress that a day at work brings, or that a day of rest takes away.

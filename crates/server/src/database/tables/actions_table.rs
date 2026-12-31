@@ -1,5 +1,6 @@
 use bevy::prelude::*;
 
+use shared::goods::Pace;
 use shared::{
     ActionBaseData, ActionData, ActionSpecificTypeEnum, ActionStatusEnum, ActionTypeEnum,
     BuildBuildingAction, BuildRoadAction, BuildingTypeEnum, CraftResourceAction,
@@ -130,11 +131,15 @@ impl ScheduledActionsTable {
             }
             SpecificAction::CraftResource(a) => {
                 sqlx::query(
-                    "INSERT INTO actions.craft_resource_actions (action_id, recipe_id, quantity) VALUES ($1, $2, $3)"
+                    "INSERT INTO actions.craft_resource_actions
+                         (action_id, recipe_id, quantity, pace, least_quality)
+                     VALUES ($1, $2, $3, $4, $5)"
                 )
                 .bind(action_id as i64)
                 .bind(&a.recipe_id)
                 .bind(a.quantity as i32)
+                .bind(&a.pace.rule().slug)
+                .bind(a.least as f32)
                 .execute(&self.pool)
                 .await
                 .map_err(|e| format!("DB error: {}", e))?;
@@ -266,9 +271,9 @@ impl ScheduledActionsTable {
                     })
                 }
                 ActionSpecificTypeEnum::CraftResource => {
-                    let _craft_resource = sqlx::query(
+                    let made = sqlx::query(
                         r#"
-                            SELECT recipe_id, quantity
+                            SELECT recipe_id, quantity, pace, least_quality
                             FROM actions.craft_resource_actions
                             WHERE action_id = $1
                         "#,
@@ -279,10 +284,12 @@ impl ScheduledActionsTable {
 
                     SpecificAction::CraftResource(CraftResourceAction {
                         player_id,
-                        recipe_id: r.get("recipe_id"),
+                        recipe_id: made.get("recipe_id"),
                         chunk_id: *chunk_id,
                         cell,
-                        quantity: r.get::<i32, &str>("quantity") as u32,
+                        quantity: made.get::<i32, &str>("quantity") as u32,
+                        pace: Pace::from_slug(made.get("pace")).unwrap_or_default(),
+                        least: made.get::<f32, &str>("least_quality").into(),
                     })
                 }
                 ActionSpecificTypeEnum::HarvestResource => {
@@ -557,13 +564,12 @@ impl ScheduledActionsTable {
     pub async fn load_craft_data(
         &self,
         action_id: u64,
-    ) -> Result<Option<(u64, String, u32)>, String> {
+    ) -> Result<Option<(String, u32, Pace, f64)>, String> {
         let row = sqlx::query(
             r#"
-            SELECT sa.player_id, cra.recipe_id, cra.quantity
-            FROM actions.scheduled_actions sa
-            JOIN actions.craft_resource_actions cra ON cra.action_id = sa.id
-            WHERE sa.id = $1
+            SELECT recipe_id, quantity, pace, least_quality
+            FROM actions.craft_resource_actions
+            WHERE action_id = $1
             "#,
         )
         .bind(action_id as i64)
@@ -572,10 +578,10 @@ impl ScheduledActionsTable {
         .map_err(|e| format!("Failed to load craft data for action {}: {}", action_id, e))?;
 
         Ok(row.map(|r| {
-            let player_id: i64 = r.get("player_id");
-            let recipe_id: String = r.get("recipe_id");
             let quantity: i32 = r.get("quantity");
-            (player_id as u64, recipe_id, quantity as u32)
+            let pace = Pace::from_slug(r.get("pace")).unwrap_or_default();
+            let least: f32 = r.get("least_quality");
+            (r.get("recipe_id"), quantity as u32, pace, least.into())
         }))
     }
 

@@ -1,11 +1,20 @@
 //! What goods are worth and how they are kept. See `docs/qualite/regles.md`.
 //! Quality and freshness go from 0 to 100, 50 being the norm.
 
+mod making;
 mod piles;
 mod settings;
+mod tools;
+mod using;
 
+#[cfg(test)]
+mod tests;
+
+pub use making::*;
 pub use piles::*;
 pub use settings::*;
+pub use tools::*;
+pub use using::*;
 
 /// Five stars, by halves.
 pub fn stars(quality: f32) -> f32 {

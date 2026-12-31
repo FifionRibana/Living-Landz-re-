@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::EquipmentSlotEnum;
+use crate::goods::Pace;
 use crate::grid::GridCell;
 use crate::protocol::{
     CharacterData, ColorData, GameDataPayload, InventoryItemData, PlayerData,
@@ -53,6 +55,9 @@ pub struct ActionCraftResourceMsg {
     pub cell: GridCell,
     pub recipe_id: String,
     pub quantity: u32,
+    pub pace: Pace,
+    /// Quality asked of the materials.
+    pub least: f64,
     pub unit_ids: Vec<u64>,
     pub manner: Manner,
 }
@@ -409,6 +414,14 @@ pub struct LiquidateOrganizationMsg;
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct StopWorkMsg {
     pub action_id: u64,
+}
+
+/// The player gives an object to someone, or takes back what they have there.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+pub struct EquipItemMsg {
+    pub unit_id: u64,
+    pub slot: EquipmentSlotEnum,
+    pub instance_id: Option<u64>,
 }
 
 /// Client plays with the time of actions. The server listens in dev mode only.

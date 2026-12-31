@@ -1,6 +1,7 @@
 use bincode::{Decode, Encode};
 use sqlx::prelude::FromRow;
 
+use crate::goods::Pace;
 use crate::{
     ActionSpecificTypeEnum, ActionStatusEnum, ActionTypeEnum, BuildingSpecificTypeEnum,
     BuildingTypeEnum, ProfessionEnum, ResourceSpecificTypeEnum, TerrainChunkId, grid::GridCell,
@@ -180,6 +181,9 @@ pub struct CraftResourceAction {
     pub chunk_id: TerrainChunkId,
     pub cell: GridCell,
     pub quantity: u32,
+    pub pace: Pace,
+    /// Quality asked of the materials.
+    pub least: f64,
 }
 
 impl SpecificActionData for CraftResourceAction {
