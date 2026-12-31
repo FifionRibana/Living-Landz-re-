@@ -51,19 +51,8 @@ impl CellState {
     }
 
     pub fn slot_configuration(&self) -> SlotConfiguration {
-        // Determine slot configuration based on building type or terrain
-        if let Some(building_data) = &self.building_data {
-            // Try to get slot config from building type first
-            if let Some(building_type) = building_data.to_building_type() {
-                SlotConfiguration::for_building_type(building_type)
-            } else {
-                // Fallback to terrain type for trees or unknown buildings
-                SlotConfiguration::for_terrain_type(self.biome())
-            }
-        } else {
-            // No building, use terrain type
-            SlotConfiguration::for_terrain_type(self.biome())
-        }
+        let building = self.building_data.and_then(|b| b.to_building_type());
+        SlotConfiguration::of_cell(building, self.biome())
     }
 
     pub fn has_interior(&self) -> bool {

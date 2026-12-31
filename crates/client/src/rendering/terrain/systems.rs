@@ -7,7 +7,7 @@ use shared::atlas::BuildingAtlas;
 use shared::constants::{CHUNK_SIZE, HEX_SIZE};
 use shared::grid::GridConfig;
 use shared::{
-    BuildingSpecific, BuildingTypeEnum, TerrainChunkData, TerrainChunkId, TerrainChunkSdfData, constants,
+    TerrainChunkData, TerrainChunkId, TerrainChunkSdfData, constants,
 };
 
 use super::components::{Building, Terrain};
@@ -428,18 +428,11 @@ pub fn spawn_building(
             continue;
         }
 
-        let building_type = match &building.specific_data {
-            BuildingSpecific::ManufacturingWorkshop(data) => Some(data.workshop_type.to_building_type()),
-            BuildingSpecific::Agriculture(data) => Some(data.agriculture_type.to_building_type()),
-            BuildingSpecific::AnimalBreeding(data) => Some(data.animal_type.to_building_type()),
-            BuildingSpecific::Entertainment(data) => Some(data.entertainment_type.to_building_type()),
-            BuildingSpecific::Cult(data) => Some(data.cult_type.to_building_type()),
-            BuildingSpecific::Commerce(data) => Some(data.commerce_type.to_building_type()),
-            // The dwellings are drawn by rendering/houses.
-            _ if houses::level(base.building_type_id).is_some() => continue,
-            // Defense, etc.
-            _ => BuildingTypeEnum::from_id(base.building_type_id),
-        };
+        // The dwellings are drawn by rendering/houses.
+        if houses::level(base.building_type_id).is_some() {
+            continue;
+        }
+        let building_type = building.to_building_type();
 
         let position = grid_config
             .layout

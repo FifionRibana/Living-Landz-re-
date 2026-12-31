@@ -560,12 +560,7 @@ impl ActionProcessor {
         action_id: u64,
         action_info: &ActionInfo,
     ) -> Result<(), String> {
-        use shared::{
-            AgricultureData, AgricultureTypeEnum, AnimalBreedingData, AnimalBreedingTypeEnum,
-            BuildingBaseData, BuildingData, BuildingSpecific, BuildingTypeEnum, CommerceData,
-            CommerceTypeEnum, CultData, CultTypeEnum, EntertainmentData, EntertainmentTypeEnum,
-            ManufacturingWorkshopData, ManufacturingWorkshopTypeEnum,
-        };
+        use shared::{BuildingBaseData, BuildingData, BuildingTypeEnum};
 
         // Récupérer le type de bâtiment depuis la base de données
         let building_type_id = self
@@ -590,91 +585,11 @@ impl ActionProcessor {
             action_id
         );
 
-        // Déterminer la catégorie et le type spécifique
-        let building_specific_type = building_type.to_specific_type();
-        let category = building_type.category();
-
-        // Créer les données spécifiques selon le type de bâtiment
-        let specific_data = match building_specific_type {
-            shared::BuildingSpecificTypeEnum::ManufacturingWorkshop => {
-                let workshop_type = match building_type {
-                    BuildingTypeEnum::Forge => ManufacturingWorkshopTypeEnum::Forge,
-                    BuildingTypeEnum::Fonderie => ManufacturingWorkshopTypeEnum::Fonderie,
-                    BuildingTypeEnum::AtelierCharpentier => ManufacturingWorkshopTypeEnum::AtelierCharpentier,
-                    BuildingTypeEnum::Verrerie => ManufacturingWorkshopTypeEnum::Verrerie,
-                    _ => ManufacturingWorkshopTypeEnum::Forge,
-                };
-                BuildingSpecific::ManufacturingWorkshop(ManufacturingWorkshopData {
-                    workshop_type,
-                    variant: 0,
-                })
-            }
-            shared::BuildingSpecificTypeEnum::Agriculture => {
-                let agriculture_type = match building_type {
-                    BuildingTypeEnum::Ferme => AgricultureTypeEnum::Ferme,
-                    _ => AgricultureTypeEnum::Ferme,
-                };
-                BuildingSpecific::Agriculture(AgricultureData {
-                    agriculture_type,
-                    variant: 0,
-                })
-            }
-            shared::BuildingSpecificTypeEnum::AnimalBreeding => {
-                let animal_type = match building_type {
-                    BuildingTypeEnum::Etable => AnimalBreedingTypeEnum::Etable,
-                    BuildingTypeEnum::Porcherie => AnimalBreedingTypeEnum::Porcherie,
-                    BuildingTypeEnum::Bergerie => AnimalBreedingTypeEnum::Bergerie,
-                    BuildingTypeEnum::Ecurie => AnimalBreedingTypeEnum::Ecurie,
-                    _ => AnimalBreedingTypeEnum::Etable,
-                };
-                BuildingSpecific::AnimalBreeding(AnimalBreedingData {
-                    animal_type,
-                    variant: 0,
-                })
-            }
-            shared::BuildingSpecificTypeEnum::Entertainment => {
-                let entertainment_type = match building_type {
-                    BuildingTypeEnum::Theatre => EntertainmentTypeEnum::Theatre,
-                    _ => EntertainmentTypeEnum::Theatre,
-                };
-                BuildingSpecific::Entertainment(EntertainmentData {
-                    entertainment_type,
-                    variant: 0,
-                })
-            }
-            shared::BuildingSpecificTypeEnum::Cult => {
-                let cult_type = match building_type {
-                    BuildingTypeEnum::LieuDeCulte => CultTypeEnum::LieuDeCulte,
-                    _ => CultTypeEnum::LieuDeCulte,
-                };
-                BuildingSpecific::Cult(CultData {
-                    cult_type,
-                    variant: 0,
-                })
-            }
-            shared::BuildingSpecificTypeEnum::Commerce => {
-                let commerce_type = match building_type {
-                    BuildingTypeEnum::Cuisine => CommerceTypeEnum::Cuisine,
-                    BuildingTypeEnum::Brasserie => CommerceTypeEnum::Brasserie,
-                    BuildingTypeEnum::Abattoir => CommerceTypeEnum::Abattoir,
-                    BuildingTypeEnum::Glaciere => CommerceTypeEnum::Glaciere,
-                    BuildingTypeEnum::PlaceMarche => CommerceTypeEnum::PlaceMarche,
-                    _ => CommerceTypeEnum::Cuisine,
-                };
-                BuildingSpecific::Commerce(CommerceData {
-                    commerce_type,
-                    variant: 0,
-                })
-            }
-            _ => BuildingSpecific::Unknown(),
-        };
-
         // Créer les données de base du bâtiment
         let building_data = BuildingData {
             base_data: BuildingBaseData {
                 id: action_id,
-                category,
-                specific_type: building_specific_type,
+                category: building_type.category(),
                 building_type_id: building_type.to_id(),
                 chunk: action_info.chunk_id,
                 cell: action_info.cell,
@@ -686,7 +601,6 @@ impl ActionProcessor {
                 durability: 1.0,
                 damage: 0.0,
             },
-            specific_data,
         };
 
         // Créer le bâtiment en construction (is_built = false)

@@ -1387,7 +1387,6 @@ async fn finish_hamlet(
     let camp_data = shared::BuildingData {
         base_data: shared::BuildingBaseData {
             id: camp_id as u64,
-            specific_type: shared::BuildingSpecificTypeEnum::Unknown,
             category: shared::BuildingCategoryEnum::Residential,
             building_type_id: camp_type.to_id(),
             cell,
@@ -1397,7 +1396,6 @@ async fn finish_hamlet(
             damage: 0.0,
             created_at: now,
         },
-        specific_data: shared::BuildingSpecific::Unknown(),
     };
 
     if let Err(e) = db_tables.buildings.create_building(&camp_data).await {

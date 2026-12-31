@@ -46,18 +46,8 @@ pub fn auto_assign_unslotted_units(
         .map(|c| c.biome)
         .unwrap_or(BiomeTypeEnum::Undefined);
 
-    let slot_config = if let Some(building_data) = building {
-        // Try to get slot config from building type first
-        if let Some(building_type) = building_data.to_building_type() {
-            SlotConfiguration::for_building_type(building_type)
-        } else {
-            // Fallback to terrain type for trees or unknown buildings
-            SlotConfiguration::for_terrain_type(biome)
-        }
-    } else {
-        // No building, use terrain type
-        SlotConfiguration::for_terrain_type(biome)
-    };
+    let slot_config =
+        SlotConfiguration::of_cell(building.and_then(|b| b.to_building_type()), biome);
 
     // Get currently occupied slots
     let occupied_slots = units_cache.get_occupied_slots(&viewed_cell);

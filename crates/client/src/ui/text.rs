@@ -1053,9 +1053,6 @@ pub fn building(building: BuildingTypeEnum) -> &'static str {
         Immeuble => "Immeuble",
         GrandImmeuble => "Grand immeuble",
         ComplexeUrbain => "Complexe urbain",
-        Oak => "Chênes",
-        Cedar => "Cèdres",
-        Larch => "Mélèzes",
     }
 }
 
