@@ -110,6 +110,8 @@ pub struct DomainState {
     pub people: i32,
     pub beds: u32,
     pub needs: Vec<NeedState>,
+    /// Real seconds before there is nothing left to eat, the grain still to bake included.
+    pub reserves: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -135,6 +137,8 @@ pub enum WorkOrder {
     Craft { recipe: i32, quantity: u32, pace: Pace, least: f64 },
     Harvest(ResourceSpecificTypeEnum),
     Train(ProfessionEnum),
+    /// What the fields of the farm on the cell ask for, one after the other.
+    Tend,
 }
 
 /// Client asks what everyone on a cell would do of an order.

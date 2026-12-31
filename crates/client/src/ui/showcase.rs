@@ -32,12 +32,13 @@ use super::systems::panels::pause_menu::pause;
 use super::text::{self, Key};
 use super::theme::{self, Theme};
 use super::widgets::*;
+use crate::grid::resources::Verdict;
 use crate::states::{GameView, Overlay};
 
 type Draw = fn(&mut ChildSpawnerCommands, &mut Kit);
 
 /// File name, close to the capture's, fabric tint, content.
-const SCREENS: [(&str, f32, Draw); 50] = [
+const SCREENS: [(&str, f32, Draw); 52] = [
     ("00_connexion", 0.0, login),
     ("00_compte", 0.0, register),
     ("00_personnage", 0.0, |p, kit| {
@@ -63,8 +64,10 @@ const SCREENS: [(&str, f32, Draw); 50] = [
     ("06_choisir_batiment", 0.3, choice_screen),
     ("07_fiche_personne", 0.3, person_screen),
     ("10_a_faire", 0.3, |p, kit| side(p, kit, Overlay::Todo)),
-    ("12_rues", 0.3, |p, kit| works(p, kit, 0)),
-    ("13_maisons", 0.3, |p, kit| works(p, kit, 1)),
+    ("12_rues", 0.3, |p, kit| works(p, kit, 0, false)),
+    ("13_maisons", 0.3, |p, kit| works(p, kit, 1, false)),
+    ("13_champs_choix", 0.3, |p, kit| works(p, kit, works::FIELDS, false)),
+    ("13_champs_peints", 0.3, |p, kit| works(p, kit, works::FIELDS, true)),
     ("14_temps", 0.3, |p, kit| side(p, kit, Overlay::Time)),
     ("20_gens_liste", 0.3, |p, kit| people(p, kit, 1, 0)),
     ("21_gens_detail", 0.3, |p, kit| people(p, kit, 0, 0)),
@@ -371,6 +374,7 @@ fn tasks(theme: &Theme) -> Vec<Task> {
             cell: cell_at(i),
             place: (*place).into(),
             people: vec![(i as u64, face(theme, i).image.unwrap_or_default())],
+            field: None,
         })
         .collect()
 }
@@ -496,6 +500,8 @@ fn cell_sheet(theme: &Theme) -> CellSheet {
         site: None,
         offers: vec![],
         plan: None,
+        field: None,
+        tends: None,
     }
 }
 
@@ -636,7 +642,7 @@ fn side(p: &mut ChildSpawnerCommands, kit: &mut Kit, side: Overlay) {
     }
 }
 
-fn works(p: &mut ChildSpawnerCommands, kit: &mut Kit, tab: usize) {
+fn works(p: &mut ChildSpawnerCommands, kit: &mut Kit, tab: usize, painted: bool) {
     let theme = kit.theme.clone();
     map_with(p, kit, Overlay::Works, None);
     works::Works {
@@ -646,8 +652,38 @@ fn works(p: &mut ChildSpawnerCommands, kit: &mut Kit, tab: usize) {
         homes: offers(&theme, sheet::HOMES),
         free: true,
         sites: 1,
+        fields: fields(painted),
     }
     .draw(p, kit);
+}
+
+/// The crops to choose from, or wheat being painted.
+fn fields(painted: bool) -> fields::Fields {
+    use shared::farming::{Plant, Reach, Refusal};
+    let game = sample::game();
+    let plants = game.farming.crops.iter().map(|crop| fields::Line {
+        id: crop.id,
+        name: game.name("crop", crop.id.into(), 1).unwrap_or_default(),
+        color: crate::grid::systems::plant_color(Plant::Crop(crop)),
+    });
+    let painting = painted.then(|| fields::Painting {
+        plant: Some("Blé".into()),
+        counts: vec![
+            (Verdict::Field(Reach::Near), 6),
+            (Verdict::Field(Reach::Far), 3),
+            (Verdict::Refused(Refusal::Built), 1),
+            (Verdict::Refused(Refusal::NoRoad), 2),
+        ],
+        under: Some(Refusal::NoRoad),
+        promise: Some(fields::Promise {
+            kilos: "1\u{a0}458 kg".into(),
+            hours: Key::HoursAWeek.with(104),
+            when: Key::Around.with("5 avril"),
+            orchard: false,
+            level: 7,
+        }),
+    });
+    fields::Fields { kind: 0, plants: plants.collect(), painting }
 }
 
 fn people(p: &mut ChildSpawnerCommands, kit: &mut Kit, tab: usize, detail: usize) {
@@ -782,12 +818,14 @@ fn production(p: &mut ChildSpawnerCommands, kit: &mut Kit, tab: usize, listed: b
             .take(3)
             .zip(0..)
             .map(|(person, i)| production::Store {
+                farm: None,
                 id: person.id,
                 name: person.name,
                 face: person.face,
                 items: items(i),
             })
             .collect(),
+        reserves: Some("47 jours".into()),
     }
     .draw(p, kit);
 }

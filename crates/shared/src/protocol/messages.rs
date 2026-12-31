@@ -94,6 +94,8 @@ pub struct ActionStatusMsg {
     pub completion_time: u64,
     pub action_name: Option<String>,
     pub unit_ids: Vec<u64>,
+    /// The field they are on, for a farm's work.
+    pub field: Option<GridCell>,
 }
 
 /// Server reports an action error.
@@ -255,6 +257,33 @@ pub struct BuildingUpdateMsg {
 pub struct StreetsUpdateMsg {
     pub chunk_id: TerrainChunkId,
     pub streets: Vec<StreetData>,
+}
+
+/// Fields that changed, those given back to the grass included. Sent to everyone.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct FieldsUpdateMsg(pub Vec<crate::farming::Field>);
+
+/// Cells painted in one gesture, to grow a plant there or to give them back to the grass.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct PaintFieldsMsg {
+    pub plant: Option<i16>,
+    pub cells: Vec<GridCell>,
+}
+
+/// People tend the fields of the farm on this cell.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct TendFieldsMsg {
+    pub chunk_id: TerrainChunkId,
+    pub cell: GridCell,
+    pub unit_ids: Vec<u64>,
+    pub manner: Manner,
+}
+
+/// What the field around this cell grows next, in order; 0 is a rest.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct SetRotationMsg {
+    pub cell: GridCell,
+    pub rotation: Vec<i16>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

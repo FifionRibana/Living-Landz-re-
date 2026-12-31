@@ -33,6 +33,7 @@ const ITEMS: &str = include_str!("../../../../tools/game_seed/data/items.json");
 const RECIPES: &str = include_str!("../../../../tools/game_seed/data/recipes.json");
 const BUILDINGS: &str = include_str!("../../../../tools/game_seed/data/buildings.json");
 const HARVEST: &str = include_str!("../../../../tools/game_seed/data/harvest.json");
+const CROPS: &str = include_str!("../../../../tools/game_seed/data/cultures.json");
 const NAMES: &str = include_str!("../../../../tools/game_seed/data/translations.json");
 const SENTENCES: &str = include_str!("../../../../tools/game_seed/data/encyclopedia.fr.json");
 
@@ -192,6 +193,23 @@ pub fn game() -> GameDataCache {
             value: text(row, "name_fr"),
         }));
     }
+    let mut plants: Value = serde_json::from_str(CROPS).expect("cultures.json");
+    for list in ["crops", "orchards"] {
+        for row in plants[list].as_array_mut().expect("a list") {
+            row["params"] = row.clone();
+            row["item"] = find("items", &row["item"]).expect("an item").into();
+            if list == "crops" {
+                translations.push(TranslationEntry {
+                    entity_type: "crop".into(),
+                    entity_id: id(row).into(),
+                    language_id: 1,
+                    field: "name".into(),
+                    value: text(row, "name_fr"),
+                });
+            }
+        }
+    }
+    let farming = serde_json::from_value(plants).expect("the crops of the catalogue");
     let names: Value = serde_json::from_str(NAMES).expect("translations.json");
     let sentences: Value = serde_json::from_str(SENTENCES).expect("encyclopedia.fr.json");
     let mut add = |kind: &str, table: &str, field: &str, slug: &String, value: &Value| {
@@ -239,9 +257,11 @@ pub fn game() -> GameDataCache {
         harvest_yields,
         tree_species: vec![],
         people,
+        farming,
         translations,
         dev_mode: false,
         speed_factor: 1,
+        season_shift: 0.0,
     });
     game
 }

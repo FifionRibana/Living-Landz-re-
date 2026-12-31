@@ -4,13 +4,13 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use shared::constants::CHUNK_SIZE;
 use shared::grid::{GridCell, GridConfig};
-use shared::protocol::messages::{DebugTimeMsg, EquipItemMsg};
+use shared::protocol::messages::{DebugTimeMsg, EquipItemMsg, PaintFieldsMsg, SetRotationMsg, TendFieldsMsg};
 use shared::{BuildingTypeEnum, Manner, ProfessionEnum, ResourceSpecificTypeEnum, TerrainChunkId, UpkeepRule};
 
 use super::question::{Question, Work};
 use super::sheet::Page;
 use super::{Group, Nav, facts::Facts};
-use crate::grid::resources::SelectedHexes;
+use crate::grid::resources::{FieldBrush, SelectedHexes, Tool, Verdicts};
 use crate::networking::client::game_client::*;
 use crate::states::{GameView, Overlay};
 use crate::ui::resources::{CellState, UnitSelectionState};
@@ -30,6 +30,8 @@ pub enum Order {
     Explore,
     /// Along the preview, from the first cell chosen to the last.
     Street,
+    /// The cells painted, with the plant chosen or back to the grass.
+    Fields,
     /// The chosen person learns a trade, where they are.
     Train(ProfessionEnum),
     Dissolve,
@@ -42,6 +44,11 @@ pub enum Order {
     /// The answer about the last work ordered, which its people were too tired for.
     Answer(Manner),
     GiveUp,
+    /// The fields of the farm.
+    Tend,
+    /// Add a crop to the rotation of the field, 0 for a rest, or take one away.
+    Rotate(i16),
+    Unrotate(usize),
     /// Give an object to someone, or take it back.
     Equip(EquipItemMsg),
     /// When the craftsmen of the domain repair by themselves.
@@ -58,6 +65,9 @@ pub(super) struct Orders<'w> {
     gathers: MessageWriter<'w, SendActionHarvestResource>,
     explores: MessageWriter<'w, SendActionExplore>,
     streets: MessageWriter<'w, SendActionBuildRoad>,
+    fields: MessageWriter<'w, SendPaintFields>,
+    farms: MessageWriter<'w, SendTendFields>,
+    rotations: MessageWriter<'w, SendSetRotation>,
     trainings: MessageWriter<'w, SendActionTrainUnit>,
     ends: MessageWriter<'w, SendLiquidateOrganization>,
     debug: MessageWriter<'w, SendDebugTime>,
@@ -76,6 +86,8 @@ pub(super) fn send(
     chosen: Res<UnitSelectionState>,
     mut nav: ResMut<Nav>,
     mut orders: Orders,
+    mut brush: ResMut<FieldBrush>,
+    verdicts: Res<Verdicts>,
 ) {
     for (interaction, order) in &clicked {
         if *interaction != Interaction::Pressed {
@@ -90,6 +102,16 @@ pub(super) fn send(
                     });
                     selected.clear();
                 }
+                continue;
+            }
+            Order::Fields => {
+                let plant = match brush.tool {
+                    Some(Tool::Plant(id)) => Some(id),
+                    Some(Tool::Grass) => None,
+                    None => continue,
+                };
+                orders.fields.write(SendPaintFields(PaintFieldsMsg { plant, cells: verdicts.accepted() }));
+                brush.cells.clear();
                 continue;
             }
             Order::Train(target_profession) => {
@@ -193,6 +215,26 @@ pub(super) fn send(
                     manner: Manner::Ask,
                 }));
             }
+            Order::Tend => {
+                orders.work(Work::Tend(SendTendFields(TendFieldsMsg {
+                    chunk_id,
+                    cell,
+                    unit_ids: workers(&facts, &chosen, &cell),
+                    manner: Manner::Ask,
+                })));
+            }
+            Order::Rotate(_) | Order::Unrotate(_) => {
+                let Some(field) = facts.world.field(&cell) else { continue };
+                let mut rotation = field.rotation.clone();
+                match *order {
+                    Order::Rotate(id) => rotation.push(id),
+                    Order::Unrotate(i) if i < rotation.len() => drop(rotation.remove(i)),
+                    _ => {}
+                }
+                orders.rotations.write(SendSetRotation(SetRotationMsg { cell, rotation }));
+                // The page stays open: there may be more to change.
+                continue;
+            }
             Order::Explore => {
                 orders.explores.write(SendActionExplore {
                     cell,
@@ -200,6 +242,7 @@ pub(super) fn send(
                 });
             }
             Order::Street
+            | Order::Fields
             | Order::Train(_)
             | Order::Dissolve
             | Order::Speed(_)
@@ -252,6 +295,9 @@ impl Orders<'_> {
             }
             Work::Train(order) => {
                 self.trainings.write(order);
+            }
+            Work::Tend(order) => {
+                self.farms.write(order);
             }
         }
         *self.question = Question { work: Some(work), asked: None };

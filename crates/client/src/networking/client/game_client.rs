@@ -37,7 +37,7 @@ use shared::protocol::messages::{
     LoginSuccessMsg, LordCreateErrorMsg, LordCreatedMsg, LordDataMsg, MoveUnitToSlotMsg,
     OrganizationAtCellMsg, OrganizationLiquidatedMsg, PlayerOrganizationDataMsg,
     PopulationChangedMsg, RequestInventoryMsg, RequestOrganizationAtCellMsg,
-    RoadChunkSdfUpdateMsg, BuildingUpdateMsg, StreetsUpdateMsg, TerrainChunkDataMsg, TerritoryBorderSdfUpdateMsg,
+    RoadChunkSdfUpdateMsg, BuildingUpdateMsg, StreetsUpdateMsg, FieldsUpdateMsg, PaintFieldsMsg, SetRotationMsg, TendFieldsMsg, TerrainChunkDataMsg, TerritoryBorderSdfUpdateMsg,
     TerritoryContourUpdateMsg, UnitPositionUpdatedMsg, UnitProfessionChangedMsg,
     UnitSlotUpdatedMsg, UnitWorkStatusUpdateMsg,
 };
@@ -142,6 +142,15 @@ pub struct SendStopWork(pub u64);
 pub struct SendEquipItem(pub EquipItemMsg);
 
 #[derive(Message, Clone)]
+pub struct SendPaintFields(pub PaintFieldsMsg);
+
+#[derive(Message, Clone)]
+pub struct SendTendFields(pub TendFieldsMsg);
+
+#[derive(Message, Clone)]
+pub struct SendSetRotation(pub SetRotationMsg);
+
+#[derive(Message, Clone)]
 pub struct SendSetUpkeep(pub shared::UpkeepRule);
 
 #[derive(Message, Clone)]
@@ -234,6 +243,9 @@ impl Plugin for GameClientPlugin {
             .add_message::<SendStopWork>()
             .add_message::<SendEquipItem>()
             .add_message::<SendSetUpkeep>()
+            .add_message::<SendPaintFields>()
+            .add_message::<SendTendFields>()
+            .add_message::<SendSetRotation>()
             .add_message::<SendMoveUnitToSlot>()
             .add_message::<SendAssignUnitToSlot>()
             .add_message::<SendDebugCreateOrganization>()
@@ -265,7 +277,7 @@ impl Plugin for GameClientPlugin {
                     send_debug_delete_organization,
                     send_debug_spawn_unit,
                     send_destroy_building,
-                    (send_liquidate_organization, send_debug_time, send_stop_work, send_equip_item, send_set_upkeep),
+                    (send_liquidate_organization, send_debug_time, send_stop_work, send_equip_item, send_set_upkeep, send_paint_fields, send_farm_orders),
                     receive_lord_created,
                     receive_lord_create_error,
                 ),
@@ -289,7 +301,7 @@ impl Plugin for GameClientPlugin {
             (
                 receive_unit_profession_changed,
                 receive_unit_work_status_update,
-                (receive_road_chunk_sdf_update, receive_streets_update, receive_building_update),
+                (receive_road_chunk_sdf_update, receive_streets_update, receive_building_update, receive_fields_update),
                 receive_territory_contour_update,
                 receive_territory_border_sdf_update,
                 receive_hamlet_founded,
@@ -491,6 +503,7 @@ fn receive_action_status(
                     completion_time: msg.completion_time,
                     action_name: msg.action_name.clone(),
                     unit_ids: msg.unit_ids.clone(),
+                    field: msg.field,
                 });
 
                 // A work repeats by itself: only its end is worth a word, and the server says why.
@@ -1011,6 +1024,7 @@ fn process_pending_terrain_chunks(
                 Option<shared::RoadChunkSdfData>,
                 Vec<shared::protocol::TerritoryContourChunkData>,
                 Vec<shared::StreetData>,
+                shared::farming::Countryside,
             ),
             _,
         ) = match bincode::decode_from_slice(&decompressed, bincode::config::standard()) {
@@ -1033,6 +1047,7 @@ fn process_pending_terrain_chunks(
             road_sdf,
             contours,
             streets,
+            country,
         ) = payload;
 
         let terrain_already_loaded =
@@ -1066,6 +1081,7 @@ fn process_pending_terrain_chunks(
         // (e.g. new building constructed, unit moved in)
         cache.insert_buildings(&building_data);
         cache.insert_streets(msg.chunk_id, streets);
+        cache.insert_country(msg.chunk_id, country);
 
         for unit in &unit_data {
             let cell = unit.current_cell;
@@ -1562,6 +1578,18 @@ fn receive_streets_update(
     }
 }
 
+fn receive_fields_update(
+    mut receivers: Query<&mut MessageReceiver<FieldsUpdateMsg>>,
+    mut cache: Option<ResMut<WorldCache>>,
+) {
+    let Some(cache) = &mut cache else { return };
+    for mut receiver in receivers.iter_mut() {
+        for FieldsUpdateMsg(fields) in receiver.receive() {
+            cache.update_fields(fields);
+        }
+    }
+}
+
 /// Something was built, grows or was removed, by anyone.
 fn receive_building_update(
     mut receivers: Query<&mut MessageReceiver<BuildingUpdateMsg>>,
@@ -1839,6 +1867,35 @@ fn send_equip_item(
     for event in events.read() {
         if let Some(mut sender) = senders.iter_mut().next() {
             sender.send::<ReliableGameChannel>(event.0);
+        }
+    }
+}
+
+fn send_farm_orders(
+    mut tending: MessageReader<SendTendFields>,
+    mut rotations: MessageReader<SendSetRotation>,
+    mut tend: Query<&mut MessageSender<TendFieldsMsg>>,
+    mut rotate: Query<&mut MessageSender<SetRotationMsg>>,
+) {
+    for event in tending.read() {
+        if let Some(mut sender) = tend.iter_mut().next() {
+            sender.send::<ReliableGameChannel>(event.0.clone());
+        }
+    }
+    for event in rotations.read() {
+        if let Some(mut sender) = rotate.iter_mut().next() {
+            sender.send::<ReliableGameChannel>(event.0.clone());
+        }
+    }
+}
+
+fn send_paint_fields(
+    mut events: MessageReader<SendPaintFields>,
+    mut senders: Query<&mut MessageSender<PaintFieldsMsg>>,
+) {
+    for event in events.read() {
+        if let Some(mut sender) = senders.iter_mut().next() {
+            sender.send::<ReliableGameChannel>(event.0.clone());
         }
     }
 }

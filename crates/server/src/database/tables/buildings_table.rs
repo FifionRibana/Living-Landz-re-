@@ -11,8 +11,9 @@ use shared::{
     grid::GridCell,
 };
 use sqlx::postgres::PgRow;
-use sqlx::{FromRow, PgConnection, PgPool, Row};
+use sqlx::{Connection, FromRow, PgConnection, PgPool, Row};
 
+use super::{IS_FIELD, clear_out, hold_land, is_field};
 use crate::world::placement::is_near;
 
 /// A building and its place, before its sizes.
@@ -21,7 +22,7 @@ const SELECT: &str = "SELECT b.id, b.building_type_id, b.category_id, b.cell_q, 
     b.quality, b.condition, b.created_at,
     (extract(epoch FROM now() - b.closed_at) / 86400)::float8 AS days_closed, c.x, c.y, c.angle, c.side, c.largest,
     EXISTS (SELECT 1 FROM actions.scheduled_actions a
-        WHERE a.status_id IN (1, 2) AND a.action_type_id IN (5, 6, 7, 9)
+        WHERE a.status_id IN (1, 2) AND a.action_type_id IN (5, 6, 7, 9, 10)
         AND a.chunk_x = b.chunk_x AND a.chunk_y = b.chunk_y
         AND a.cell_q = b.cell_q AND a.cell_r = b.cell_r) AS worked
     FROM buildings.buildings_base b LEFT JOIN buildings.building_cells c ON c.building_id = b.id";
@@ -80,9 +81,15 @@ impl BuildingsTable {
         .map_err(|e| format!("Erreur DB: {e}"))
     }
 
-    /// Puts a building on its cell, finished or not.
+    /// Puts a building on its cell, finished or not. A field there refuses it.
     pub async fn insert(db: &mut PgConnection, building: &BuildingData, built: bool) -> Result<(), String> {
         let base = &building.base_data;
+        let mut db = db.begin().await.map_err(|e| format!("Erreur DB: {e}"))?;
+        // Nobody paints a field there meanwhile.
+        hold_land(&mut db).await.map_err(|e| format!("Erreur DB: {e}"))?;
+        if is_field(&mut *db, base.cell).await.map_err(|e| format!("Erreur DB: {e}"))? {
+            return Err(IS_FIELD.to_string());
+        }
         sqlx::query(
             r#"
             INSERT INTO buildings.buildings_base
@@ -105,12 +112,12 @@ impl BuildingsTable {
         .await
         .map_err(|e| format!("Failed to create building: {e}"))?;
         if let Some(place) = &base.place {
-            Self::insert_place(db, base.id, base.cell, place).await?;
+            Self::insert_place(&mut db, base.id, base.cell, place).await?;
         }
         if let Some(tier) = &base.tiers[0] {
-            Self::insert_tier(db, base.id, 1, tier, base.id, base.created_at).await?;
+            Self::insert_tier(&mut db, base.id, 1, tier, base.id, base.created_at).await?;
         }
-        Ok(())
+        db.commit().await.map_err(|e| format!("Erreur DB: {e}"))
     }
 
     /// A size of a building. `action`: the one that builds it, if it is under way; `now` is for
@@ -212,20 +219,17 @@ impl BuildingsTable {
         Ok(action.map(|id| id as u64))
     }
 
-    /// Supprime un bâtiment (en cas d'échec de construction)
+    /// The building goes; what was in it goes back to its lord.
     pub async fn delete_building(&self, building_id: u64) -> Result<(), String> {
-        // Supprime d'abord les données spécifiques - cascade devrait le faire
-        // mais on peut être explicite
-        sqlx::query(
-            r#"
-            DELETE FROM buildings.buildings_base
-            WHERE id = $1
-            "#,
-        )
-        .bind(building_id as i64)
-        .execute(&self.pool)
-        .await
-        .map_err(|e| format!("Failed to delete building: {}", e))?;
+        let failed = |e| format!("Failed to delete building: {e}");
+        let mut tx = self.pool.begin().await.map_err(failed)?;
+        clear_out(&mut tx, building_id).await.map_err(failed)?;
+        sqlx::query("DELETE FROM buildings.buildings_base WHERE id = $1")
+            .bind(building_id as i64)
+            .execute(&mut *tx)
+            .await
+            .map_err(failed)?;
+        tx.commit().await.map_err(failed)?;
 
         Ok(())
     }

@@ -77,10 +77,14 @@ pub struct GameDataPayload {
     pub tree_species: Vec<crate::TreeSpecies>,
     /// Skills, trades, needs and traits.
     pub people: crate::people::Catalogue,
+    /// What can be grown.
+    pub farming: crate::farming::Farming,
     pub translations: Vec<TranslationEntry>,
     pub dev_mode: bool,
     /// How many times faster the actions run.
     pub speed_factor: u64,
+    /// The days between the clock and the season of the game: dev mode only.
+    pub season_shift: f64,
 }
 
 #[derive(Debug, Clone, Encode, Decode, Serialize, Deserialize)]
@@ -184,4 +188,6 @@ pub struct InventoryItemData {
     pub days_left: Option<f32>,
     /// Who has it on them, and where.
     pub worn: Option<(u64, EquipmentSlotEnum)>,
+    /// The farm it is in; nothing when the lord has it.
+    pub stored: Option<GridCell>,
 }

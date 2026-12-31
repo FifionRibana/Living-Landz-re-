@@ -255,6 +255,17 @@ class BiomeTreeWeight:
 
 
 @dataclass
+class CropDef:
+    """A crop, or an orchard. The code reads its settings when the server starts."""
+
+    id: int
+    slug: str
+    kind: str
+    item_id: int
+    params: dict[str, Any]
+
+
+@dataclass
 class TranslationEntry:
     entity_type: str
     entity_id: int
@@ -301,6 +312,7 @@ class SeedData:
     harvest_yields: list[HarvestYieldDef] = field(default_factory=list)
     tree_types: list[TreeTypeDef] = field(default_factory=list)
     biome_tree_weights: list[BiomeTreeWeight] = field(default_factory=list)
+    crops: list[CropDef] = field(default_factory=list)
 
     translations: list[TranslationEntry] = field(default_factory=list)
 
@@ -643,6 +655,35 @@ def _parse_trees(
     return tree_types, weights, translations
 
 
+# ── Crop parsing ─────────────────────────────────────────────
+
+
+def _parse_crops(
+    raw: dict[str, Any], resolver: SlugResolver
+) -> tuple[list[CropDef], list[TranslationEntry]]:
+    """Parse cultures.json. An orchard has the name of its species."""
+    columns = ("id", "slug", "kind", "item", "name", "name_fr")
+    rows = raw.get("crops", []) + [
+        {"kind": "orchard"} | row for row in raw.get("orchards", [])
+    ]
+    crops = [
+        CropDef(
+            id=row["id"],
+            slug=row["slug"],
+            kind=row["kind"],
+            item_id=resolver.resolve_required("item", row["item"]),
+            params={k: v for k, v in row.items() if k not in columns},
+        )
+        for row in rows
+    ]
+    translations = [
+        TranslationEntry("crop", row["id"], LANG_CODES[lang], "name", row[key])
+        for row in raw.get("crops", [])
+        for lang, key in (("fr", "name_fr"), ("en", "name"))
+    ]
+    return crops, translations
+
+
 # ── Translation parsing ──────────────────────────────────────
 
 
@@ -762,7 +803,8 @@ def load_seed_data(data_dir: Path) -> SeedData:
       4. recipes (reference item + skill + building slugs)
       5. harvest (reference resource_specific_type + item + profession slugs)
       6. trees (reference biome names)
-      7. translations (resolve all slugs to IDs)
+      7. crops (reference item slugs)
+      8. translations (resolve all slugs to IDs)
     """
     resolver = SlugResolver()
 
@@ -843,11 +885,16 @@ def load_seed_data(data_dir: Path) -> SeedData:
     trees_raw = _load_json(data_dir / "trees.json")
     tree_types, biome_tree_weights, tree_names = _parse_trees(trees_raw, resolver)
 
-    # 7. Translations (need all slugs)
+    # 7. Crops and orchards (need item slugs)
+    crops_raw = _load_json(data_dir / "cultures.json")
+    crops, crop_names = _parse_crops(crops_raw, resolver)
+
+    # 8. Translations (need all slugs)
     translations_raw = _load_json(data_dir / "translations.json")
     translations = (
         _parse_translations(translations_raw, resolver)
         + tree_names
+        + crop_names
         + skill_names
         + _parse_encyclopedia(data_dir, people_raw, resolver)
     )
@@ -886,5 +933,6 @@ def load_seed_data(data_dir: Path) -> SeedData:
         harvest_yields=harvest_yields,
         tree_types=tree_types,
         biome_tree_weights=biome_tree_weights,
+        crops=crops,
         translations=translations,
     )

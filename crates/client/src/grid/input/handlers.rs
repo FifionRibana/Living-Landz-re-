@@ -2,13 +2,14 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 
-use crate::grid::resources::SelectedHexes;
+use crate::grid::resources::{FieldBrush, SelectedHexes};
 use crate::state::resources::WorldCache;
 use crate::states::GameView;
 use crate::camera::MainCamera;
 use crate::ui::resources::CellState;
 
 use hexx::Hex;
+use shared::farming::MAX_PAINTED;
 use shared::grid::{GridCell, GridConfig};
 
 /// Whether the cursor is on the interface: on any node that reacts to it, except the layers
@@ -35,7 +36,11 @@ pub fn handle_hexagon_selection(
     grid_config: Res<GridConfig>,
     game_view: Option<Res<State<GameView>>>,
     over_ui: OverUi,
+    brush: Res<FieldBrush>,
 ) -> Result {
+    if brush.tool.is_some() {
+        return Ok(());
+    }
     let Some(gv) = game_view else { return Ok(()) };
     if *gv.get() != GameView::Map {
         return Ok(());
@@ -78,6 +83,50 @@ pub fn handle_hexagon_selection(
     Ok(())
 }
 
+/// With a brush in hand, the cells the cursor goes over while the button is down are painted; or
+/// wiped, when it went down on a painted one.
+pub fn paint_fields(
+    mut brush: ResMut<FieldBrush>,
+    mouse: Res<ButtonInput<MouseButton>>,
+    window: Single<&Window, With<PrimaryWindow>>,
+    camera: Single<(&Camera, &GlobalTransform), With<MainCamera>>,
+    grid: Res<GridConfig>,
+    over_ui: OverUi,
+    // Where the cursor was, and whether it wipes.
+    mut stroke: Local<Option<(Hex, bool)>>,
+) {
+    if brush.tool.is_none() || !mouse.pressed(MouseButton::Left) {
+        *stroke = None;
+    }
+    if brush.tool.is_none() {
+        return;
+    }
+    let at = window.cursor_position().and_then(|at| camera.0.viewport_to_world_2d(camera.1, at).ok());
+    let hex = at.map(|at| grid.layout.world_pos_to_hex(at));
+    let under = hex.filter(|_| !over_ui.get()).map(|hex| GridCell::from_hex(&hex));
+    if brush.under != under {
+        brush.under = under;
+    }
+    if mouse.just_pressed(MouseButton::Left)
+        && let Some(cell) = under
+    {
+        *stroke = Some((cell.to_hex(), brush.cells.contains(&cell)));
+    }
+    if let (Some(to), Some((from, wipes))) = (hex, *stroke) {
+        // A fast hand jumps over cells between two frames.
+        for hex in from.line_to(to) {
+            let cell = GridCell::from_hex(&hex);
+            let painted = brush.cells.contains(&cell);
+            if wipes && painted {
+                brush.cells.retain(|one| *one != cell);
+            } else if !wipes && !painted && brush.cells.len() < MAX_PAINTED {
+                brush.cells.push(cell);
+            }
+        }
+        *stroke = Some((to, wipes));
+    }
+}
+
 /// Detect double-click on hexagons to enter cell view mode
 pub fn handle_cell_view_entry(
     mouse_button: Res<ButtonInput<MouseButton>>,
@@ -91,7 +140,11 @@ pub fn handle_cell_view_entry(
     mut next_view: ResMut<NextState<GameView>>,
     game_view: Option<Res<State<GameView>>>,
     world_cache: Res<WorldCache>,
+    brush: Res<FieldBrush>,
 ) {
+    if brush.tool.is_some() {
+        return;
+    }
     let Some(gv) = game_view else { return };
     // Only the map is behind the cursor there
     if *gv.get() != GameView::Map {

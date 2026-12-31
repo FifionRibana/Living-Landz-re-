@@ -98,10 +98,28 @@ class TestLoadSeedData:
     def test_needs(self) -> None:
         data = load_seed_data(DATA_DIR)
         assert sum(n.weight for n in data.needs) == 100
-        # Eleven kinds of food, three drinks, wood for heating, cloth and leather.
-        assert len(data.item_needs) == 17
+        # Eleven kinds of food, three drinks, wood for heating, cloth and leather, then what the
+        # fields give and people eat raw: twenty-one fruits and three vegetables.
+        assert len(data.item_needs) == 41
         food = next(n.id for n in data.needs if n.slug == "food")
         assert all(bool(g.food_group) == (g.need_id == food) for g in data.item_needs)
+
+    def test_crops(self) -> None:
+        data = load_seed_data(DATA_DIR)
+        assert sum(c.kind == "orchard" for c in data.crops) == 24
+        assert len(data.crops) == 48
+        clover = next(c for c in data.crops if c.slug == "clover")
+        assert clover.item_id == 17  # hay
+        assert clover.params["soil_cost"] == -10
+        # An orchard bears the name of its tree.
+        named = {t.entity_id for t in data.translations if t.entity_type == "crop"}
+        assert named == {c.id for c in data.crops if c.kind != "orchard"}
+        species = {t.id: t for t in data.tree_types}
+        for crop in data.crops:
+            if crop.kind == "orchard":
+                tree = species[crop.params["tree_type_id"]]
+                limits = (crop.params["temp_min"], crop.params["temp_max"])
+                assert (tree.slug, tree.temp_min_c, tree.temp_max_c) == (crop.slug, *limits)
 
     def test_traits(self) -> None:
         data = load_seed_data(DATA_DIR)

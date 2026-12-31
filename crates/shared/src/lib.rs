@@ -2,6 +2,7 @@ pub mod atlas;
 pub mod auth;
 pub mod constants;
 pub mod exploration;
+pub mod farming;
 pub mod geojson;
 pub mod goods;
 pub mod ground;

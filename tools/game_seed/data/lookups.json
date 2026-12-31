@@ -602,6 +602,10 @@
   {
    "id": 8,
    "name": "Repair"
+  },
+  {
+   "id": 9,
+   "name": "Farm"
   }
  ],
  "organization_types": [
@@ -801,6 +805,10 @@
   {
    "id": 9,
    "name": "Repair"
+  },
+  {
+   "id": 10,
+   "name": "Farm"
   }
  ],
  "action_statuses": [

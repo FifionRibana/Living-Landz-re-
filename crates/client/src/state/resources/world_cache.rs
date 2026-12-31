@@ -4,6 +4,7 @@ use shared::{
     TerrainChunkId, TerrainGlobalData,
     grid::{CellData, GridCell},
 };
+use shared::farming::{Countryside, Field};
 use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
@@ -17,6 +18,11 @@ pub struct WorldCache {
     buildings: BuildingCache,
     /// The streets of each chunk and of two cells around it.
     streets: HashMap<TerrainChunkId, Vec<StreetData>>,
+    /// The mean temperature of the year in each chunk.
+    means: HashMap<TerrainChunkId, f64>,
+    /// Those given back to the grass too, for their soil.
+    fields: HashMap<GridCell, Field>,
+    fields_version: u64,
     /// Chunks whose trees must be planted again.
     changed_ground: HashSet<TerrainChunkId>,
     ocean: OceanCache,
@@ -662,20 +668,62 @@ impl WorldCache {
         self.streets.get(chunk).map_or(&[], Vec::as_slice)
     }
 
+    pub fn streets(&self) -> impl Iterator<Item = &StreetData> {
+        self.streets.values().flatten()
+    }
+
+    // FIELDS
+    pub fn insert_country(&mut self, chunk: TerrainChunkId, country: Countryside) {
+        self.means.insert(chunk, country.mean);
+        self.fields.retain(|_, field| field.chunk != chunk);
+        self.fields_version += 1;
+        self.update_fields(country.fields);
+    }
+
+    /// Fields that changed, in the chunks that are loaded.
+    pub fn update_fields(&mut self, fields: Vec<Field>) {
+        for field in fields.into_iter().filter(|field| self.means.contains_key(&field.chunk)) {
+            self.fields.insert(field.cell, field);
+            self.fields_version += 1;
+        }
+    }
+
+    pub fn fields(&self) -> impl Iterator<Item = &Field> {
+        self.fields.values().filter(|field| !field.is_left())
+    }
+
+    pub fn field(&self, cell: &GridCell) -> Option<&Field> {
+        self.fields.get(cell).filter(|field| !field.is_left())
+    }
+
+    /// The fertility of a land that is or was a field.
+    pub fn soil(&self, cell: &GridCell) -> Option<f64> {
+        self.fields.get(cell).map(|field| field.fertility)
+    }
+
+    pub fn mean(&self, chunk: &TerrainChunkId) -> Option<f64> {
+        self.means.get(chunk).copied()
+    }
+
+    /// Another number each time a field changes.
+    pub fn fields_version(&self) -> u64 {
+        self.fields_version
+    }
+
     pub fn loaded_buildings(&self) -> impl Iterator<Item = &BuildingData> {
         self.buildings.loaded.values()
     }
 
-    /// The cells of a chunk with trees, and without a building.
+    /// The cells of a chunk with trees, and without a building nor a field.
     pub fn forests_for_chunk(&self, chunk: &TerrainChunkId) -> Vec<(GridCell, Forest)> {
         let cells = self.cells.iter_cells().filter(|c| c.chunk == *chunk);
         cells
-            .filter(|c| self.get_building(&c.cell).is_none())
+            .filter(|c| self.get_building(&c.cell).is_none() && self.field(&c.cell).is_none())
             .filter_map(|c| Some((c.cell, c.forest?)))
             .collect()
     }
 
-    /// Something was built or removed there: the trees must be planted again.
+    /// Something was built, removed or cultivated there: the trees must be planted again.
     pub fn change_ground(&mut self, chunk: TerrainChunkId) {
         self.changed_ground.insert(chunk);
     }
@@ -708,8 +756,13 @@ impl WorldCache {
         center: &TerrainChunkId,
         max_distance: i32,
     ) -> (Vec<i64>, Vec<BuildingData>) {
-        self.streets
-            .retain(|id, _| (id.x - center.x).abs() <= max_distance && (id.y - center.y).abs() <= max_distance);
+        let near =
+            |id: &TerrainChunkId| (id.x - center.x).abs() <= max_distance && (id.y - center.y).abs() <= max_distance;
+        self.streets.retain(|id, _| near(id));
+        self.means.retain(|id, _| near(id));
+        let known = self.fields.len();
+        self.fields.retain(|_, field| near(&field.chunk));
+        self.fields_version += u64::from(self.fields.len() < known);
         self.buildings.unload_distant(center, max_distance)
     }
 

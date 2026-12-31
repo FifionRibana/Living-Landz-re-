@@ -1,7 +1,11 @@
 //! The orders under way and what the domain keeps.
 
+use std::collections::BTreeSet;
+
 use bevy::prelude::*;
+use shared::BuildingTypeEnum;
 use shared::goods::stars;
+use shared::grid::GridCell;
 
 use super::facts::{Facts, Task};
 use super::frame::*;
@@ -37,11 +41,15 @@ pub struct Production {
     /// The number of the pile shown.
     pub open: u64,
     pub stores: Vec<Store>,
+    /// How long the domain can eat.
+    pub reserves: Option<String>,
 }
 
-/// What someone carries. The server has no other reserve yet.
+/// What someone carries, or what a farm keeps.
 #[derive(PartialEq)]
 pub struct Store {
+    /// The farm it is in.
+    pub farm: Option<GridCell>,
     pub id: u64,
     pub name: String,
     pub face: Handle<Image>,
@@ -65,22 +73,31 @@ pub(super) fn update(
         tasks: facts.tasks(),
         open: nav.at(Group::Pile) as u64,
         stores: stores(&facts),
+        reserves: facts.reserves(),
     });
     show(&mut commands, &mut kit, &drawn, screen);
 }
 
 fn stores(facts: &Facts) -> Vec<Store> {
     let people = facts.people();
-    let all = people.iter().filter_map(|person| {
-        let piles = facts.stock.get_inventory(person.id)?;
-        let mut items: Vec<_> =
-            piles.iter().map(|pile| object(facts, &people, Some(person), pile)).collect();
-        items.sort_by(|a, b| a.name.cmp(&b.name).then(b.quality.total_cmp(&a.quality)));
-        (!items.is_empty()).then(|| Store {
-            id: person.id,
-            name: person.first_name.clone(),
-            face: person.face.clone(),
-            items,
+    let all = people.iter().flat_map(|person| {
+        let piles = facts.stock.get_inventory(person.id).map_or(&[][..], Vec::as_slice);
+        // On them, then in their farms.
+        let places: BTreeSet<_> = piles.iter().map(|pile| pile.stored.map(|cell| (cell.q, cell.r))).collect();
+        let people = &people;
+        places.into_iter().map(move |place| {
+            let farm = place.map(|(q, r)| GridCell { q, r });
+            let here = piles.iter().filter(|pile| pile.stored == farm);
+            let mut items: Vec<_> = here.map(|pile| object(facts, people, Some(person), pile)).collect();
+            items.sort_by(|a, b| a.name.cmp(&b.name).then(b.quality.total_cmp(&a.quality)));
+            let house = farm.and_then(|_| facts.building_image(BuildingTypeEnum::Ferme));
+            Store {
+                farm,
+                id: person.id,
+                name: farm.map_or(person.first_name.clone(), |cell| facts.place(&cell)),
+                face: house.unwrap_or(person.face.clone()),
+                items,
+            }
         })
     });
     all.collect()
@@ -113,6 +130,13 @@ impl Region for Production {
                             words(p, &theme, Group::Stores, &ways, self.listed as usize);
                         }
                     });
+                    if let Some(time) = self.reserves.as_ref().filter(|_| self.tab == RESERVES) {
+                        p.spawn(row(8.0)).with_children(|p| {
+                            p.spawn(theme.icon("pain", 18.0, theme::TEXT));
+                            p.spawn(theme.bold(Key::ReservesLast.with(time), 16.0, theme::TEXT));
+                            p.spawn(theme.text(Key::ReservesCount, theme::MUTED));
+                        });
+                    }
                     let soon = lost_soon(self.stores.iter().flat_map(|store| &store.items));
                     if let Some(words) = soon.filter(|_| self.tab == RESERVES) {
                         p.spawn(row(8.0)).with_children(|p| {
@@ -237,7 +261,7 @@ impl Production {
                     };
                     token(p, &mut kit.tokens, face, vec2(47.0, 54.0)).insert((
                         Button,
-                        Go::Detail(store.id),
+                        store.farm.map_or(Go::Detail(store.id), Go::Cell),
                         Tooltip(store.name.clone()),
                     ));
                     p.spawn(Node {
@@ -305,7 +329,7 @@ impl Production {
                     cell(p, widths[4]).with_children(|p| item.keeps_line(p, theme));
                     cell(p, widths[5]).with_children(|p| {
                         let name = theme.text(store.name.clone(), theme::TEXT);
-                        link(p, name, Go::Detail(store.id));
+                        link(p, name, store.farm.map_or(Go::Detail(store.id), Go::Cell));
                     });
                 });
             }

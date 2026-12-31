@@ -1,15 +1,14 @@
 //! The goods of a domain go bad with time, wherever its lord is. There is no transport yet: each
 //! good is where it keeps best, in a building of the domain, or else outside.
 
-use shared::goods::{Pile, best_place, days_left, keep, manure, seasoned_days};
+use shared::goods::{Pile, best_place, days_left, day_of_year, keep, manure, seasoned_days};
 use shared::grid::GridCell;
 use shared::people::settings::{CATCH_UP_DAYS, ORDINARY_QUALITY};
 use shared::{BuildingTypeEnum, ItemDefinition};
 use sqlx::PgConnection;
 
 use crate::action_processor::ActionProcessor;
-use crate::database::tables::{Goods, Perishable, Place, spoil, transfer};
-use crate::upkeep::{MILD, day_of_year};
+use crate::database::tables::{Goods, Perishable, Place, hold, spoil, stores, transfer};
 
 const MANURE: &str = "manure";
 
@@ -72,12 +71,12 @@ impl ActionProcessor {
             .collect();
 
         let center = self.grid_config.layout.hex_to_world_pos(GridCell { q, r }.to_hex());
-        let mean = self.world.temperature_at(center).map_or(MILD, f64::from);
+        let mean = self.world.mean_at(center);
         let speed = self.dev_config.speed_factor() as f64;
         Ok(Some(Keeping { buildings, mean, today: day_of_year(), speed }))
     }
 
-    /// Bring the freshness of what a lord has up to date. True when some of it has rotted. To be
+    /// Bring the freshness of what a lord has, in their farms too, up to date. True when some of it has rotted. To be
     /// called in a transaction.
     pub(crate) async fn keep_goods(
         &self,
@@ -85,7 +84,11 @@ impl ActionProcessor {
         lord: u64,
         keeping: &Keeping,
     ) -> Result<bool, sqlx::Error> {
-        let rotten = spoil(db, Place::Person(lord), |goods| keeping.left(goods)).await?;
+        hold(db, &[Place::Person(lord)]).await?;
+        let mut rotten = 0;
+        for place in stores(db, lord).await? {
+            rotten += spoil(db, place, |goods| keeping.left(goods)).await?;
+        }
         let made = manure(rotten, rand::random());
         let mut items = self.game_state.item_definitions.iter();
         if made > 0 && let Some(item) = items.find(|item| item.slug == MANURE) {

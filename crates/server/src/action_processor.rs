@@ -11,7 +11,7 @@ use tokio::sync::{Mutex, RwLock};
 
 use crate::road::{RoadSegment, street_path};
 use crate::database::client::DatabaseTables;
-use crate::database::tables::{BuildingsTable, Goods, Place, inventory, transfer};
+use crate::database::tables::{BuildingsTable, Goods, Place, hold, inventory, stores, take, transfer};
 use crate::dev::DevConfig;
 use crate::networking::server::bridge::{BridgeEvent, BridgeSender};
 use crate::world::placement::{can_grow, can_lay_street, choose_place, show_building};
@@ -49,6 +49,8 @@ pub struct ActionInfo {
     pub forced: bool,
     /// Those who are busy with it.
     pub unit_ids: Vec<u64>,
+    /// The field they are on, for a farm's work.
+    pub field: Option<GridCell>,
 }
 
 impl ActionInfo {
@@ -474,6 +476,7 @@ impl ActionProcessor {
                         completion_time: action_info.completion_time,
                         action_name: action_info.name.clone(),
                         unit_ids: action_info.unit_ids.clone(),
+                        field: None,
                     },
                 );
 
@@ -540,9 +543,10 @@ impl ActionProcessor {
         let tier = shared::Tier::new(kind, Some([info.start_time, info.completion_time]));
 
         let mut tx = self.db_tables.pool.begin().await.map_err(|e| e.to_string())?;
+        hold(&mut tx, &[Place::Person(lord)]).await.map_err(|e| e.to_string())?;
+        let places = stores(&mut tx, lord).await.map_err(|e| e.to_string())?;
         for cost in costs {
-            let (from, item, quantity) = (Place::Person(lord), cost.item_id, cost.quantity);
-            transfer(&mut tx, Goods::Some { from, item, quantity, least: 0.0 }, None)
+            take(&mut tx, &places, cost.item_id, cost.quantity, 0.0)
                 .await
                 .map_err(|e| e.to_string())?
                 .ok_or_else(|| format!("Il manque : {}", self.game_state.item_name(cost.item_id, 1)))?;
@@ -1565,6 +1569,7 @@ impl ActionProcessor {
                     completion_time: action_info.completion_time,
                     action_name: None,
                     unit_ids: vec![],
+                    field: None,
                 },
             );
 
@@ -1608,6 +1613,7 @@ impl ActionProcessor {
         let completion_time =
             action_data.base_data.start_time + (action_data.base_data.duration_ms / 1000);
         self.add_action(ActionInfo {
+            field: None,
             action_id,
             player_id: action_data.base_data.player_id,
             chunk_id: action_data.base_data.chunk,

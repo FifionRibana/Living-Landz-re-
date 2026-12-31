@@ -1,5 +1,6 @@
 #import bevy_sprite::mesh2d_vertex_output::VertexOutput
 #import "shaders/rendu_carte.wgsl"::{plage, berge_lac, sur, lin}
+#import "shaders/fields.wgsl"::{FieldParams, field_ground, paint_fields}
 #import "shaders/biomes.wgsl"::{BiomePalette, biome_blend, get_biome_palette}
 
 // Distance to the sea (r) and to the lakes (g), positive on land.
@@ -23,6 +24,8 @@
 @group(2) @binding(21) var<uniform> debug_params: vec4<f32>; // x = slope_debug_enabled
 // LL-B: metric scale for physical slope on the Ymir path. x=0 on the Azgaar path.
 @group(2) @binding(24) var<uniform> metric_params: vec4<f32>; // x=metres_per_cell, y=metres_per_height_unit, z=sea_level_norm, w=cliff_threshold_deg
+@group(2) @binding(25) var field_cells: texture_2d<f32>;
+@group(2) @binding(26) var<uniform> field_params: FieldParams;
 
 // --- Roche (pour futures falaises) ---
 const ROCK_LIGHT:    vec3<f32> = vec3<f32>(0.52, 0.48, 0.42);
@@ -486,6 +489,26 @@ fn render_road(
     return mix(terrain_color, road_color, road_mask);
 }
 
+/// Metres on the ground to the edge of the nearest street. Its texture holds distances as they
+/// are on the screen, where a metre up is half a metre across.
+fn metres_to_road(uv: vec2<f32>) -> f32 {
+    const REACH: f32 = 50.0;
+    if (road_params.x < 0.5) { return 1000.0; }
+    let distance = (textureSampleLevel(road_sdf_texture, road_sdf_sampler, uv, 0.0).r * 2.0 - 1.0) * REACH;
+    // Too far to touch a field, or in the middle of the street.
+    if (abs(distance) > 25.0) { return distance; }
+    let step = 3.0 / chunk_info.zw;
+    let slope = vec2(
+        textureSampleLevel(road_sdf_texture, road_sdf_sampler, uv + vec2(step.x, 0.0), 0.0).r
+            - textureSampleLevel(road_sdf_texture, road_sdf_sampler, uv - vec2(step.x, 0.0), 0.0).r,
+        textureSampleLevel(road_sdf_texture, road_sdf_sampler, uv + vec2(0.0, step.y), 0.0).r
+            - textureSampleLevel(road_sdf_texture, road_sdf_sampler, uv - vec2(0.0, step.y), 0.0).r,
+    ) * 2.0 * REACH / 6.0;
+    // How much the distance changes in a metre on the ground.
+    let per_metre = length(vec2(slope.x * 1.4142136, slope.y * 0.7071068)) / field_params.metres_per_unit;
+    return distance / max(per_metre, 0.5);
+}
+
 fn is_on_road(
     uv: vec2<f32>,
     road_sdf_tex: texture_2d<f32>,
@@ -520,6 +543,8 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let chunk_offset = vec2<f32>(chunk_info.x, chunk_info.y);
     let chunk_size = vec2<f32>(chunk_info.z, chunk_info.w);
     let world_pos = chunk_offset + uv_corrected * chunk_size;
+    // World units per pixel.
+    let pixel = fwidth(in.uv.x) * chunk_size.x;
 
     // Global UVs for biome and heightmap (world-space, 0-1 over entire map)
     let world_total = vec2<f32>(biome_params.z, biome_params.w);
@@ -694,6 +719,12 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var color = mix(vegetation, painterly_rock(world_pos, slope_dir), rock_factor);
     if (has_shore) {
         color = paint_shores(color, shores, world_pos, global_uv, flatness);
+    }
+
+    if (field_params.present > 0.5) {
+        let local = in.uv * chunk_size;
+        let on_ground = field_ground(world_pos, field_params.metres_per_unit);
+        color = paint_fields(color, field_cells, field_params, local, on_ground, metres_to_road(in.uv), pixel);
     }
 
     let has_roads = road_params.x;

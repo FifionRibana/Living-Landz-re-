@@ -10,6 +10,9 @@ use crate::world::components::shore_distance;
 /// ground pulls no more, or a cliff would push the sea out of its own cells.
 const SHORE_RELIEF: f32 = 0.001;
 
+/// The mean of the year where the map tells no temperature, in °C.
+const MILD: f64 = 10.0;
+
 /// Pre-computed global data held in server memory.
 /// Source images + parameters for on-demand per-chunk generation.
 #[derive(Resource)]
@@ -189,6 +192,16 @@ impl WorldGlobalState {
         let size = UVec2::from(map.dimensions());
         let p = (pos / self.map_size * size.as_vec2()).as_uvec2().min(size - 1);
         Some(map.get_pixel(p.x, p.y)[0] as f32 / 100.0)
+    }
+
+    /// The same, or a mild one on a map that has none.
+    pub fn mean_at(&self, pos: Vec2) -> f64 {
+        self.temperature_at(pos).map_or(MILD, f64::from)
+    }
+
+    /// The one of all the fields of a chunk.
+    pub fn chunk_mean(&self, chunk: &TerrainChunkId) -> f64 {
+        self.mean_at((Vec2::new(chunk.x as f32, chunk.y as f32) + 0.5) * constants::CHUNK_SIZE)
     }
 
     /// Distance to the sea, then to the lakes, around one chunk, in world units.

@@ -1,5 +1,6 @@
 use bevy::prelude::*;
 
+use shared::farming::Task;
 use shared::goods::Pace;
 use shared::{
     ActionBaseData, ActionData, ActionSpecificTypeEnum, ActionStatusEnum, ActionTypeEnum,
@@ -173,7 +174,19 @@ impl ScheduledActionsTable {
                 .await
                 .map_err(|e| format!("DB error: {}", e))?;
             }
-            _ => {}
+            SpecificAction::Farm(a) => {
+                sqlx::query(
+                    "INSERT INTO actions.farm_actions (action_id, cell_q, cell_r, task) VALUES ($1, $2, $3, $4)"
+                )
+                .bind(action_id as i64)
+                .bind(a.cell.q)
+                .bind(a.cell.r)
+                .bind(a.task)
+                .execute(&self.pool)
+                .await
+                .map_err(|e| format!("DB error: {}", e))?;
+            }
+            SpecificAction::Unknown() => {}
         }
 
         Ok(())
@@ -382,7 +395,7 @@ impl ScheduledActionsTable {
                         content: r.get("message_content"),
                     })
                 }
-                ActionSpecificTypeEnum::Repair => continue,
+                ActionSpecificTypeEnum::Repair | ActionSpecificTypeEnum::Farm => continue,
                 ActionSpecificTypeEnum::TrainUnit => {
                     let train_row = sqlx::query(
                         r#"
@@ -424,11 +437,12 @@ impl ScheduledActionsTable {
         let rows = sqlx::query(
             r#"
             SELECT * FROM (
-                SELECT a.*, ARRAY(
+                SELECT a.*, f.cell_q AS field_q, f.cell_r AS field_r, ARRAY(
                     SELECT id FROM units.units WHERE working_on_action_id = a.id
                     UNION SELECT unit_id FROM actions.move_unit_actions WHERE action_id = a.id
                 ) AS unit_ids
                 FROM actions.scheduled_actions a
+                LEFT JOIN actions.farm_actions f ON f.action_id = a.id
                 WHERE status_id IN (1, 2)
                    OR id IN (SELECT working_on_action_id FROM units.units)
             ) known
@@ -463,6 +477,7 @@ impl ScheduledActionsTable {
                     .into_iter()
                     .map(|id| id as u64)
                     .collect(),
+                field: Option::zip(row.get("field_q"), row.get("field_r")).map(|(q, r)| GridCell { q, r }),
             })
         });
         Ok(actions.collect())
@@ -550,6 +565,17 @@ impl ScheduledActionsTable {
         .map_err(|e| format!("Failed to update action status: {}", e))?;
 
         Ok(())
+    }
+
+    /// The field and the task of a farm's work.
+    pub async fn load_farm_data(&self, action_id: u64) -> Result<Option<(GridCell, Task)>, String> {
+        let found: Option<(i32, i32, Task)> =
+            sqlx::query_as("SELECT cell_q, cell_r, task FROM actions.farm_actions WHERE action_id = $1")
+                .bind(action_id as i64)
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(|e| format!("Failed to load farm data for action {action_id}: {e}"))?;
+        Ok(found.map(|(q, r, task)| (GridCell { q, r }, task)))
     }
 
     /// Charge les données d'une action HarvestResource

@@ -4,12 +4,22 @@
 //! the season.
 //! `cargo vitrine -- --trees --images` saves them to `target/vitrine`, then quits.
 
+use std::collections::HashSet;
+
 use bevy::prelude::*;
 use bevy::sprite_render::Material2dPlugin;
 use shared::constants::{HEX_RATIO, HEX_SIZE, METRES_PER_UNIT};
 
 use super::*;
 use crate::rendering::houses::showcase::{self, CurrentImage, Images};
+
+/// What `cargo vitrine -- --fields` plants: the fields of its landscapes and their streets.
+#[derive(Resource)]
+pub struct Country {
+    pub plots: HashMap<GridCell, Plot>,
+    pub streets: Vec<StreetData>,
+    pub slugs: HashMap<i16, String>,
+}
 
 /// World units per pixel at the scale of the capture.
 const ZOOM: f32 = 1.0 / (4.2 * METRES_PER_UNIT);
@@ -40,19 +50,25 @@ const LANDSCAPES: [(u8, [u8; 3], [&str; 3], f32); 9] = [
 
 pub fn run() {
     let mut app = showcase::app("Living Landz : arbres", IMAGES);
+    seasons(&mut app);
+    app.add_systems(Startup, camera).add_systems(Update, landscapes.run_if(resource_added::<TreeAtlas>));
+    app.run();
+}
+
+/// Draws the trees of the season, and saves the images once they are ready.
+pub fn seasons(app: &mut App) {
     app.add_plugins((
         Material2dPlugin::<TreeMaterial>::default(),
         Material2dPlugin::<ShadowMaterial>::default(),
     ))
     .insert_resource(TreeSeason(Season::today()))
-    .add_systems(Startup, camera)
     .add_systems(
         Update,
         (
             choose_season,
             atlas::load.run_if(resource_changed::<TreeSeason>),
             atlas::join.run_if(resource_exists::<Loading>),
-            landscapes.run_if(resource_added::<TreeAtlas>),
+            country.run_if(resource_added::<TreeAtlas>.and(resource_exists::<Country>)),
         )
             .chain(),
     );
@@ -60,7 +76,6 @@ pub fn run() {
         let ready = resource_exists::<TreeAtlas>.and(not(resource_exists::<Loading>));
         app.add_systems(Update, showcase::save_images.run_if(ready).before(choose_season));
     }
-    app.run();
 }
 
 fn choose_season(
@@ -106,7 +121,38 @@ fn landscapes(
             }));
         }
     }
-    let (tree_mesh, shadow_mesh) = into_meshes(&mut trees);
+    spawn(&mut commands, &mut trees, &atlas, &mut meshes, &mut materials, &mut shadow_materials);
+}
+
+fn country(
+    mut commands: Commands,
+    country: Res<Country>,
+    atlas: Res<TreeAtlas>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<TreeMaterial>>,
+    mut shadow_materials: ResMut<Assets<ShadowMaterial>>,
+) {
+    let layout = HexLayout::flat().with_scale(HEX_RATIO * HEX_SIZE);
+    let chunks = country.plots.keys().flat_map(|cell| cell.to_hex().range(1));
+    let chunks: HashSet<_> = chunks.map(|cell| GridCell::from_hex(&cell).to_chunk_id(&layout)).collect();
+    let slugs = country.slugs.iter().map(|(id, slug)| (*id, slug.as_str())).collect();
+    let started = std::time::Instant::now();
+    let grown = chunks.iter().flat_map(|chunk| cultivated(&layout, *chunk, &country.plots, &country.streets, &slugs));
+    let mut trees: Vec<_> = grown.map(|tree| Standing { ground: [9.0 / 15.0, 9.0 / 15.0, 0.0], ..tree }).collect();
+    let took = started.elapsed().as_secs_f32() * 1000.0;
+    info!("{} trees and bushes on {} chunks in {took:.1} ms", trees.len(), chunks.len());
+    spawn(&mut commands, &mut trees, &atlas, &mut meshes, &mut materials, &mut shadow_materials);
+}
+
+fn spawn(
+    commands: &mut Commands,
+    trees: &mut [Standing],
+    atlas: &TreeAtlas,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<TreeMaterial>,
+    shadow_materials: &mut Assets<ShadowMaterial>,
+) {
+    let (tree_mesh, shadow_mesh) = into_meshes(trees);
     commands.spawn((Mesh2d(meshes.add(tree_mesh)), MeshMaterial2d(materials.add(TreeMaterial::new(atlas.0.clone())))));
     commands.spawn((
         Mesh2d(meshes.add(shadow_mesh)),

@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::action_processor::ActionProcessor;
 use crate::database::client::DatabaseTables;
-use crate::database::tables::{BuildingsTable, Place, stock};
+use crate::database::tables::{BuildingsTable, Goods, IS_FIELD, Place, hold, is_field, stock, stores, transfer};
 use crate::dev::DevConfig;
 use crate::units::PortraitGenerator;
 use crate::work::{Order, Post};
@@ -144,6 +144,16 @@ pub fn start_action_rpc_handler(
                     action_processor
                         .order_work(post, Order::Train(target_profession), vec![unit_id], manner)
                         .await;
+                }
+                ActionRequest::TendFields { player_id, asked } => {
+                    let post = Post { player_id, chunk_id: asked.chunk_id, cell: asked.cell };
+                    action_processor.order_work(post, Order::Tend, asked.unit_ids, asked.manner).await;
+                }
+                ActionRequest::SetRotation { player_id, asked } => {
+                    action_processor.set_rotation(player_id, asked).await;
+                }
+                ActionRequest::PaintFields { player_id, asked } => {
+                    action_processor.paint_fields(player_id, asked).await;
                 }
                 ActionRequest::SetUpkeep { player_id, rule } => {
                     action_processor.set_upkeep(player_id, rule).await;
@@ -315,7 +325,7 @@ pub fn start_action_rpc_handler(
                     action_processor.finish_now(player_id, action_id).await;
                 }
                 ActionRequest::LiquidateOrganization { player_id } => {
-                    handle_liquidate_organization(player_id, &bridge_sender, &db_tables).await;
+                    handle_liquidate_organization(player_id, &bridge_sender, &db_tables, &action_processor).await;
                 }
             }
         }
@@ -435,6 +445,7 @@ async fn handle_move_unit(
                 completion_time: start_time + (duration_ms / 1000),
                 action_name: None,
                 unit_ids: vec![],
+                field: None,
             });
         }
         Err(e) => {
@@ -521,7 +532,9 @@ async fn handle_build_building(
 
         if !costs.is_empty() {
             let read = async {
-                stock(&mut *db_tables.pool.acquire().await?, Place::Person(lord_unit_id), 0.0).await
+                let mut db = db_tables.pool.acquire().await?;
+                let places = stores(&mut db, lord_unit_id).await?;
+                stock(&mut db, &places, 0.0).await
             };
             let stock = match read.await {
                 Ok(stock) => stock,
@@ -616,6 +629,7 @@ async fn handle_build_building(
                 completion_time: start_time + (duration_ms / 1000),
                 action_name: None,
                 unit_ids: vec![],
+                field: None,
             });
         }
         Err(e) => {
@@ -652,6 +666,9 @@ async fn can_build_on(
     .map_err(|e| format!("Erreur DB: {e}"))?;
     if elsewhere {
         return Err("Cette terre appartient à un autre domaine".to_string());
+    }
+    if is_field(&db_tables.pool, cell).await.map_err(|e| format!("Erreur DB: {e}"))? {
+        return Err(IS_FIELD.to_string());
     }
     let standing = db_tables.buildings.load_on(&cell).await?;
     standing.map_or(Ok(()), |building| can_grow(&building, kind).map(|_| ()))
@@ -743,6 +760,7 @@ async fn handle_build_road(
                 completion_time: start_time + (duration_ms / 1000),
                 action_name: None,
                 unit_ids: vec![],
+                field: None,
             });
         }
         Err(e) => {
@@ -1230,6 +1248,7 @@ async fn handle_found_hamlet(
         completion_time,
         action_name: Some("Fondation du hameau".to_string()),
         unit_ids: vec![lord.id],
+        field: None,
     });
 
     tracing::info!(
@@ -1285,6 +1304,9 @@ async fn can_found_hamlet(
     .map_err(|e| format!("Erreur DB: {e}"))?;
     if db_tables.buildings.is_built_on(cell).await? {
         return Err("Il y a déjà un bâtiment sur cette case".to_string());
+    }
+    if is_field(&db_tables.pool, cell).await.map_err(|e| format!("Erreur DB: {e}"))? {
+        return Err(IS_FIELD.to_string());
     }
     match led {
         Some(id) => Err(format!("Vous avez déjà une organisation (ID: {id})")),
@@ -1486,6 +1508,7 @@ async fn finish_hamlet(
             .as_secs(),
         action_name: Some("Fondation du hameau".to_string()),
         unit_ids: vec![lord_id],
+        field: None,
     });
 
     bridge_sender.send(BridgeEvent::BroadcastActionCompleted {
@@ -1879,6 +1902,8 @@ async fn handle_destroy_building(
 
     show_building(db_tables, bridge_sender, cell).await;
     action_processor.show_worn(player_id, None).await;
+    // What was in it is theirs again.
+    action_processor.show_stock(player_id, lord.id).await;
 
     // 5. Recalculate capacity and clamp population
     let capacity = calculate_housing_capacity_for_org(db_tables, org_id).await;
@@ -1919,6 +1944,7 @@ async fn handle_liquidate_organization(
     player_id: u64,
     bridge_sender: &BridgeSender,
     db_tables: &DatabaseTables,
+    action_processor: &ActionProcessor,
 ) {
     let lord = match db_tables.units.load_lord_for_player(player_id).await {
         Ok(Some(lord)) => lord,
@@ -1966,7 +1992,21 @@ async fn handle_liquidate_organization(
     })
     .collect();
 
-    // Order matters: delete buildings first (needs territory_cells), then clean up
+    // Order matters: the fields know their farms and the buildings their territory
+    action_processor.leave_fields(org_id).await;
+
+    // What is in the farms goes back to the lord
+    let emptied = async {
+        let mut tx = db_tables.pool.begin().await?;
+        hold(&mut tx, &[Place::Person(lord.id)]).await?;
+        for from in stores(&mut tx, lord.id).await?.into_iter().skip(1) {
+            transfer(&mut tx, Goods::All { from }, Some(Place::Person(lord.id))).await?;
+        }
+        tx.commit().await
+    };
+    if let Err(e) = emptied.await {
+        tracing::error!("The farms of domain {org_id} were not emptied: {e}");
+    }
 
     // 1. Delete player-built buildings in territory. The first camp too: domains
     // founded before the zones were computed may have it outside their land.

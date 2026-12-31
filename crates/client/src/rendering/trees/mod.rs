@@ -1,7 +1,9 @@
-//! The trees of the forests, see docs/arbres/regles.md. They are not entities: one mesh
-//! holds all those of a chunk, another their shadows.
+//! The trees of the forests, see docs/arbres/regles.md, those of the orchards and the hedges,
+//! see docs/champs/regles.md. They are not entities: one mesh holds all those of a chunk,
+//! another their shadows.
 
 mod atlas;
+pub mod fields;
 mod layout;
 mod material;
 #[cfg(feature = "showcase")]
@@ -30,7 +32,9 @@ use crate::state::resources::{GameDataCache, WorldCache};
 use crate::states::AppState;
 use crate::ui::debug::layer_state::{DebugLayer, DebugLayerVisibility};
 use crate::ui::screens::clock::Season;
+use self::fields::{Plot, Plots};
 use atlas::{Loading, Picture, Pictures, TreeAtlas, TreeSeason, pictures};
+use layout::Tree;
 use material::TreeMaterial;
 
 /// Chunks built in one frame, at most.
@@ -44,6 +48,7 @@ impl Plugin for TreesPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(Material2dPlugin::<TreeMaterial>::default())
             .insert_resource(TreeSeason(Season::today()))
+            .init_resource::<Plots>()
             // From the start, for the trees to be ready with the game.
             .add_systems(
                 Update,
@@ -57,7 +62,9 @@ impl Plugin for TreesPlugin {
             .add_systems(
                 Update,
                 (
+                    fields::follow_fields,
                     build_chunks
+                        .after(fields::follow_fields)
                         .run_if(resource_exists::<TreeAtlas>)
                         .after(houses::build_chunks)
                         .after(spawn_rivers),
@@ -91,6 +98,7 @@ fn build_chunks(
     grid: Res<GridConfig>,
     built: Res<BuiltGround>,
     rivers: Res<RiverBeds>,
+    plots: Res<Plots>,
     terrains: Query<&Terrain>,
     chunks: Query<(Entity, &TreeChunk)>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -139,6 +147,7 @@ fn build_chunks(
             .forests_for_chunk(id)
             .iter()
             .flat_map(|(cell, forest)| standing(&grid.layout, *cell, forest, &slugs))
+            .chain(cultivated(&grid.layout, *id, &plots.0, streets, &slugs))
             .filter(|tree| free(tree.foot))
             .collect();
         for tree in &mut trees {
@@ -221,21 +230,49 @@ struct Standing {
     ground: [f32; 3],
 }
 
+impl Standing {
+    fn new(tree: Tree, pictures: &Pictures) -> Self {
+        Self {
+            foot: tree.foot,
+            picture: pictures[tree.age as usize][tree.variant],
+            mirrored: tree.mirrored,
+            scale: tree.size / METRES_PER_UNIT,
+            shade: tree.shade,
+            ground: [0.0; 3],
+        }
+    }
+}
+
 fn standing(layout: &HexLayout, cell: GridCell, forest: &Forest, slugs: &HashMap<i16, &str>) -> Vec<Standing> {
     let painted: [Option<&Pictures>; 3] = forest.species.map(|id| pictures(slugs.get(&id)?));
     layout::trees(layout, cell, forest)
         .into_iter()
-        .filter_map(|tree| {
-            Some(Standing {
-                foot: tree.foot,
-                picture: painted[tree.species]?[tree.age as usize][tree.variant],
-                mirrored: tree.mirrored,
-                scale: tree.size / METRES_PER_UNIT,
-                shade: tree.shade,
-                ground: [0.0; 3],
-            })
-        })
+        .filter_map(|tree| Some(Standing::new(tree, painted[tree.species]?)))
         .collect()
+}
+
+/// The trees of the orchards of a chunk, and its hedges.
+fn cultivated(
+    layout: &HexLayout,
+    chunk: TerrainChunkId,
+    plots: &HashMap<GridCell, Plot>,
+    streets: &[StreetData],
+    slugs: &HashMap<i16, &str>,
+) -> Vec<Standing> {
+    let to_street = |p| fields::to_street(streets, p);
+    let mut all = Vec::new();
+    for cell in fields::cells(layout, plots, chunk) {
+        let species = plots.get(&cell).and_then(|plot| slugs.get(&plot.orchard?.species));
+        if let Some(pictures) = species.and_then(|slug| pictures(slug)) {
+            let trees = fields::rows(layout, cell, plots, to_street);
+            all.extend(trees.into_iter().map(|tree| Standing::new(tree, pictures)));
+        }
+        if let Some(pictures) = pictures(fields::HEDGE) {
+            let bushes = fields::hedges(layout, cell, plots, to_street);
+            all.extend(bushes.into_iter().map(|bush| Standing::new(bush, pictures)));
+        }
+    }
+    all
 }
 
 /// The trees, those in front first, and their shadows.

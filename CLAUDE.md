@@ -24,6 +24,7 @@ Les maisons sont décrites dans `docs/maisons/regles.md`, les bâtiments dans `d
 | `cargo vitrine -- --houses` | Montre douze maisons du kit, la molette zoome (`--images` les enregistre) |
 | `cargo vitrine -- --buildings` | Montre les 47 bâtiments et une forge sous douze angles, les chantiers, les fumées et la neige, les flèches changent de page (`--images` les enregistre) |
 | `cargo vitrine -- --trees` | Montre les arbres de neuf paysages, la molette zoome, les flèches changent la saison (`--images` les enregistre) |
+| `cargo vitrine -- --fields` | Montre les champs dessinés par le sol, leurs haies et les vergers, la molette zoome, les flèches changent de paysage (`--images` les enregistre, `--bench` donne le temps d’une image) |
 
 `clear` efface les cases, les arbres et l'exploration de **toutes** les cartes.
 
@@ -36,7 +37,7 @@ cargo test --release -p shared
 ```
 
 Sous Linux, ajoute `--features bevy/x11`.
-Les tests des biens (`crates/server/tests/goods.rs`) créent leur propre base puis la suppriment : `TEST_DATABASE_URL=postgres://postgres:…@localhost/postgres` dit où. Sans elle, ils ne testent rien.
+Les tests des biens et des champs (`crates/server/tests`) créent leur propre base puis la suppriment : `TEST_DATABASE_URL=postgres://postgres:…@localhost/postgres` dit où. Sans elle, ils ne testent rien.
 
 ## Repères
 
@@ -45,6 +46,7 @@ Les tests des biens (`crates/server/tests/goods.rs`) créent leur propre base pu
 - Un point Ymir est le centre d'une cellule : `TerrainGlobalData::cell_to_world`.
 - Le terrain, la mer et les lacs passent par HTTP, le reste par lightyear.
 - Les biens sont des piles, chacune à un seul endroit : une personne, un bâtiment ou une case. Seul `transfer` (`database/tables/goods.rs`) écrit dans leur table, et `wear_out`, `mend` et `remake` pour l'état d'un objet. `upkeep.rs` répare les objets et use les bâtiments, `keeping.rs` et `spoil` font passer les denrées. Ce que les gens portent (`equipment.rs`) reste au seigneur, qui le prête. La qualité va de 0 à 100.
+- Les champs sont dans `farming.fields`, une ligne par case. Rien ne tourne pour eux : `Field::pass` (`shared/src/farming`) les amène à l'heure voulue, jour par jour. Cultures et réglages viennent de `tools/game_seed/data/cultures.json`.
 - Une alerte par sujet, quel que soit le nombre : `alerts.rs`. La fiche d'un objet est dans `object.rs`.
 - `GameView` et `Overlay` (`states.rs`) pilotent les écrans.
 

@@ -116,13 +116,15 @@ pub enum ActionTypeEnum {
     TrainUnit = 7,
     FoundHamlet = 8,
     Repair = 9,
+    /// A task on a field, from its farm.
+    Farm = 10,
 }
 
 impl ActionTypeEnum {
-    /// Crafting, harvesting, learning: these repeat by themselves until another order. Repairs
-    /// come by themselves between two rounds.
-    pub const WORKS: [Self; 4] =
-        [Self::CraftResource, Self::HarvestResource, Self::TrainUnit, Self::Repair];
+    /// Crafting, harvesting, learning, farming: these repeat by themselves until another order.
+    /// Repairs come by themselves between two rounds.
+    pub const WORKS: [Self; 5] =
+        [Self::CraftResource, Self::HarvestResource, Self::TrainUnit, Self::Repair, Self::Farm];
 
     pub fn is_work(self) -> bool {
         Self::WORKS.contains(&self)
@@ -144,6 +146,7 @@ impl ActionTypeEnum {
             7 => Some(Self::TrainUnit),
             8 => Some(Self::FoundHamlet),
             9 => Some(Self::Repair),
+            10 => Some(Self::Farm),
             _ => None,
         }
     }
@@ -160,6 +163,7 @@ impl ActionTypeEnum {
             Self::TrainUnit => "Formation",
             Self::FoundHamlet => "Fondation",
             Self::Repair => "Réparation",
+            Self::Farm => "Travail des champs",
         }
     }
 }
@@ -174,6 +178,7 @@ pub enum ActionSpecificTypeEnum {
     CraftResource = 6,
     TrainUnit = 7,
     Repair = 8,
+    Farm = 9,
 }
 
 impl ActionSpecificTypeEnum {
@@ -191,6 +196,7 @@ impl ActionSpecificTypeEnum {
             6 => Some(Self::CraftResource),
             7 => Some(Self::TrainUnit),
             8 => Some(Self::Repair),
+            9 => Some(Self::Farm),
             _ => None,
         }
     }

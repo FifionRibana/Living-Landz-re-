@@ -16,7 +16,7 @@ use shared::protocol::people::{
 use shared::{ProfessionEnum, Recipe};
 
 use crate::action_processor::ActionProcessor;
-use crate::database::tables::{Place, Worker, load_kin, load_stories, load_workers, quality_ahead};
+use crate::database::tables::{Worker, load_kin, load_stories, load_workers, quality_ahead, stock, stores};
 use crate::networking::server::bridge::BridgeEvent;
 use crate::population::{OpenDomain, open_domain};
 use crate::work::{Post, best_of, ease_of, failed, gathering, speed_of, tool_of, workshop_quality};
@@ -79,6 +79,13 @@ impl ActionProcessor {
             }
             None => None,
         };
+        let all = match led.filter(|_| everyone) {
+            Some((_, lord)) => {
+                let places = stores(&mut db, lord as u64).await.map_err(failed)?;
+                stock(&mut db, &places, 0.0).await.map_err(failed)?
+            }
+            None => HashMap::new(),
+        };
         let families = match led.filter(|_| everyone) {
             Some((domain, lord)) => load_kin(&mut db, domain, lord).await.map_err(failed)?,
             None => Vec::new(),
@@ -106,12 +113,31 @@ impl ActionProcessor {
         let domain = open.filter(|_| everyone).zip(stores).map(|(mut open, stores)| {
             // What there is now, not after the hour lived for the sake of the example.
             open.domain.stores = stores;
-            self.domain_state(&open)
+            self.domain_state(&open, &all)
         });
         Ok(PeopleMsg { people, domain, families })
     }
 
-    fn domain_state(&self, open: &OpenDomain) -> DomainState {
+    /// The parts of food that raw goods would make, each cooked in the best way it can be alone.
+    fn food_to_come(&self, all: &HashMap<i32, i64>) -> f64 {
+        let goods = &self.game_state.people.goods;
+        let eaten = |item| goods.iter().find(|good| good.item == item && good.need == Need::Food);
+        let mut best: HashMap<i32, f64> = HashMap::new();
+        for recipe in &self.game_state.recipes {
+            if let [one] = recipe.ingredients.as_slice()
+                && eaten(one.item_id).is_none()
+                && let Some(food) = eaten(recipe.result_item_id)
+            {
+                let parts = food.parts * f64::from(recipe.result_quantity) / f64::from(one.quantity.max(1));
+                let so_far = best.entry(one.item_id).or_default();
+                *so_far = so_far.max(parts);
+            }
+        }
+        best.iter().map(|(item, parts)| all.get(item).copied().unwrap_or(0) as f64 * parts).sum()
+    }
+
+    /// `all`: everything there is, what nobody uses as it is included.
+    fn domain_state(&self, open: &OpenDomain, all: &HashMap<i32, i64>) -> DomainState {
         let catalogue = &self.game_state.people;
         let domain = &open.domain;
         let rank = domain.home.rank;
@@ -150,11 +176,14 @@ impl ActionProcessor {
                 happiness: points.iter().find(of_need).map_or(0.0, |cause| cause.value),
             }
         });
+        let eaten = domain.daily(Need::Food);
+        let food = domain.stores.parts(catalogue, Need::Food) + self.food_to_come(all);
         let lords = domain.notables.iter().filter(|one| one.lord).count() as i32;
         DomainState {
             people: domain.notables.len() as i32 - lords + domain.inhabitants,
             beds: domain.home.beds.iter().map(|bed| bed.0).sum(),
             needs: needs.collect(),
+            reserves: (eaten > 0.0).then(|| self.seconds(food / eaten * DAYS)),
         }
     }
 
@@ -200,6 +229,10 @@ impl ActionProcessor {
                 let first = yields.first().ok_or("nothing to gather")?;
                 let making = Making { workshop, ..gathering(first, 0.0) };
                 (self.skill(first.skill_id)?, f64::from(first.duration_seconds), Some(making))
+            }
+            WorkOrder::Tend => {
+                let chore = self.next_chore(asked.cell, &asked.unit_ids).await?;
+                (self.farming_skill()?, chore.ok_or("the fields need nothing")?.hours * HOURS, None)
             }
             WorkOrder::Train(trade) => {
                 let skill = self.skill(catalogue.trade(trade.to_id()).main)?;
@@ -285,10 +318,11 @@ impl ActionProcessor {
             return Ok(settings::ORDINARY_QUALITY);
         }
         let mut db = self.db_tables.pool.acquire().await.map_err(failed)?;
+        let places = stores(&mut db, lord).await.map_err(failed)?;
         let mut parts = Vec::new();
         for one in &recipe.ingredients {
             let needed = one.quantity * quantity as i32;
-            let there = quality_ahead(&mut db, Place::Person(lord), one.item_id, needed, least);
+            let there = quality_ahead(&mut db, &places, one.item_id, needed, least);
             let there = there.await.map_err(failed)?;
             // What is missing is counted as ordinary, or as good as asked.
             let missing = needed - there.iter().map(|part| part.0).sum::<i32>();

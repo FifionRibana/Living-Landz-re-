@@ -13,6 +13,8 @@ mod auth;
 mod database;
 mod dev;
 mod exploration;
+mod farming;
+mod tending;
 mod game_data;
 mod http;
 mod networking;

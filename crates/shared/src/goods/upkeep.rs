@@ -1,4 +1,5 @@
 use std::f64::consts::TAU;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::{BuildingLevel, WEAR};
 use crate::kit::{Roof, Wall};
@@ -73,6 +74,25 @@ pub fn weather(
 /// The temperature of a day, where the mean of the year is `mean` °C.
 pub fn temperature(mean: f64, day_of_year: f64) -> f64 {
     mean - SEASONS * ((day_of_year - COLDEST_DAY) / 365.0 * TAU).cos()
+}
+
+/// The days between the clock and the season of the game, as the bits of a float: 0 but in dev
+/// mode, to try a summer in winter.
+static SEASON_SHIFT: AtomicU64 = AtomicU64::new(0);
+
+/// The client takes that of the server.
+pub fn season_shift() -> f64 {
+    f64::from_bits(SEASON_SHIFT.load(Ordering::Relaxed))
+}
+
+pub fn shift_season(days: f64) {
+    SEASON_SHIFT.store(days.to_bits(), Ordering::Relaxed);
+}
+
+/// From the clock, in the order of the seasons. 0 is the start of January 1st.
+pub fn day_of_year() -> f64 {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+    (now.as_secs_f64() / 86_400.0 + season_shift()).rem_euclid(365.2425)
 }
 
 /// Whether it is cold enough to wear out the buildings.

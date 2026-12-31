@@ -9,6 +9,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use shared::atlas::BuildingAtlas;
+use shared::farming::Plant;
 use shared::grid::GridCell;
 use shared::{
     ActionStatusEnum, BiomeTypeEnum, BuildingTypeEnum, ProfessionEnum, UnitData,
@@ -81,6 +82,8 @@ pub struct Task {
     pub cell: GridCell,
     pub place: String,
     pub people: Vec<(u64, Handle<Image>)>,
+    /// The field they are on, for a farm's work.
+    pub field: Option<GridCell>,
 }
 
 impl Task {
@@ -187,6 +190,7 @@ impl Facts<'_> {
                     shared::ActionTypeEnum::MoveUnit => "bottes",
                     shared::ActionTypeEnum::HarvestResource => "pousse",
                     shared::ActionTypeEnum::Repair => "usure",
+                    shared::ActionTypeEnum::Farm => "epi",
                     shared::ActionTypeEnum::TrainUnit => "ecole",
                     shared::ActionTypeEnum::CraftResource => "production",
                     _ => "marteau",
@@ -201,15 +205,24 @@ impl Facts<'_> {
                     .filter_map(|id| self.units.get_unit(*id))
                     .map(|unit| (unit.id, self.face(unit)))
                     .collect(),
+                field: a.field,
             })
             .collect()
     }
 
-    /// The building of a cell, a site included, or its land.
+    /// Whether what the server says of the land or of the people has just changed.
+    pub fn changed(&self) -> bool {
+        self.world.is_changed() || self.game.is_changed() || self.outlook.is_changed()
+    }
+
+    /// The building of a cell, a site included, its field, or its land.
     pub fn place(&self, cell: &GridCell) -> String {
         match self.world.get_building(cell).and_then(|b| b.to_building_type()) {
             Some(kind) => self.building_name(kind),
-            None => self.land(cell),
+            None => match self.world.field(cell).and_then(|field| field.crop) {
+                Some(plant) => Key::FieldOf.with(self.plant_name(plant)),
+                None => self.land(cell),
+            },
         }
     }
 
@@ -222,7 +235,7 @@ impl Facts<'_> {
 
     /// The species of the forest, the main one first.
     pub fn trees(&self, cell: &GridCell) -> Option<String> {
-        if self.world.get_building(cell).is_some() {
+        if self.world.get_building(cell).is_some() || self.world.field(cell).is_some() {
             return None;
         }
         let forest = self.world.get_cell(cell)?.forest.filter(|forest| forest.density > 0.0)?;
@@ -238,6 +251,7 @@ impl Facts<'_> {
     pub fn can_build(&self, cell: &GridCell) -> bool {
         use BiomeTypeEnum::*;
         self.world.get_building(cell).is_none()
+            && self.world.field(cell).is_none()
             && self.world.get_cell(cell).is_some_and(|data| {
                 !matches!(data.biome, Undefined | Ocean | DeepOcean | Lake | River)
             })
@@ -269,6 +283,25 @@ impl Facts<'_> {
         self.atlas.get_sprite(kind, 0).cloned()
     }
 
+    /// A crop, or fruit trees.
+    pub fn plant_name(&self, id: i16) -> String {
+        let name = match self.game.farming.plant(id) {
+            Some(Plant::Orchard(orchard)) => self.game.tree_name(orchard.params.tree_type_id, FRENCH),
+            _ => self.game.name("crop", id.into(), FRENCH),
+        };
+        name.unwrap_or_else(|| Key::Unknown.into())
+    }
+
+    /// How long the domain can eat with what it has.
+    pub fn reserves(&self) -> Option<String> {
+        const DAY: u64 = 86_400;
+        let left = self.outlook.domain.as_ref()?.reserves?;
+        Some(match left / DAY {
+            0..2 => clock::duration(left as i32),
+            days => Key::SomeDays.with(days),
+        })
+    }
+
     pub fn item(&self, id: i32) -> String {
         self.game.item_name(id, FRENCH)
     }
@@ -285,8 +318,8 @@ impl Facts<'_> {
         self.game.recipe_name(id, FRENCH)
     }
 
-    /// How many of an item the lord carries, of this quality at least: that is where costs are
-    /// taken from.
+    /// How many of an item the lord and their farms have, of this quality at least: that is where
+    /// costs are taken from.
     pub fn carried(&self, item: i32, least: f64) -> i32 {
         let lord = self.player.lord.as_ref().map_or(0, |lord| lord.id);
         self.stock.get_inventory(lord).map_or(0, |items| {
