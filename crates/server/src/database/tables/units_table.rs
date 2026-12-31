@@ -1,10 +1,10 @@
 use bevy::prelude::*;
+use shared::people::{Character, Stats, hours_for, settings};
 use shared::{
-    EquipmentSlotEnum, EquippedItem, FullUnitData, InventoryItem, ProfessionEnum, SkillEnum,
-    TerrainChunkId, UnitBaseStats, UnitData, UnitDerivedStats, UnitSkill, grid::GridCell,
+    EquipmentSlotEnum, EquippedItem, InventoryItem, ProfessionEnum, TerrainChunkId, UnitData,
+    grid::GridCell,
 };
 use sqlx::{PgPool, Row};
-use std::collections::HashMap;
 
 #[derive(Resource, Clone)]
 pub struct UnitsTable {
@@ -41,8 +41,9 @@ impl UnitsTable {
             INSERT INTO units.units
             (player_id, first_name, last_name, gender, level, avatar_url, portrait_variant_id,
              current_cell_q, current_cell_r, current_chunk_x, current_chunk_y,
-             profession_id, money, is_lord, portrait_layers)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+             profession_id, money, is_lord, portrait_layers, born_at)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
+                    now() - interval '1 day' * $16)
             RETURNING id
             "#,
         )
@@ -61,50 +62,51 @@ impl UnitsTable {
         .bind(0i64) // money = 0
         .bind(is_lord)
         .bind(&portrait_layers)
+        .bind(settings::ADULT_AGE * settings::DAYS_PER_YEAR)
         .fetch_one(&mut *tx)
         .await
         .map_err(|e| format!("Failed to create unit: {}", e))?;
 
-        // Insérer les stats de base
-        let base_stats = UnitBaseStats::default();
-        sqlx::query(
-            r#"
-            INSERT INTO units.unit_base_stats
-            (unit_id, strength, agility, constitution, intelligence, wisdom, charisma)
-            VALUES ($1, $2, $3, $4, $5, $6, $7)
-            "#,
-        )
-        .bind(unit_id)
-        .bind(base_stats.strength)
-        .bind(base_stats.agility)
-        .bind(base_stats.constitution)
-        .bind(base_stats.intelligence)
-        .bind(base_stats.wisdom)
-        .bind(base_stats.charisma)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| format!("Failed to create base stats: {}", e))?;
+        // Les six statistiques, tirées au sort une fois pour toutes
+        let settler = profession == ProfessionEnum::Settler;
+        let mut stats = Stats::at_birth(rand::random::<f64>);
+        if settler {
+            stats.vigor = stats.vigor.max(settings::SETTLER_LEAST);
+            stats.will = stats.will.max(settings::SETTLER_LEAST);
+        }
+        if is_lord {
+            stats = Stats::all(settings::LORD_STAT);
+        }
+        // et son état de départ
+        super::write_birth(&mut tx, unit_id, &stats)
+            .await
+            .map_err(|e| format!("Failed to create base stats: {}", e))?;
 
-        // Insérer les stats dérivées
-        let derived_stats = UnitDerivedStats::default();
-        sqlx::query(
-            r#"
-            INSERT INTO units.unit_derived_stats
-            (unit_id, max_hp, current_hp, happiness, mental_health,
-             base_inventory_capacity_kg, current_weight_kg)
-            VALUES ($1, $2, $3, $4, $5, $6, $7)
-            "#,
-        )
-        .bind(unit_id)
-        .bind(derived_stats.max_hp)
-        .bind(derived_stats.current_hp)
-        .bind(derived_stats.happiness)
-        .bind(derived_stats.mental_health)
-        .bind(derived_stats.base_inventory_capacity_kg)
-        .bind(derived_stats.current_weight_kg)
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| format!("Failed to create derived stats: {}", e))?;
+        // Un colon connaît déjà les gestes de base
+        if settler {
+            sqlx::query(
+                "INSERT INTO units.unit_skills (unit_id, skill_id, hours, best_hours)
+                 SELECT $1, id, $2, $2 FROM units.skills WHERE family_id IS NULL AND NOT archived",
+            )
+            .bind(unit_id)
+            .bind(hours_for(settings::SETTLER_BASIC_LEVEL))
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| format!("Failed to create basic skills: {}", e))?;
+        }
+        // Son caractère ; le personnage du joueur n'en a pas encore
+        if !is_lord {
+            let traits = Character::at_birth(&[], rand::random::<f64>);
+            super::give_traits(&mut tx, unit_id as u64, &traits)
+                .await
+                .map_err(|e| format!("Failed to give traits: {}", e))?;
+        }
+        super::remember(&mut tx, unit_id as u64, shared::protocol::people::LifeEvent::Arrival)
+            .await
+            .map_err(|e| format!("Failed to remember an arrival: {}", e))?;
+        super::start_trade(&mut tx, unit_id as u64, profession)
+            .await
+            .map_err(|e| format!("Failed to start a trade: {}", e))?;
 
         tx.commit().await.map_err(|e| e.to_string())?;
 
@@ -292,111 +294,6 @@ impl UnitsTable {
 
     // ============ STATS ============
 
-    /// Charge les stats de base d'une unité
-    pub async fn load_base_stats(&self, unit_id: u64) -> Result<UnitBaseStats, String> {
-        let row = sqlx::query(
-            r#"
-            SELECT strength, agility, constitution, intelligence, wisdom, charisma
-            FROM units.unit_base_stats
-            WHERE unit_id = $1
-            "#,
-        )
-        .bind(unit_id as i64)
-        .fetch_one(&self.pool)
-        .await
-        .map_err(|e| format!("Failed to load base stats: {}", e))?;
-
-        Ok(UnitBaseStats {
-            strength: row.get("strength"),
-            agility: row.get("agility"),
-            constitution: row.get("constitution"),
-            intelligence: row.get("intelligence"),
-            wisdom: row.get("wisdom"),
-            charisma: row.get("charisma"),
-        })
-    }
-
-    /// Charge les stats dérivées d'une unité
-    pub async fn load_derived_stats(&self, unit_id: u64) -> Result<UnitDerivedStats, String> {
-        let row = sqlx::query(
-            r#"
-            SELECT max_hp, current_hp, happiness, mental_health,
-                   base_inventory_capacity_kg, current_weight_kg
-            FROM units.unit_derived_stats
-            WHERE unit_id = $1
-            "#,
-        )
-        .bind(unit_id as i64)
-        .fetch_one(&self.pool)
-        .await
-        .map_err(|e| format!("Failed to load derived stats: {}", e))?;
-
-        Ok(UnitDerivedStats {
-            max_hp: row.get("max_hp"),
-            current_hp: row.get("current_hp"),
-            happiness: row.get("happiness"),
-            mental_health: row.get("mental_health"),
-            base_inventory_capacity_kg: row.get("base_inventory_capacity_kg"),
-            current_weight_kg: row.get("current_weight_kg"),
-        })
-    }
-
-    /// Met à jour les stats de base d'une unité
-    pub async fn update_base_stats(
-        &self,
-        unit_id: u64,
-        stats: &UnitBaseStats,
-    ) -> Result<(), String> {
-        sqlx::query(
-            r#"
-            UPDATE units.unit_base_stats
-            SET strength = $2, agility = $3, constitution = $4,
-                intelligence = $5, wisdom = $6, charisma = $7
-            WHERE unit_id = $1
-            "#,
-        )
-        .bind(unit_id as i64)
-        .bind(stats.strength)
-        .bind(stats.agility)
-        .bind(stats.constitution)
-        .bind(stats.intelligence)
-        .bind(stats.wisdom)
-        .bind(stats.charisma)
-        .execute(&self.pool)
-        .await
-        .map_err(|e| format!("Failed to update base stats: {}", e))?;
-
-        Ok(())
-    }
-
-    /// Met à jour les stats dérivées d'une unité
-    pub async fn update_derived_stats(
-        &self,
-        unit_id: u64,
-        stats: &UnitDerivedStats,
-    ) -> Result<(), String> {
-        sqlx::query(
-            r#"
-            UPDATE units.unit_derived_stats
-            SET max_hp = $2, current_hp = $3, happiness = $4, mental_health = $5,
-                base_inventory_capacity_kg = $6, current_weight_kg = $7
-            WHERE unit_id = $1
-            "#,
-        )
-        .bind(unit_id as i64)
-        .bind(stats.max_hp)
-        .bind(stats.current_hp)
-        .bind(stats.happiness)
-        .bind(stats.mental_health)
-        .bind(stats.base_inventory_capacity_kg)
-        .bind(stats.current_weight_kg)
-        .execute(&self.pool)
-        .await
-        .map_err(|e| format!("Failed to update derived stats: {}", e))?;
-
-        Ok(())
-    }
-
     /// Met à jour la position d'une unité (cellule + chunk)
     pub async fn update_unit_position(
         &self,
@@ -424,92 +321,6 @@ impl UnitsTable {
         Ok(())
     }
 
-    /// Met à jour la profession d'une unité (après formation)
-    pub async fn update_unit_profession(
-        &self,
-        unit_id: u64,
-        profession: ProfessionEnum,
-    ) -> Result<(), String> {
-        sqlx::query(
-            r#"
-            UPDATE units.units
-            SET profession_id = $2
-            WHERE id = $1
-            "#,
-        )
-        .bind(unit_id as i64)
-        .bind(profession.to_id())
-        .execute(&self.pool)
-        .await
-        .map_err(|e| format!("Failed to update unit profession: {}", e))?;
-
-        tracing::info!(
-            "Unit {} profession updated to {:?} (id={})",
-            unit_id,
-            profession,
-            profession.to_id()
-        );
-
-        Ok(())
-    }
-
-    // ============ SKILLS ============
-
-    /// Charge tous les skills d'une unité
-    pub async fn load_unit_skills(
-        &self,
-        unit_id: u64,
-    ) -> Result<HashMap<SkillEnum, UnitSkill>, String> {
-        let rows = sqlx::query(
-            r#"
-            SELECT skill_id, xp, level
-            FROM units.unit_skills
-            WHERE unit_id = $1
-            "#,
-        )
-        .bind(unit_id as i64)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(|e| format!("Failed to load skills: {}", e))?;
-
-        let mut skills = HashMap::new();
-        for row in rows {
-            let skill_id: i16 = row.get("skill_id");
-            if let Some(skill_enum) = SkillEnum::from_id(skill_id) {
-                skills.insert(
-                    skill_enum,
-                    UnitSkill {
-                        skill: skill_enum,
-                        xp: row.get("xp"),
-                        level: row.get("level"),
-                    },
-                );
-            }
-        }
-
-        Ok(skills)
-    }
-
-    /// Ajoute ou met à jour un skill pour une unité
-    pub async fn upsert_unit_skill(&self, unit_id: u64, skill: &UnitSkill) -> Result<(), String> {
-        sqlx::query(
-            r#"
-            INSERT INTO units.unit_skills (unit_id, skill_id, xp, level)
-            VALUES ($1, $2, $3, $4)
-            ON CONFLICT (unit_id, skill_id)
-            DO UPDATE SET xp = $3, level = $4
-            "#,
-        )
-        .bind(unit_id as i64)
-        .bind(skill.skill.to_id())
-        .bind(skill.xp)
-        .bind(skill.level)
-        .execute(&self.pool)
-        .await
-        .map_err(|e| format!("Failed to upsert skill: {}", e))?;
-
-        Ok(())
-    }
 
     // ============ INVENTORY ============
 
@@ -690,31 +501,6 @@ impl UnitsTable {
         Ok(())
     }
 
-    // ============ FULL UNIT DATA ============
-
-    /// Charge toutes les données d'une unité
-    pub async fn load_full_unit(&self, unit_id: u64) -> Result<FullUnitData, String> {
-        let unit = self.load_unit(unit_id).await?;
-        let base_stats = self.load_base_stats(unit_id).await?;
-        let derived_stats = self.load_derived_stats(unit_id).await?;
-        let skills = self.load_unit_skills(unit_id).await?;
-        let inventory = self.load_inventory(unit_id).await?;
-        let equipment = self.load_equipment(unit_id).await?;
-
-        // TODO: Load automated actions and consumption demands
-
-        Ok(FullUnitData {
-            unit,
-            base_stats,
-            derived_stats,
-            skills,
-            inventory,
-            equipment,
-            automated_actions: vec![],
-            consumption_demands: vec![],
-        })
-    }
-
     /// Update unit slot position
     pub async fn update_slot_position(
         &self,
@@ -829,19 +615,103 @@ impl UnitsTable {
         Ok(())
     }
 
-    /// Clear working_on for all units assigned to an action
-    pub async fn clear_units_working_on(&self, action_id: u64) -> Result<Vec<u64>, String> {
-        let rows = sqlx::query(
-            "UPDATE units.units SET working_on_action_id = NULL 
-             WHERE working_on_action_id = $1 
-             RETURNING id",
+
+    /// Those who are still tied to an action.
+    pub async fn working_on(&self, action_id: u64) -> Result<Vec<u64>, String> {
+        let ids: Vec<i64> = sqlx::query_scalar(
+            "SELECT id FROM units.units WHERE working_on_action_id = $1 ORDER BY id",
         )
         .bind(action_id as i64)
         .fetch_all(&self.pool)
         .await
-        .map_err(|e| format!("Failed to clear working_on: {}", e))?;
+        .map_err(|e| format!("Failed to load the people of an action: {e}"))?;
+        Ok(ids.into_iter().map(|id| id as u64).collect())
+    }
 
-        Ok(rows.iter().map(|r| r.get::<i64, _>("id") as u64).collect())
+    /// Untie people from their action, resting or not, and apprentices from their master.
+    pub async fn free(&self, unit_ids: &[u64]) -> Result<(), sqlx::Error> {
+        let ids: Vec<i64> = unit_ids.iter().map(|&id| id as i64).collect();
+        sqlx::query("UPDATE units.units SET working_on_action_id = NULL WHERE id = ANY($1)")
+            .bind(&ids)
+            .execute(&self.pool)
+            .await?;
+        sqlx::query("UPDATE units.unit_derived_stats SET resting = false, task_since = NULL WHERE unit_id = ANY($1)")
+            .bind(&ids)
+            .execute(&self.pool)
+            .await?;
+        sqlx::query(
+            "UPDATE units.mentorships SET ended_at = now()
+             WHERE apprentice_id = ANY($1) AND ended_at IS NULL",
+        )
+        .bind(&ids)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Whether a unit obeys a player: their own, or one of the domain their lord leads.
+    pub async fn belongs_to(&self, unit_id: u64, player_id: u64) -> bool {
+        let found: Result<bool, _> = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM units.units WHERE id = $1 AND player_id = $2)
+                 OR EXISTS (SELECT FROM organizations.members om
+                            JOIN organizations.organizations o ON o.id = om.organization_id
+                            JOIN units.units lord ON lord.id = o.leader_unit_id
+                            WHERE om.unit_id = $1 AND lord.player_id = $2 AND lord.is_lord)",
+        )
+        .bind(unit_id as i64)
+        .bind(player_id as i64)
+        .fetch_one(&self.pool)
+        .await;
+        found.unwrap_or(false)
+    }
+
+    /// The lord of a player and the people of the domain, without the children.
+    pub async fn ids_of(&self, player_id: u64) -> Result<Vec<u64>, String> {
+        let ids: Vec<i64> = sqlx::query_scalar(
+            "SELECT id FROM units.units WHERE player_id = $1
+             UNION
+             SELECT om.unit_id FROM organizations.members om
+             JOIN organizations.organizations o ON o.id = om.organization_id
+             JOIN units.units lord ON lord.id = o.leader_unit_id
+             JOIN units.units u ON u.id = om.unit_id
+             WHERE lord.player_id = $1 AND lord.is_lord AND u.current_cell_q IS NOT NULL",
+        )
+        .bind(player_id as i64)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|e| format!("Failed to load the people of a player: {e}"))?;
+        Ok(ids.into_iter().map(|id| id as u64).collect())
+    }
+
+    pub async fn ids_on_cell(&self, cell: &GridCell) -> Result<Vec<u64>, String> {
+        let ids: Vec<i64> = sqlx::query_scalar(
+            "SELECT id FROM units.units WHERE current_cell_q = $1 AND current_cell_r = $2",
+        )
+        .bind(cell.q)
+        .bind(cell.r)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|e| format!("Failed to load the people of a cell: {e}"))?;
+        Ok(ids.into_iter().map(|id| id as u64).collect())
+    }
+
+    /// Take up another trade. The one before stays in memory.
+    pub async fn change_profession(
+        &self,
+        unit_id: u64,
+        profession: ProfessionEnum,
+    ) -> Result<(), String> {
+        let change = async {
+            let mut tx = self.pool.begin().await?;
+            sqlx::query("UPDATE units.units SET profession_id = $2 WHERE id = $1")
+                .bind(unit_id as i64)
+                .bind(profession.to_id())
+                .execute(&mut *tx)
+                .await?;
+            super::start_trade(&mut tx, unit_id, profession).await?;
+            tx.commit().await
+        };
+        change.await.map_err(|e: sqlx::Error| format!("Failed to change a profession: {e}"))
     }
 
     /// Whether there is at least one unit, and all of them stand on the cell.
@@ -859,22 +729,4 @@ impl UnitsTable {
         !ids.is_empty() && there.is_ok_and(|there| there == ids.len() as i64)
     }
 
-    /// Check if any of the given units are already working
-    pub async fn get_busy_units(&self, unit_ids: &[u64]) -> Result<Vec<u64>, String> {
-        if unit_ids.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        let ids: Vec<i64> = unit_ids.iter().map(|&id| id as i64).collect();
-        let rows = sqlx::query(
-            "SELECT id FROM units.units 
-             WHERE id = ANY($1) AND working_on_action_id IS NOT NULL",
-        )
-        .bind(&ids)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(|e| format!("Failed to check busy units: {}", e))?;
-
-        Ok(rows.iter().map(|r| r.get::<i64, _>("id") as u64).collect())
-    }
 }

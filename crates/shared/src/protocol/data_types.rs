@@ -67,13 +67,15 @@ pub struct TerritoryContourChunkData {
 // GAME DATA PAYLOAD
 // =============================================================================
 
-#[derive(Debug, Clone, Encode, Decode, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GameDataPayload {
     pub items: Vec<ItemDefinitionNet>,
     pub recipes: Vec<RecipeNet>,
     pub construction_costs: Vec<ConstructionCostNet>,
     pub harvest_yields: Vec<HarvestYieldNet>,
     pub tree_species: Vec<crate::TreeSpecies>,
+    /// Skills, trades, needs and traits.
+    pub people: crate::people::Catalogue,
     pub translations: Vec<TranslationEntry>,
     pub dev_mode: bool,
     /// How many times faster the actions run.
@@ -89,6 +91,8 @@ pub struct ItemDefinitionNet {
     pub weight_kg: f32,
     pub base_price: i32,
     pub is_perishable: bool,
+    /// The share of it lost in a day.
+    pub decay_per_day: f32,
     pub is_equipable: bool,
     pub equipment_slot_id: Option<i16>,
     pub is_craftable: bool,
@@ -126,6 +130,7 @@ pub struct HarvestYieldNet {
     pub result_item_id: i32,
     pub base_quantity: i32,
     pub required_profession_id: Option<i16>,
+    pub skill_id: Option<i16>,
     pub duration_seconds: i32,
 }
 

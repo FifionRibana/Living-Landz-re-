@@ -18,6 +18,7 @@ pub fn build_game_data_payload(game_state: &GameState, dev_config: &DevConfig) -
             weight_kg: item.weight_kg,
             base_price: item.base_price,
             is_perishable: item.is_perishable,
+            decay_per_day: item.base_decay_rate_per_day,
             is_equipable: item.is_equipable,
             equipment_slot_id: item.equipment_slot.as_ref().map(|e| e.to_id()),
             is_craftable: item.is_craftable,
@@ -32,7 +33,7 @@ pub fn build_game_data_payload(game_state: &GameState, dev_config: &DevConfig) -
             name: recipe.name.clone(),
             result_item_id: recipe.result_item_id,
             result_quantity: recipe.result_quantity,
-            required_skill_id: recipe.required_skill.as_ref().map(|s| s.to_id()),
+            required_skill_id: recipe.required_skill_id,
             required_skill_level: recipe.required_skill_level,
             craft_duration_seconds: recipe.craft_duration_seconds,
             required_building_type_id: recipe.required_building_type_id,
@@ -67,6 +68,7 @@ pub fn build_game_data_payload(game_state: &GameState, dev_config: &DevConfig) -
             result_item_id: hy.result_item_id,
             base_quantity: hy.base_quantity,
             required_profession_id: hy.required_profession_id,
+            skill_id: hy.skill_id,
             duration_seconds: hy.duration_seconds,
         })
         .collect();
@@ -89,6 +91,7 @@ pub fn build_game_data_payload(game_state: &GameState, dev_config: &DevConfig) -
         construction_costs,
         harvest_yields,
         tree_species: game_state.tree_species.clone(),
+        people: game_state.people.clone(),
         translations,
         dev_mode: dev_config.dev_mode,
         speed_factor: dev_config.speed_factor(),

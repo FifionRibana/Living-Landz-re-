@@ -12,7 +12,7 @@ use shared::protocol::{
     components::{LordPosition, MovingUnitId, MovingUnitPosition, OwnedByPlayer},
     messages::{
         ActionBuildBuildingMsg, ActionBuildRoadMsg, ActionCompletedMsg, ActionCraftResourceMsg,
-        ActionErrorMsg, ActionExploreMsg, ActionHarvestResourceMsg, ActionMoveUnitMsg,
+        ActionErrorMsg, OrderQuestionMsg, UnitsGoneMsg, ActionExploreMsg, ActionHarvestResourceMsg, ActionMoveUnitMsg,
         ActionStatusMsg, ActionTrainUnitMsg, DebugErrorMsg, DebugOrganizationCreatedMsg,
         DebugOrganizationDeletedMsg, DebugUnitSpawnedMsg, ExplorationPatchMsg,
         GameDataMsg, HamletFoundErrorMsg, HamletFoundedMsg, InventoryDataMsg, InventoryUpdateMsg,
@@ -28,9 +28,11 @@ use shared::protocol::{
         DebugCreateOrganizationMsg, DebugDeleteOrganizationMsg, DebugSpawnUnitMsg,
         LordCreatedMsg, LordCreateErrorMsg,
         DestroyBuildingMsg, BuildingDestroyedMsg,
-        DebugTimeMsg, LiquidateOrganizationMsg, OrganizationLiquidatedMsg,
+        DebugTimeMsg, StopWorkMsg, LiquidateOrganizationMsg, OrganizationLiquidatedMsg,
     },
 };
+
+use shared::protocol::people::{RequestForecastMsg, RequestPeopleMsg};
 
 use super::bridge::{BridgeEvent, NetworkBridge};
 
@@ -94,7 +96,7 @@ impl Plugin for NetworkGamePlugin {
                     receive_craft_resource_messages,
                     receive_train_unit_messages,
                     receive_explore_messages,
-                    receive_inventory_requests,
+                    (receive_inventory_requests, receive_people_requests),
                     receive_organization_at_cell_requests,
                 ),
             )
@@ -111,6 +113,7 @@ impl Plugin for NetworkGamePlugin {
                     receive_destroy_building_messages,
                     receive_liquidate_organization_messages,
                     receive_debug_time_messages,
+                    receive_stop_work_messages,
                 ),
             );
     }
@@ -275,6 +278,48 @@ pub fn poll_bridge_events(
                         player_id,
                         e
                     );
+                }
+            }
+
+            BridgeEvent::SendUnitsGone { player_id, unit_ids } => {
+                let Some(srv) = srv else {
+                    continue;
+                };
+                let target = NetworkTarget::Single(PeerId::Netcode(player_id));
+                let msg = UnitsGoneMsg { unit_ids };
+                if let Err(e) = msg_sender.send::<_, ReliableGameChannel>(&msg, srv, &target) {
+                    tracing::error!("Failed to tell player {player_id} who left: {e:?}");
+                }
+            }
+
+            BridgeEvent::SendPeople { player_id, people } => {
+                let Some(srv) = srv else {
+                    continue;
+                };
+                let target = NetworkTarget::Single(PeerId::Netcode(player_id));
+                if let Err(e) = msg_sender.send::<_, ReliableGameChannel>(&people, srv, &target) {
+                    tracing::error!("Failed to send their people to player {player_id}: {e:?}");
+                }
+            }
+
+            BridgeEvent::SendForecast { player_id, forecast } => {
+                let Some(srv) = srv else {
+                    continue;
+                };
+                let target = NetworkTarget::Single(PeerId::Netcode(player_id));
+                if let Err(e) = msg_sender.send::<_, ReliableGameChannel>(&forecast, srv, &target) {
+                    tracing::error!("Failed to send a forecast to player {player_id}: {e:?}");
+                }
+            }
+
+            BridgeEvent::SendOrderQuestion { player_id, refused, lines } => {
+                let Some(srv) = srv else {
+                    continue;
+                };
+                let target = NetworkTarget::Single(PeerId::Netcode(player_id));
+                let msg = OrderQuestionMsg { refused, lines };
+                if let Err(e) = msg_sender.send::<_, ReliableGameChannel>(&msg, srv, &target) {
+                    tracing::error!("Failed to send a question to player {player_id}: {e:?}");
                 }
             }
 
@@ -949,6 +994,7 @@ fn receive_harvest_resource_messages(
                 cell: msg.cell,
                 resource_specific_type: msg.resource_specific_type,
                 unit_ids: msg.unit_ids,
+                manner: msg.manner,
             });
         }
     }
@@ -972,6 +1018,7 @@ fn receive_craft_resource_messages(
                 recipe_id: msg.recipe_id,
                 quantity: msg.quantity,
                 unit_ids: msg.unit_ids,
+                manner: msg.manner,
             });
         }
     }
@@ -994,6 +1041,7 @@ fn receive_train_unit_messages(
                 chunk_id: msg.chunk_id,
                 cell: msg.cell,
                 target_profession: msg.target_profession,
+                manner: msg.manner,
             });
         }
     }
@@ -1015,6 +1063,26 @@ fn receive_explore_messages(
                 cell: msg.cell,
                 radius: msg.radius,
             });
+        }
+    }
+}
+
+fn receive_people_requests(
+    mut people: Query<(&mut MessageReceiver<RequestPeopleMsg>, &RemoteId)>,
+    mut forecasts: Query<(&mut MessageReceiver<RequestForecastMsg>, &RemoteId)>,
+    bridge: Res<NetworkBridge>,
+) {
+    use super::bridge::ActionRequest;
+    for (mut receiver, remote_id) in &mut people {
+        let player_id = remote_id.0.to_bits();
+        for RequestPeopleMsg { unit_ids } in receiver.receive() {
+            bridge.send_action(ActionRequest::ShowPeople { player_id, unit_ids });
+        }
+    }
+    for (mut receiver, remote_id) in &mut forecasts {
+        let player_id = remote_id.0.to_bits();
+        for asked in receiver.receive() {
+            bridge.send_action(ActionRequest::Forecast { player_id, asked });
         }
     }
 }
@@ -1177,6 +1245,21 @@ fn receive_destroy_building_messages(
             bridge.send_action(super::bridge::ActionRequest::DestroyBuilding {
                 player_id,
                 cell: msg.cell,
+            });
+        }
+    }
+}
+
+fn receive_stop_work_messages(
+    mut receivers: Query<(&mut MessageReceiver<StopWorkMsg>, &RemoteId)>,
+    bridge: Res<NetworkBridge>,
+) {
+    for (mut receiver, remote_id) in receivers.iter_mut() {
+        let player_id = remote_id.0.to_bits();
+        for msg in receiver.receive() {
+            bridge.send_action(super::bridge::ActionRequest::StopWork {
+                player_id,
+                action_id: msg.action_id,
             });
         }
     }

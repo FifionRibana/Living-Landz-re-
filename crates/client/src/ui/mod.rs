@@ -6,6 +6,8 @@ pub mod minimap;
 mod plugin;
 pub mod resources;
 pub mod screens;
+#[cfg(any(test, feature = "showcase"))]
+mod sample;
 #[cfg(feature = "showcase")]
 pub mod showcase;
 pub mod systems;

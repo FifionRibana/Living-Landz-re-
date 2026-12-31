@@ -7,16 +7,16 @@ use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy::state::state_scoped::DespawnOnExit;
 
-use shared::ProfessionEnum;
 use shared::grid::{GridCell, GridConfig};
 
+use self::pages::Subject;
 use super::fabric::Fabrics;
 use super::resources::{CellState, UnitSelectionState};
 use super::theme::Theme;
-use super::widgets::TokenMaterial;
+use super::widgets::{TokenMaterial, WheelMaterial};
 use crate::camera::MainCamera;
 use crate::grid::resources::SelectedHexes;
-use crate::state::resources::WorldCache;
+use crate::state::resources::{GameDataCache, WorldCache};
 use crate::states::{AppState, GameView, Overlay};
 
 pub mod book;
@@ -24,15 +24,19 @@ pub mod clock;
 pub mod domain;
 pub mod events;
 pub mod facts;
+pub mod families;
 pub mod frame;
 pub mod header;
 pub mod map;
 pub mod market;
 pub mod messages;
 pub mod orders;
+pub mod outlook;
+pub mod pages;
 pub mod people;
 pub mod person;
 pub mod production;
+pub mod question;
 pub mod region;
 pub mod settings;
 pub mod sheet;
@@ -54,6 +58,7 @@ impl Plugin for ScreensPlugin {
         };
         app.insert_resource(nav)
             .init_resource::<facts::Portraits>()
+            .init_resource::<question::Question>()
             .configure_sets(
                 Update,
                 ScreenSet
@@ -90,7 +95,9 @@ impl Plugin for ScreensPlugin {
                         messages::update,
                         (settings::dye, settings::follow_weather, settings::follow_speed, settings::update).chain(),
                     ),
+                    question::update,
                     orders::ask_stock,
+                    (outlook::receive, outlook::ask),
                 )
                     .chain()
                     .in_set(ScreenSet),
@@ -113,10 +120,24 @@ pub struct Nav {
     pub closed: bool,
     /// The tab or the item chosen in each group; the first until then.
     tabs: HashMap<Group, usize>,
-    /// The page of the encyclopedia, by its name.
-    pub entry: String,
+    /// The page of the encyclopedia; the first one of the category until it is chosen.
+    pub entry: Option<Subject>,
+    /// Whose family is shown, when it is not the one chosen.
+    kin: Option<u64>,
     /// What is looked for in the encyclopedia.
     pub search: String,
+    /// Where the player was before each page they opened, to go back there.
+    trail: Vec<Step>,
+}
+
+/// A place left for the encyclopedia, or for another of its pages.
+#[derive(Clone, PartialEq)]
+pub struct Step {
+    pub view: GameView,
+    /// The one entered.
+    pub cell: Option<GridCell>,
+    pub category: usize,
+    pub entry: Option<Subject>,
 }
 
 impl Nav {
@@ -137,6 +158,7 @@ impl Nav {
         let before = match self.page {
             sheet::Page::Overview => return false,
             sheet::Page::Building(_) => sheet::Page::Buildings(0),
+            sheet::Page::Work(orders::Order::Craft(_)) => sheet::Page::Recipes,
             _ => sheet::Page::Overview,
         };
         self.page = before;
@@ -144,10 +166,31 @@ impl Nav {
     }
 
     /// Open the encyclopedia at a page.
-    pub fn read(&mut self, category: usize, entry: impl Into<String>) {
-        self.tabs.insert(Group::Book, category);
-        self.entry = entry.into();
+    pub fn read(&mut self, subject: Subject, game: &GameDataCache) {
+        self.tabs.insert(Group::Book, subject.category(game));
+        self.entry = Some(subject);
         self.search.clear();
+    }
+
+    /// Remember where the player leaves from, when they go to the encyclopedia. Any other screen
+    /// forgets the way.
+    fn leave(&mut self, from: Step, to: GameView) {
+        if to != GameView::Encyclopedia {
+            self.trail.clear();
+        } else if from.view != GameView::Encyclopedia {
+            self.trail.push(from);
+        }
+    }
+
+    /// Back to the page or the screen before, if the player came from somewhere.
+    pub fn turn_back(&mut self) -> Option<Step> {
+        let step = self.trail.pop()?;
+        if step.view == GameView::Encyclopedia {
+            self.tabs.insert(Group::Book, step.category);
+            self.entry = step.entry;
+            self.search.clear();
+        }
+        Some(step)
     }
 }
 
@@ -161,6 +204,8 @@ pub enum Group {
     Filter,
     Sort,
     Trade,
+    /// A skill of the wheel, from 1; 0 for the one of their trade.
+    Skill,
     Domain,
     /// 1 while asking whether to dissolve the domain.
     Dissolve,
@@ -197,16 +242,23 @@ pub enum Go {
     /// Choose someone; with Ctrl or Shift, along with the others.
     Person(u64),
     Detail(u64),
+    /// Whose family is shown: maybe a child, or a dead person.
+    Kin(u64),
+    /// Choose these people, and them only.
+    Crew(Vec<u64>),
+    /// Where to build a home.
+    Homes,
     ClosePeople,
     Page(sheet::Page),
     /// Show a cell on the map.
     Cell(GridCell),
     Enter(GridCell),
     CloseCell,
-    Job(ProfessionEnum),
+    /// A page of the encyclopedia, from anywhere.
+    Read(Subject),
     Tab(Group, usize),
-    /// A page of the encyclopedia, in the category shown.
-    Entry(String),
+    /// Another page, chosen in the list of the encyclopedia.
+    Entry(Subject),
     /// Forget the street drawn.
     Erase,
 }
@@ -217,6 +269,7 @@ pub struct Kit<'w> {
     pub theme: Res<'w, Theme>,
     pub fabrics: Res<'w, Fabrics>,
     pub tokens: ResMut<'w, Assets<TokenMaterial>>,
+    pub wheels: ResMut<'w, Assets<WheelMaterial>>,
 }
 
 /// A part of the screen, drawn again when what it shows changes.
@@ -270,7 +323,10 @@ fn follow_clicks(
     keys: Res<ButtonInput<KeyCode>>,
     overlay: Res<State<Overlay>>,
     world: Res<WorldCache>,
+    game: Res<GameDataCache>,
     grid: Res<GridConfig>,
+    view: Res<State<GameView>>,
+    book: Query<&Drawn<book::Book>>,
     mut nav: ResMut<Nav>,
     mut next_view: ResMut<NextState<GameView>>,
     mut next_overlay: ResMut<NextState<Overlay>>,
@@ -287,20 +343,29 @@ fn follow_clicks(
         if *interaction != Interaction::Pressed {
             continue;
         }
-        let mut open = |view| {
+        let here = Step {
+            view: *view.get(),
+            cell: inside.cell(),
+            category: nav.at(Group::Book),
+            entry: shown(&book),
+        };
+        let mut open = |nav: &mut Nav, to| {
+            nav.leave(here.clone(), to);
             next_overlay.set(Overlay::None);
-            next_view.set(view);
+            next_view.set(to);
         };
         match go {
-            Go::Screen(view) => open(*view),
+            Go::Screen(to) => open(&mut nav, *to),
             Go::Side(side) if side == overlay.get() => next_overlay.set(Overlay::None),
             Go::Side(side) => next_overlay.set(*side),
             Go::Reduce => nav.reduced = !nav.reduced,
             Go::Values => nav.values = !nav.values,
             Go::Sort => nav.by_free = !nav.by_free,
             Go::Move => nav.moving = !nav.moving,
-            Go::Everyone => open(GameView::People),
+            Go::Everyone => open(&mut nav, GameView::People),
+            Go::Kin(id) => nav.kin = Some(*id),
             Go::Person(id) => {
+                nav.kin = None;
                 if keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]) {
                     chosen.toggle(*id);
                 } else if keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) {
@@ -310,8 +375,15 @@ fn follow_clicks(
                 }
             }
             Go::Detail(id) => {
+                nav.kin = None;
                 chosen.select(*id);
-                open(GameView::People);
+                open(&mut nav, GameView::People);
+            }
+            Go::Crew(ids) => chosen.select_multiple(ids),
+            Go::Homes => {
+                nav.tabs.insert(Group::Works, works::HOMES_TAB);
+                next_view.set(GameView::Map);
+                next_overlay.set(Overlay::Works);
             }
             Go::ClosePeople => {
                 chosen.clear();
@@ -319,7 +391,7 @@ fn follow_clicks(
             }
             Go::Page(page) => nav.page = *page,
             Go::Cell(cell) => {
-                open(GameView::Map);
+                open(&mut nav, GameView::Map);
                 selected.clear();
                 selected.add(cell.to_hex());
                 nav.closed = false;
@@ -331,25 +403,67 @@ fn follow_clicks(
                     world.get_cell(cell).cloned(),
                     world.get_building(cell).cloned(),
                 );
-                open(GameView::Cell);
+                open(&mut nav, GameView::Cell);
             }
             Go::CloseCell => {
                 nav.closed = true;
                 nav.page = default();
             }
-            Go::Job(job) => {
-                nav.read(book::JOBS, job.to_name_fr());
-                open(GameView::Encyclopedia);
+            Go::Read(subject) => {
+                if here.view == GameView::Encyclopedia {
+                    nav.trail.push(here);
+                } else {
+                    open(&mut nav, GameView::Encyclopedia);
+                }
+                nav.read(*subject, &game);
             }
             Go::Tab(group, i) => {
                 nav.tabs.insert(*group, *i);
                 if *group == Group::Book {
-                    nav.entry.clear();
+                    nav.entry = None;
+                    nav.search.clear();
                 }
             }
-            Go::Entry(name) => nav.entry = name.clone(),
+            Go::Entry(subject) => nav.entry = Some(*subject),
             Go::Erase => selected.clear(),
         }
+    }
+}
+
+/// The page on screen.
+fn shown(book: &Query<&Drawn<book::Book>>) -> Option<Subject> {
+    let page = book.single().ok()?.0.page.as_ref()?;
+    Some(page.subject)
+}
+
+/// What the player looks at, besides the names under the cursor.
+fn looked_at(
+    view: GameView,
+    nav: &Nav,
+    facts: &facts::Facts,
+    chosen: &UnitSelectionState,
+    cell: Option<GridCell>,
+) -> Option<Subject> {
+    let person = chosen.primary().and_then(|id| facts.person(id));
+    match view {
+        GameView::People => {
+            let person = person.or_else(|| facts.people().into_iter().next())?;
+            people::subject(nav, facts, &person)
+        }
+        GameView::Domain => {
+            let domain = facts.player.organization.as_ref()?;
+            Some(Subject::Organization(domain.organization_type))
+        }
+        GameView::Map | GameView::Cell => {
+            let cell = cell.filter(|_| !nav.closed);
+            let building = cell.and_then(|cell| facts.building(&cell));
+            let land = || Some(facts.world.get_cell(&cell?)?.biome);
+            cell.and_then(|_| sheet::subject(nav.page, facts))
+                .or(person.map(|person| Subject::Job(person.job)))
+                .or(building.map(Subject::Building))
+                .or_else(|| land().map(Subject::Land))
+        }
+        _ => None,
     }
 }
 
@@ -359,6 +473,9 @@ fn shortcuts(
     keys: Res<ButtonInput<KeyCode>>,
     focus: Res<InputFocus>,
     facts: facts::Facts,
+    names: Query<(&Interaction, &Go)>,
+    view: Res<State<GameView>>,
+    book: Query<&Drawn<book::Book>>,
     chosen: Res<UnitSelectionState>,
     selected: Res<SelectedHexes>,
     inside: Res<CellState>,
@@ -375,22 +492,35 @@ fn shortcuts(
         KeyCode::Digit6,
         KeyCode::Digit7,
     ];
+    let here = Step {
+        view: *view.get(),
+        cell: inside.cell(),
+        category: nav.at(Group::Book),
+        entry: shown(&book),
+    };
     if keys.just_pressed(KeyCode::F1) {
-        let cell = inside
-            .cell()
-            .or(selected.ids.last().map(GridCell::from_hex));
-        if let Some(person) = chosen.primary().and_then(|id| facts.person(id)) {
-            nav.read(book::JOBS, person.job.to_name_fr());
-        } else if let Some(kind) = cell.and_then(|cell| facts.building(&cell)) {
-            nav.read(book::BUILDINGS, crate::ui::text::building(kind));
+        let cell = here.cell.or(selected.ids.last().map(GridCell::from_hex));
+        let pointed = names.iter().find_map(|(interaction, go)| match go {
+            Go::Read(subject) if *interaction == Interaction::Hovered => Some(*subject),
+            _ => None,
+        });
+        let subject = pointed.or_else(|| looked_at(here.view, &nav, &facts, &chosen, cell));
+        if here.view != GameView::Encyclopedia {
+            nav.leave(here.clone(), GameView::Encyclopedia);
+            next_view.set(GameView::Encyclopedia);
+        } else if subject.is_some() {
+            nav.trail.push(here.clone());
+        }
+        if let Some(subject) = subject {
+            nav.read(subject, &facts.game);
         }
         next_overlay.set(Overlay::None);
-        next_view.set(GameView::Encyclopedia);
     }
     if focus.0.is_some() {
         return;
     }
     if let Some(i) = DIGITS.iter().position(|key| keys.just_pressed(*key)) {
+        nav.leave(here, GameView::SCREENS[i]);
         next_overlay.set(Overlay::None);
         next_view.set(GameView::SCREENS[i]);
     }

@@ -108,7 +108,7 @@ fn spawn_action_indicator(
 
     // Colors based on status
     let (bar_color, bg_color) = match status {
-        ActionStatusEnum::Pending => (
+        ActionStatusEnum::Pending | ActionStatusEnum::Resting => (
             Color::srgba_u8(255, 200, 50, 200), // yellow
             Color::srgba_u8(40, 40, 40, 160),
         ),
@@ -120,7 +120,7 @@ fn spawn_action_indicator(
             Color::srgba_u8(80, 220, 80, 220), // green
             Color::srgba_u8(40, 40, 40, 160),
         ),
-        ActionStatusEnum::Failed => (
+        ActionStatusEnum::Failed | ActionStatusEnum::Cancelled => (
             Color::srgba_u8(220, 50, 50, 220), // red
             Color::srgba_u8(40, 40, 40, 160),
         ),
@@ -190,7 +190,10 @@ fn spawn_action_indicator(
 
     // Add status markers
     match status {
-        ActionStatusEnum::Pending | ActionStatusEnum::Failed => {
+        ActionStatusEnum::Pending
+        | ActionStatusEnum::Resting
+        | ActionStatusEnum::Failed
+        | ActionStatusEnum::Cancelled => {
             entity.insert(PendingIndicator);
         }
         ActionStatusEnum::InProgress => {

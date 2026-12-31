@@ -28,12 +28,12 @@ use crate::states::AppState;
 use shared::protocol::components::{LordPosition, MovingUnitId, MovingUnitPosition, OwnedByPlayer};
 use shared::protocol::messages::{
     ActionBuildBuildingMsg, ActionBuildRoadMsg, ActionCompletedMsg, ActionCraftResourceMsg,
-    ActionErrorMsg, ActionExploreMsg, ActionHarvestResourceMsg, ActionMoveUnitMsg, ActionStatusMsg,
+    ActionErrorMsg, OrderQuestionMsg, UnitsGoneMsg, ActionExploreMsg, ActionHarvestResourceMsg, ActionMoveUnitMsg, ActionStatusMsg,
     ActionTrainUnitMsg, AssignUnitToSlotMsg, BuildingDestroyedMsg, CreateLordMsg,
     DebugCreateOrganizationMsg, DebugDeleteOrganizationMsg, DebugErrorMsg,
     DebugOrganizationCreatedMsg, DebugOrganizationDeletedMsg, DebugSpawnUnitMsg,
     DebugUnitSpawnedMsg, DestroyBuildingMsg, ExplorationPatchMsg, FoundHamletMsg, GameDataMsg,
-    HamletFoundedMsg, InventoryDataMsg, InventoryUpdateMsg, DebugTimeMsg, LiquidateOrganizationMsg,
+    HamletFoundedMsg, InventoryDataMsg, InventoryUpdateMsg, DebugTimeMsg, StopWorkMsg, LiquidateOrganizationMsg,
     LoginSuccessMsg, LordCreateErrorMsg, LordCreatedMsg, LordDataMsg, MoveUnitToSlotMsg,
     OrganizationAtCellMsg, OrganizationLiquidatedMsg, PlayerOrganizationDataMsg,
     PopulationChangedMsg, RequestInventoryMsg, RequestOrganizationAtCellMsg,
@@ -69,6 +69,7 @@ pub struct SendActionHarvestResource {
     pub cell: GridCell,
     pub resource_specific_type: shared::ResourceSpecificTypeEnum,
     pub unit_ids: Vec<u64>,
+    pub manner: shared::Manner,
 }
 
 #[derive(Message, Clone)]
@@ -78,6 +79,7 @@ pub struct SendActionCraftResource {
     pub recipe_id: String,
     pub quantity: u32,
     pub unit_ids: Vec<u64>,
+    pub manner: shared::Manner,
 }
 
 #[derive(Message, Clone)]
@@ -86,6 +88,7 @@ pub struct SendActionTrainUnit {
     pub chunk_id: TerrainChunkId,
     pub cell: GridCell,
     pub target_profession: shared::ProfessionEnum,
+    pub manner: shared::Manner,
 }
 
 #[derive(Message, Clone)]
@@ -129,6 +132,9 @@ pub struct SendLiquidateOrganization;
 
 #[derive(Message, Clone)]
 pub struct SendDebugTime(pub DebugTimeMsg);
+
+#[derive(Message, Clone)]
+pub struct SendStopWork(pub u64);
 
 #[derive(Message, Clone)]
 pub struct SendMoveUnitToSlot {
@@ -196,7 +202,7 @@ impl Plugin for GameClientPlugin {
                     handle_lord_replication,
                     handle_moving_unit_replication,
                     receive_action_status,
-                    receive_action_error,
+                    (receive_action_error, receive_order_question, receive_units_gone),
                     receive_unit_position_updated,
                     receive_action_completed,
                 )
@@ -217,6 +223,7 @@ impl Plugin for GameClientPlugin {
             .add_message::<SendDestroyBuilding>()
             .add_message::<SendLiquidateOrganization>()
             .add_message::<SendDebugTime>()
+            .add_message::<SendStopWork>()
             .add_message::<SendMoveUnitToSlot>()
             .add_message::<SendAssignUnitToSlot>()
             .add_message::<SendDebugCreateOrganization>()
@@ -248,7 +255,7 @@ impl Plugin for GameClientPlugin {
                     send_debug_delete_organization,
                     send_debug_spawn_unit,
                     send_destroy_building,
-                    (send_liquidate_organization, send_debug_time),
+                    (send_liquidate_organization, send_debug_time, send_stop_work),
                     receive_lord_created,
                     receive_lord_create_error,
                 ),
@@ -449,6 +456,10 @@ fn receive_action_status(
             );
 
             if let Some(ref mut tracker) = action_tracker {
+                if msg.status == shared::ActionStatusEnum::Cancelled {
+                    tracker.remove_action(msg.action_id);
+                    continue;
+                }
                 let current_time = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .unwrap()
@@ -472,6 +483,10 @@ fn receive_action_status(
                     unit_ids: msg.unit_ids.clone(),
                 });
 
+                // A work repeats by itself: only its end is worth a word, and the server says why.
+                if msg.action_type.is_work() {
+                    continue;
+                }
                 match msg.status {
                     shared::ActionStatusEnum::Pending => {
                         notifications
@@ -486,6 +501,40 @@ fn receive_action_status(
                     _ => {}
                 }
             }
+        }
+    }
+}
+
+/// People who left for good: nobody can choose them any more.
+fn receive_units_gone(
+    mut receivers: Query<&mut MessageReceiver<UnitsGoneMsg>>,
+    mut places: Option<ResMut<UnitsCache>>,
+    mut people: Option<ResMut<UnitsDataCache>>,
+    mut chosen: ResMut<crate::ui::resources::UnitSelectionState>,
+) {
+    for mut receiver in receivers.iter_mut() {
+        for id in receiver.receive().flat_map(|msg| msg.unit_ids) {
+            if let Some(places) = &mut places {
+                places.remove_unit(id);
+            }
+            if let Some(people) = &mut people {
+                people.remove_unit(id);
+            }
+            if chosen.is_selected(id) {
+                chosen.toggle(id);
+            }
+        }
+    }
+}
+
+/// The people given an order are tired, or refuse it.
+fn receive_order_question(
+    mut receivers: Query<&mut MessageReceiver<OrderQuestionMsg>>,
+    mut question: ResMut<crate::ui::screens::question::Question>,
+) {
+    for mut receiver in receivers.iter_mut() {
+        for msg in receiver.receive() {
+            question.asked = Some(msg);
         }
     }
 }
@@ -788,6 +837,7 @@ fn send_pending_harvest_resource_actions(
                 cell: event.cell,
                 resource_specific_type: event.resource_specific_type,
                 unit_ids: event.unit_ids.clone(),
+                manner: event.manner,
             });
             info!("📤 Sent ActionHarvestResource via lightyear");
         }
@@ -806,6 +856,7 @@ fn send_pending_craft_resource_actions(
                 recipe_id: event.recipe_id.clone(),
                 quantity: event.quantity,
                 unit_ids: event.unit_ids.clone(),
+                manner: event.manner,
             });
             info!(
                 "📤 Sent ActionCraftResource via lightyear: recipe '{}'",
@@ -826,6 +877,7 @@ fn send_pending_train_unit_actions(
                 chunk_id: event.chunk_id,
                 cell: event.cell,
                 target_profession: event.target_profession,
+                manner: event.manner,
             });
             info!(
                 "📤 Sent ActionTrainUnit via lightyear for unit {}",
@@ -1758,6 +1810,17 @@ fn send_liquidate_organization(
     for _event in events.read() {
         if let Some(mut sender) = senders.iter_mut().next() {
             sender.send::<ReliableGameChannel>(LiquidateOrganizationMsg);
+        }
+    }
+}
+
+fn send_stop_work(
+    mut events: MessageReader<SendStopWork>,
+    mut senders: Query<&mut MessageSender<StopWorkMsg>>,
+) {
+    for event in events.read() {
+        if let Some(mut sender) = senders.iter_mut().next() {
+            sender.send::<ReliableGameChannel>(StopWorkMsg { action_id: event.0 });
         }
     }
 }

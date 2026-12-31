@@ -1,7 +1,7 @@
 use bincode::{Decode, Encode};
 use std::collections::HashMap;
 
-use crate::{EquipmentSlotEnum, ItemTypeEnum, SkillEnum};
+use crate::{EquipmentSlotEnum, ItemTypeEnum};
 
 use super::{ResourceCategoryEnum};
 
@@ -169,8 +169,8 @@ pub struct Recipe {
     pub result_item_id: i32,
     pub result_quantity: i32,
 
-    // Skill requis
-    pub required_skill: Option<SkillEnum>,
+    // Skill requis (units.skills)
+    pub required_skill_id: Option<i16>,
     pub required_skill_level: i32,
 
     // Temps de craft
@@ -198,36 +198,6 @@ impl Recipe {
                 .map(|qty| *qty >= ingredient.quantity)
                 .unwrap_or(false)
         })
-    }
-
-    /// Vérifie si le joueur a le skill requis
-    pub fn has_required_skill(&self, skill_level: i32) -> bool {
-        skill_level >= self.required_skill_level
-    }
-
-    /// Calcule la chance de succès basée sur le skill level
-    /// Plus le skill est élevé, plus la chance de succès est grande
-    pub fn success_chance(&self, skill_level: i32) -> f32 {
-        if skill_level < self.required_skill_level {
-            0.0 // Impossible de crafter sans le skill requis
-        } else {
-            let skill_diff = skill_level - self.required_skill_level;
-            let base_chance = 0.7; // 70% de base
-            let bonus = skill_diff as f32 * 0.05; // +5% par niveau au-dessus
-            (base_chance + bonus).min(0.95) // Max 95% de réussite
-        }
-    }
-
-    /// Calcule la qualité du produit crafté en fonction du skill
-    pub fn craft_quality(&self, skill_level: i32) -> f32 {
-        if skill_level < self.required_skill_level {
-            0.5 // Qualité minimale si sous-qualifié
-        } else {
-            let skill_diff = skill_level - self.required_skill_level;
-            let base_quality = 0.7; // 70% de base
-            let bonus = skill_diff as f32 * 0.03; // +3% par niveau
-            (base_quality + bonus).min(1.0) // Max 100% de qualité
-        }
     }
 }
 

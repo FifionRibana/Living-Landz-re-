@@ -16,9 +16,15 @@ from game_seed.loader import (
     BuildingTypeDef,
     HarvestYieldDef,
     ItemDef,
+    ItemNeed,
     LookupEntry,
+    NeedDef,
+    ProfessionSkills,
     RecipeDef,
     SeedData,
+    SkillDef,
+    SkillLink,
+    TraitDef,
     TranslationEntry,
     TreeTypeDef,
 )
@@ -72,7 +78,16 @@ class Seeder:
                 report["units.professions"] = self._seed_professions(
                     cur, data.professions
                 )
+                report["units.skill_families"] = self._seed_simple_lookup(
+                    cur, "units.skill_families", data.skill_families
+                )
                 report["units.skills"] = self._seed_skills(cur, data.skills)
+                report["units.skill_links"] = self._seed_skill_links(
+                    cur, data.skill_links
+                )
+                report["units.professions (skills)"] = self._seed_profession_skills(
+                    cur, data.profession_skills
+                )
 
                 # Enum-mirror reference tables (mirror Rust enums; no slug).
                 # languages must precede game.translations (FK).
@@ -132,6 +147,12 @@ class Seeder:
                     cur, data.building_types
                 )
                 report["resources.recipes"] = self._seed_recipes(cur, data.recipes)
+
+                report["units.needs"] = self._seed_needs(cur, data.needs)
+                report["resources.item_needs"] = self._seed_item_needs(
+                    cur, data.item_needs
+                )
+                report["units.traits"] = self._seed_traits(cur, data.traits)
 
                 # Relations
                 report["buildings.construction_costs"] = (
@@ -318,31 +339,91 @@ class Seeder:
         return {"upserted": len(entries), "archived": archived}
 
     def _seed_skills(
-        self, cur: psycopg.Cursor[Any], entries: list[LookupEntry]
+        self, cur: psycopg.Cursor[Any], skills: list[SkillDef]
     ) -> TableStats:
-        if not entries:
+        if not skills:
             return {}
-        seed_ids = {e.id for e in entries}
-        for e in entries:
+        for s in skills:
             cur.execute(
                 "INSERT INTO units.skills "
-                "(id, slug, name, description, primary_stat) "
-                "VALUES (%s, %s, %s, %s, %s) "
+                "(id, slug, name, family_id, base_skill_id, stats, archived) "
+                "VALUES (%s, %s, %s, %s, %s, %s, FALSE) "
                 "ON CONFLICT (id) DO UPDATE SET "
                 "slug = EXCLUDED.slug, name = EXCLUDED.name, "
-                "description = EXCLUDED.description, "
-                "primary_stat = EXCLUDED.primary_stat, "
-                "archived = FALSE",
-                (
-                    e.id,
-                    e.slug,
-                    e.name,
-                    e.extra.get("description", ""),
-                    e.extra.get("primary_stat", "strength"),
-                ),
+                "family_id = EXCLUDED.family_id, "
+                "base_skill_id = EXCLUDED.base_skill_id, "
+                "stats = EXCLUDED.stats, archived = FALSE",
+                (s.id, s.slug, s.name, s.family_id, s.base_skill_id, s.stats),
             )
-        archived = self._archive_missing(cur, "units.skills", "id", seed_ids)
-        return {"upserted": len(entries), "archived": archived}
+        archived = self._archive_missing(
+            cur, "units.skills", "id", {s.id for s in skills}
+        )
+        return {"upserted": len(skills), "archived": archived}
+
+    def _seed_skill_links(
+        self, cur: psycopg.Cursor[Any], links: list[SkillLink]
+    ) -> TableStats:
+        if not links:
+            return {}
+        # Nothing refers to these rows.
+        cur.execute("DELETE FROM units.skill_links")
+        cur.executemany(
+            "INSERT INTO units.skill_links (skill_a, skill_b, strength) "
+            "VALUES (%s, %s, %s)",
+            [(link.skill_a, link.skill_b, link.strength) for link in links],
+        )
+        return {"upserted": len(links)}
+
+    def _seed_profession_skills(
+        self, cur: psycopg.Cursor[Any], trades: list[ProfessionSkills]
+    ) -> TableStats:
+        for t in trades:
+            cur.execute(
+                "UPDATE units.professions "
+                "SET main_skill_id = %s, second_skill_id = %s WHERE id = %s",
+                (t.main_skill_id, t.second_skill_id, t.profession_id),
+            )
+        return {"upserted": len(trades)}
+
+    def _seed_needs(
+        self, cur: psycopg.Cursor[Any], needs: list[NeedDef]
+    ) -> TableStats:
+        for n in needs:
+            cur.execute(
+                "INSERT INTO units.needs (id, slug, name, weight, expected_from) "
+                "VALUES (%s, %s, %s, %s, %s) ON CONFLICT (id) DO UPDATE SET "
+                "slug = EXCLUDED.slug, name = EXCLUDED.name, "
+                "weight = EXCLUDED.weight, expected_from = EXCLUDED.expected_from",
+                (n.id, n.slug, n.name, n.weight, n.expected_from),
+            )
+        return {"upserted": len(needs)}
+
+    def _seed_item_needs(
+        self, cur: psycopg.Cursor[Any], rows: list[ItemNeed]
+    ) -> TableStats:
+        if not rows:
+            return {}
+        # Nothing refers to these rows.
+        cur.execute("DELETE FROM resources.item_needs")
+        cur.executemany(
+            "INSERT INTO resources.item_needs (item_id, need_id, amount, food_group) "
+            "VALUES (%s, %s, %s, %s)",
+            [(r.item_id, r.need_id, r.amount, r.food_group) for r in rows],
+        )
+        return {"upserted": len(rows)}
+
+    def _seed_traits(
+        self, cur: psycopg.Cursor[Any], traits: list[TraitDef]
+    ) -> TableStats:
+        for t in traits:
+            cur.execute(
+                "INSERT INTO units.traits (id, slug, kind, name, cure_need_id) "
+                "VALUES (%s, %s, %s, %s, %s) ON CONFLICT (id) DO UPDATE SET "
+                "slug = EXCLUDED.slug, kind = EXCLUDED.kind, name = EXCLUDED.name, "
+                "cure_need_id = EXCLUDED.cure_need_id",
+                (t.id, t.slug, t.kind, t.name, t.cure_need_id),
+            )
+        return {"upserted": len(traits)}
 
     # ── Trees ────────────────────────────────────────────────
 
@@ -568,9 +649,9 @@ class Seeder:
                 "INSERT INTO resources.harvest_yields "
                 "(id, resource_specific_type_id, result_item_id, "
                 "base_quantity, quality_min, quality_max, "
-                "required_profession_id, required_tool_item_id, "
+                "required_profession_id, skill_id, required_tool_item_id, "
                 "tool_bonus_quantity, duration_seconds) "
-                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
                 "ON CONFLICT (id) DO UPDATE SET "
                 "resource_specific_type_id="
                 "EXCLUDED.resource_specific_type_id, "
@@ -579,13 +660,15 @@ class Seeder:
                 "quality_min=EXCLUDED.quality_min, "
                 "quality_max=EXCLUDED.quality_max, "
                 "required_profession_id=EXCLUDED.required_profession_id, "
+                "skill_id=EXCLUDED.skill_id, "
                 "required_tool_item_id=EXCLUDED.required_tool_item_id, "
                 "tool_bonus_quantity=EXCLUDED.tool_bonus_quantity, "
                 "duration_seconds=EXCLUDED.duration_seconds",
                 (
                     hy.id, hy.resource_specific_type_id, hy.result_item_id,
                     hy.base_quantity, hy.quality_min, hy.quality_max,
-                    hy.required_profession_id, hy.required_tool_item_id,
+                    hy.required_profession_id, hy.skill_id,
+                    hy.required_tool_item_id,
                     hy.tool_bonus_quantity, hy.duration_seconds,
                 ),
             )

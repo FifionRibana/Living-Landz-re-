@@ -2,6 +2,7 @@ use bevy::prelude::*;
 use sqlx::{PgPool, Row};
 use std::collections::HashMap;
 
+use crate::people::{Catalogue, Good, Link, Need, NeedRule, Skill, Stat, Trade, Trait, TraitRule};
 use crate::{
     BuildingCategory, BuildingSpecificType, BuildingType, ConstructionCost, HarvestYield,
     ItemDefinition, Recipe, RecipeIngredient, ResourceCategory, ResourceSpecificType, ResourceType,
@@ -25,6 +26,8 @@ pub struct GameState {
     pub tree_species: Vec<TreeSpecies>,
     /// Which species grow in a biome, and how much: biome id → (species id, weight).
     pub biome_tree_weights: HashMap<i16, Vec<(i16, f32)>>,
+    /// The skills and the trades.
+    pub people: Catalogue,
 
     // Economic cache
     pub item_definitions: Vec<ItemDefinition>,
@@ -46,6 +49,7 @@ impl GameState {
             resource_types: Vec::new(),
             tree_species: Vec::new(),
             biome_tree_weights: HashMap::new(),
+            people: Catalogue::default(),
             item_definitions: Vec::new(),
             recipes: Vec::new(),
             construction_costs: HashMap::new(),
@@ -135,10 +139,81 @@ impl GameState {
             self.biome_tree_weights.entry(biome).or_default().push((species, weight));
         }
 
+        // --- Skills and trades ---
+        let skills: Vec<(i16, String, Option<i16>, Option<i16>, Vec<String>)> = sqlx::query_as(
+            "SELECT id, slug, family_id, base_skill_id, stats FROM units.skills
+             WHERE archived = FALSE ORDER BY id",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let links: Vec<(i16, i16, String)> =
+            sqlx::query_as("SELECT skill_a, skill_b, strength FROM units.skill_links")
+                .fetch_all(&self.pool)
+                .await?;
+        let trades: Vec<(i16, Option<i16>, Option<i16>)> =
+            sqlx::query_as("SELECT id, main_skill_id, second_skill_id FROM units.professions")
+                .fetch_all(&self.pool)
+                .await?;
+        self.people = Catalogue::new(
+            skills.into_iter().map(|(id, slug, family, base, stats)| Skill {
+                id,
+                slug,
+                family,
+                stats: stats.iter().filter_map(|slug| Stat::from_slug(slug)).collect(),
+                base,
+            }),
+            links
+                .into_iter()
+                .filter_map(|(a, b, strength)| Some((a, b, Link::from_slug(&strength)?))),
+            trades.into_iter().map(|(id, main, second)| (id, Trade { main, second })),
+        );
+
+        // --- Needs, and what fills them ---
+        let needs: Vec<(i16, String, i16, i16)> =
+            sqlx::query_as("SELECT id, slug, weight, expected_from FROM units.needs ORDER BY id")
+                .fetch_all(&self.pool)
+                .await?;
+        self.people.needs = needs
+            .into_iter()
+            .filter_map(|(id, slug, weight, expected_from)| {
+                let need = Need::from_slug(&slug)?;
+                Some(NeedRule { id, need, weight: weight.into(), expected_from })
+            })
+            .collect();
+        let goods: Vec<(i32, String, f64, String)> = sqlx::query_as(
+            "SELECT g.item_id, n.slug, g.amount, g.food_group
+             FROM resources.item_needs g JOIN units.needs n ON n.id = g.need_id
+             ORDER BY g.item_id, n.id",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        self.people.goods = goods
+            .into_iter()
+            .filter_map(|(item, need, parts, group)| {
+                Some(Good { item, need: Need::from_slug(&need)?, parts, group })
+            })
+            .collect();
+
+        // --- Traits, afflictions and virtues ---
+        let traits: Vec<(i16, String, Option<String>)> = sqlx::query_as(
+            "SELECT t.id, t.slug, n.slug FROM units.traits t
+             LEFT JOIN units.needs n ON n.id = t.cure_need_id ORDER BY t.id",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        self.people.traits = traits
+            .into_iter()
+            .filter_map(|(id, slug, cure)| {
+                let cure = cure.and_then(|slug| Need::from_slug(&slug));
+                Some(TraitRule { id, kind: Trait::from_slug(&slug)?, cure })
+            })
+            .collect();
+
         // --- Item definitions ---
         let item_rows = sqlx::query(
-            r#"SELECT id, name, item_type_id, category_id, weight_kg, volume_liters,
-                      base_price, is_perishable, base_decay_rate_per_day,
+            r#"SELECT id, name, item_type_id, category_id, weight_kg::float8 AS weight_kg,
+                      volume_liters::float8 AS volume_liters, base_price, is_perishable,
+                      base_decay_rate_per_day::float8 AS base_decay_rate_per_day,
                       is_equipable, equipment_slot_id, is_craftable, description, image_url
                FROM resources.items WHERE archived = FALSE ORDER BY id"#,
         )
@@ -157,12 +232,12 @@ impl GameState {
                     category: row
                         .get::<Option<i16>, _>("category_id")
                         .and_then(ResourceCategoryEnum::from_id),
-                    weight_kg: row.try_get::<f64, _>("weight_kg").unwrap_or(0.0) as f32,
-                    volume_liters: row.try_get::<f64, _>("volume_liters").unwrap_or(0.0) as f32,
+                    weight_kg: row.get::<Option<f64>, _>("weight_kg").unwrap_or(0.0) as f32,
+                    volume_liters: row.get::<Option<f64>, _>("volume_liters").unwrap_or(0.0) as f32,
                     base_price: row.get("base_price"),
                     is_perishable: row.get("is_perishable"),
                     base_decay_rate_per_day: row
-                        .try_get::<f64, _>("base_decay_rate_per_day")
+                        .get::<Option<f64>, _>("base_decay_rate_per_day")
                         .unwrap_or(0.0) as f32,
                     is_equipable: row.get("is_equipable"),
                     equipment_slot: row
@@ -210,9 +285,7 @@ impl GameState {
                 description: rrow.get("description"),
                 result_item_id: rrow.get("result_item_id"),
                 result_quantity: rrow.get("result_quantity"),
-                required_skill: rrow
-                    .get::<Option<i16>, _>("required_skill_id")
-                    .and_then(crate::SkillEnum::from_id),
+                required_skill_id: rrow.get("required_skill_id"),
                 required_skill_level: rrow.get("required_skill_level"),
                 craft_duration_seconds: rrow.get("craft_duration_seconds"),
                 required_building_type_id: rrow.get("required_building_type_id"),
@@ -244,7 +317,8 @@ impl GameState {
         // --- Harvest yields ---
         let yield_rows = sqlx::query(
             r#"SELECT id, resource_specific_type_id, result_item_id, base_quantity,
-                      quality_min, quality_max, required_profession_id,
+                      quality_min::float8 AS quality_min,
+                      quality_max::float8 AS quality_max, required_profession_id, skill_id,
                       required_tool_item_id, tool_bonus_quantity, duration_seconds
                FROM resources.harvest_yields"#,
         )
@@ -259,9 +333,10 @@ impl GameState {
                 resource_specific_type_id: yr.get("resource_specific_type_id"),
                 result_item_id: yr.get("result_item_id"),
                 base_quantity: yr.get("base_quantity"),
-                quality_min: yr.try_get::<f64, _>("quality_min").unwrap_or(0.5) as f32,
-                quality_max: yr.try_get::<f64, _>("quality_max").unwrap_or(1.0) as f32,
+                quality_min: yr.get::<f64, _>("quality_min") as f32,
+                quality_max: yr.get::<f64, _>("quality_max") as f32,
                 required_profession_id: yr.get("required_profession_id"),
+                skill_id: yr.get("skill_id"),
                 required_tool_item_id: yr.get("required_tool_item_id"),
                 tool_bonus_quantity: yr.try_get("tool_bonus_quantity").unwrap_or(0),
                 duration_seconds: yr.get("duration_seconds"),
@@ -328,7 +403,7 @@ impl GameState {
             })
     }
 
-    fn get_translation(
+    pub fn get_translation(
         &self,
         entity_type: &str,
         entity_id: i32,

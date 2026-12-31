@@ -66,6 +66,10 @@ pub enum ActionStatusEnum {
     Pending = 2,
     Completed = 3,
     Failed = 4,
+    /// Someone chose to stop it.
+    Cancelled = 5,
+    /// The next round waits for tired people. Never in the database: there, the round is over.
+    Resting = 6,
 }
 
 impl ActionStatusEnum {
@@ -79,9 +83,25 @@ impl ActionStatusEnum {
             2 => Some(Self::Pending),
             3 => Some(Self::Completed),
             4 => Some(Self::Failed),
+            5 => Some(Self::Cancelled),
+            6 => Some(Self::Resting),
             _ => None,
         }
     }
+}
+
+/// How an order is given to people who may be tired.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub enum Manner {
+    /// The server asks before it starts, if someone needs rest.
+    #[default]
+    Ask,
+    /// They rest first.
+    AfterRest,
+    /// At once, and without rest until another order. They may refuse.
+    Now,
+    /// In spite of a refusal: it brings stress.
+    Insist,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode, Deserialize, Serialize)]
@@ -98,6 +118,11 @@ pub enum ActionTypeEnum {
 }
 
 impl ActionTypeEnum {
+    /// Crafting, harvesting, learning: these repeat by themselves until another order.
+    pub fn is_work(self) -> bool {
+        matches!(self, Self::CraftResource | Self::HarvestResource | Self::TrainUnit)
+    }
+
     pub fn to_id(self) -> i16 {
         self as i16
     }

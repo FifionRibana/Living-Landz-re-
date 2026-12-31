@@ -155,6 +155,7 @@ class HarvestYieldDef:
     quality_min: float = 0.5
     quality_max: float = 1.0
     required_profession_id: int | None = None
+    skill_id: int | None = None
     required_tool_item_id: int | None = None
     tool_bonus_quantity: int = 0
     duration_seconds: int = 30
@@ -166,6 +167,64 @@ class LookupEntry:
     slug: str
     name: str
     extra: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class SkillDef:
+    """A skill, or a basic gesture when it has no family."""
+
+    id: int
+    slug: str
+    name: str
+    stats: list[str]
+    family_id: int | None = None
+    base_skill_id: int | None = None
+
+
+@dataclass
+class SkillLink:
+    skill_a: int
+    skill_b: int
+    strength: str
+
+
+@dataclass
+class ProfessionSkills:
+    profession_id: int
+    main_skill_id: int | None
+    second_skill_id: int | None
+
+
+@dataclass
+class NeedDef:
+    """A need of the people; expected_from is a rank, 0 for a hamlet."""
+
+    id: int
+    slug: str
+    name: str
+    weight: int
+    expected_from: int
+
+
+@dataclass
+class ItemNeed:
+    """What an item brings to a need."""
+
+    item_id: int
+    need_id: int
+    amount: float
+    food_group: str
+
+
+@dataclass
+class TraitDef:
+    """A trait of birth, an affliction with the need that cures it, or a virtue."""
+
+    id: int
+    slug: str
+    kind: str
+    name: str
+    cure_need_id: int | None
 
 
 @dataclass
@@ -207,7 +266,13 @@ class SeedData:
     item_types: list[LookupEntry] = field(default_factory=list)
     equipment_slots: list[LookupEntry] = field(default_factory=list)
     professions: list[LookupEntry] = field(default_factory=list)
-    skills: list[LookupEntry] = field(default_factory=list)
+    skill_families: list[LookupEntry] = field(default_factory=list)
+    skills: list[SkillDef] = field(default_factory=list)
+    skill_links: list[SkillLink] = field(default_factory=list)
+    profession_skills: list[ProfessionSkills] = field(default_factory=list)
+    needs: list[NeedDef] = field(default_factory=list)
+    item_needs: list[ItemNeed] = field(default_factory=list)
+    traits: list[TraitDef] = field(default_factory=list)
 
     # Enum-mirror reference tables (no slug column in DB; mirror Rust enums)
     languages: list[LookupEntry] = field(default_factory=list)
@@ -436,6 +501,7 @@ def _parse_harvest(
                 required_profession_id=resolver.resolve(
                     "profession", hy.get("required_profession")
                 ),
+                skill_id=resolver.resolve("skill", hy.get("skill")),
                 required_tool_item_id=resolver.resolve(
                     "item", hy.get("required_tool")
                 ),
@@ -444,6 +510,93 @@ def _parse_harvest(
             )
         )
     return yields
+
+
+# ── People parsing ───────────────────────────────────────────
+
+
+def _parse_people(
+    raw: dict[str, Any], resolver: SlugResolver
+) -> tuple[
+    list[LookupEntry],
+    list[SkillDef],
+    list[SkillLink],
+    list[ProfessionSkills],
+    list[TranslationEntry],
+]:
+    """Parse people.json, the only source of the skills, names included."""
+    families = _parse_and_register_lookups(
+        raw, "skill_families", "skill_family", resolver
+    )
+    # The basic gestures first: the skills start from them.
+    raw_skills = raw.get("basic_skills", []) + raw.get("skills", [])
+    skills = []
+    for skill in raw_skills:
+        parsed = SkillDef(
+            id=skill["id"],
+            slug=skill["slug"],
+            name=skill["name"],
+            stats=skill["stats"],
+            family_id=resolver.resolve("skill_family", skill.get("family")),
+            base_skill_id=resolver.resolve("skill", skill.get("base")),
+        )
+        resolver.register("skill", parsed.slug, parsed.id)
+        skills.append(parsed)
+    links = []
+    for link in raw.get("skill_links", []):
+        a, b = sorted(resolver.resolve_required("skill", link[k]) for k in "ab")
+        links.append(SkillLink(a, b, link["strength"]))
+    trades = [
+        ProfessionSkills(
+            profession_id=resolver.resolve_required("profession", p["profession"]),
+            main_skill_id=resolver.resolve("skill", p["main"]),
+            second_skill_id=resolver.resolve("skill", p["second"]),
+        )
+        for p in raw.get("profession_skills", [])
+    ]
+    translations = [
+        TranslationEntry(kind, row["id"], LANG_CODES[lang], "name", row[key])
+        for kind, rows in (
+            ("skill_family", raw.get("skill_families", [])),
+            ("skill", raw_skills),
+            ("need", raw.get("needs", [])),
+            ("trait", raw.get("traits", [])),
+        )
+        for row in rows
+        for lang, key in (("fr", "name_fr"), ("en", "name"))
+    ]
+    return families, skills, links, trades, translations
+
+
+def _parse_needs(
+    raw: dict[str, Any], resolver: SlugResolver
+) -> tuple[list[NeedDef], list[ItemNeed], list[TraitDef]]:
+    """Parse the needs and the traits of people.json. The items must be known."""
+    columns = NeedDef.__dataclass_fields__
+    needs = []
+    for need in raw.get("needs", []):
+        needs.append(NeedDef(**{key: need[key] for key in columns}))
+        resolver.register("need", need["slug"], need["id"])
+    item_needs = [
+        ItemNeed(
+            item_id=resolver.resolve_required("item", row["item"]),
+            need_id=resolver.resolve_required("need", row["need"]),
+            amount=row["amount"],
+            food_group=row.get("food_group", ""),
+        )
+        for row in raw.get("item_needs", [])
+    ]
+    traits = [
+        TraitDef(
+            id=row["id"],
+            slug=row["slug"],
+            kind=row["kind"],
+            name=row["name"],
+            cure_need_id=resolver.resolve("need", row.get("cure")),
+        )
+        for row in raw.get("traits", [])
+    ]
+    return needs, item_needs, traits
 
 
 # ── Tree parsing ─────────────────────────────────────────────
@@ -504,6 +657,7 @@ def _parse_translations(
         "building_type": "building_type",
         "profession": "profession",
         "skill": "skill",
+        "resource_category": "resource_category",
     }
 
     entries = []
@@ -548,6 +702,44 @@ def _parse_translations(
     return entries
 
 
+def _parse_encyclopedia(
+    data_dir: Path, people: dict[str, Any], resolver: SlugResolver
+) -> list[TranslationEntry]:
+    """Parse the sentences of the encyclopedia: one file for each language that has one."""
+    # What has no table of its own is numbered in people.json.
+    for kind, table in (
+        ("stat", "stats"),
+        ("stress", "stress_levels"),
+        ("world", "topics"),
+    ):
+        for row in people.get(table, []):
+            resolver.register(kind, row["slug"], row["id"])
+    # The other kinds have the name of what they are about.
+    kinds = {"family": "skill_family", "fundamental": "skill"}
+    entries = [
+        TranslationEntry("world", row["id"], LANG_CODES[lang], "name", row[key])
+        for row in people.get("topics", [])
+        for lang, key in (("fr", "name_fr"), ("en", "name"))
+    ]
+    for lang, language_id in LANG_CODES.items():
+        path = data_dir / f"encyclopedia.{lang}.json"
+        if not path.exists():
+            continue
+        for kind, sentences in _load_json(path).items():
+            entity_type = kinds.get(kind, kind)
+            entries += [
+                TranslationEntry(
+                    entity_type,
+                    resolver.resolve_required(entity_type, slug),
+                    language_id,
+                    "summary",
+                    sentence,
+                )
+                for slug, sentence in sentences.items()
+            ]
+    return entries
+
+
 # ── Main loader ──────────────────────────────────────────────
 
 
@@ -555,7 +747,7 @@ def load_seed_data(data_dir: Path) -> SeedData:
     """Load all seed data, resolving slug references to numeric IDs.
 
     Loading order:
-      1. lookups (build slug→id maps)
+      1. lookups and people (build slug→id maps)
       2. items (reference lookup slugs, register item slugs)
       3. buildings (reference lookup + item slugs, register building slugs)
       4. recipes (reference item + skill + building slugs)
@@ -589,8 +781,9 @@ def load_seed_data(data_dir: Path) -> SeedData:
     professions = _parse_and_register_lookups(
         lookups_raw, "professions", "profession", resolver
     )
-    skills = _parse_and_register_lookups(
-        lookups_raw, "skills", "skill", resolver
+    people_raw = _load_json(data_dir / "people.json")
+    skill_families, skills, skill_links, profession_skills, skill_names = (
+        _parse_people(people_raw, resolver)
     )
 
     # Enum-mirror reference tables (no slug; mirror Rust enums)
@@ -623,6 +816,7 @@ def load_seed_data(data_dir: Path) -> SeedData:
     # 2. Items
     items_raw = _load_json(data_dir / "items.json")
     items = _parse_items(items_raw, resolver)
+    needs, item_needs, traits = _parse_needs(people_raw, resolver)
 
     # 3. Buildings (need item slugs for construction costs)
     buildings_raw = _load_json(data_dir / "buildings.json")
@@ -642,7 +836,12 @@ def load_seed_data(data_dir: Path) -> SeedData:
 
     # 7. Translations (need all slugs)
     translations_raw = _load_json(data_dir / "translations.json")
-    translations = _parse_translations(translations_raw, resolver) + tree_names
+    translations = (
+        _parse_translations(translations_raw, resolver)
+        + tree_names
+        + skill_names
+        + _parse_encyclopedia(data_dir, people_raw, resolver)
+    )
 
     return SeedData(
         resource_categories=resource_categories,
@@ -652,7 +851,13 @@ def load_seed_data(data_dir: Path) -> SeedData:
         item_types=item_types,
         equipment_slots=equipment_slots,
         professions=professions,
+        skill_families=skill_families,
         skills=skills,
+        skill_links=skill_links,
+        profession_skills=profession_skills,
+        needs=needs,
+        item_needs=item_needs,
+        traits=traits,
         languages=languages,
         biome_types=biome_types,
         action_specific_types=action_specific_types,

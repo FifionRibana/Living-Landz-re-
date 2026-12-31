@@ -1,6 +1,7 @@
 //! What the client knows, in the words of the interface.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use bevy::asset::RenderAssetUsages;
@@ -14,11 +15,13 @@ use shared::{
 };
 
 use super::clock;
+use super::outlook::{Outlook, State};
+use super::pages;
 use crate::state::resources::*;
 use crate::ui::text::{self, Key};
 
 /// The language of the names sent by the server.
-const FRENCH: i16 = 1;
+pub const FRENCH: i16 = 1;
 
 #[derive(SystemParam)]
 pub struct Facts<'w> {
@@ -28,6 +31,7 @@ pub struct Facts<'w> {
     pub game: Res<'w, GameDataCache>,
     pub world: Res<'w, WorldCache>,
     pub stock: Res<'w, InventoryCache>,
+    pub outlook: Res<'w, Outlook>,
     atlas: Res<'w, BuildingAtlas>,
     portraits: Res<'w, Portraits>,
     assets: Res<'w, AssetServer>,
@@ -43,7 +47,8 @@ pub struct Person {
     pub task: Option<Task>,
     pub cell: GridCell,
     pub place: String,
-    pub level: i32,
+    /// As the server last said.
+    pub state: Option<Arc<State>>,
     pub coins: i64,
     pub lord: bool,
     pub mine: bool,
@@ -64,6 +69,8 @@ impl Person {
 pub struct Task {
     /// Its number, when it may be ended at once: dev mode only.
     pub token: Option<u64>,
+    /// Its number, when it repeats until the player stops it.
+    pub work: Option<u64>,
     pub name: String,
     pub icon: &'static str,
     /// In percent, so that a sheet is not drawn again for nothing.
@@ -122,7 +129,7 @@ impl Facts<'_> {
                 .find(|task| task.people.iter().any(|(id, _)| *id == unit.id)),
             cell: unit.current_cell,
             place: self.place(&unit.current_cell),
-            level: unit.level,
+            state: self.outlook.people.get(&unit.id).cloned(),
             coins: unit.money,
             lord: unit.is_lord,
             mine: self.is_mine(unit),
@@ -132,11 +139,12 @@ impl Facts<'_> {
     fn face(&self, unit: &UnitData) -> Handle<Image> {
         unit.parse_portrait_layers()
             .and_then(|layers| self.portraits.0.get(&layers).cloned())
-            .unwrap_or_else(|| {
-                let path = unit.avatar_url.as_deref();
-                self.assets
-                    .load(path.unwrap_or("ui/icons/unit_placeholder.png").to_owned())
-            })
+            .unwrap_or_else(|| self.portrait(unit.avatar_url.as_deref()))
+    }
+
+    pub fn portrait(&self, path: Option<&str>) -> Handle<Image> {
+        self.assets
+            .load(path.unwrap_or("ui/icons/unit_placeholder.png").to_owned())
     }
 
     /// Everything of ours that is waiting or under way, the first to end first.
@@ -149,7 +157,9 @@ impl Facts<'_> {
             .filter(|a| {
                 matches!(
                     a.status,
-                    ActionStatusEnum::Pending | ActionStatusEnum::InProgress
+                    ActionStatusEnum::Pending
+                        | ActionStatusEnum::InProgress
+                        | ActionStatusEnum::Resting
                 ) && Some(a.player_id) == me
                     && a.completion_time + 5 > now
             })
@@ -157,13 +167,17 @@ impl Facts<'_> {
         actions.sort_by_key(|a| (a.completion_time, a.action_id));
         actions
             .into_iter()
-            .map(|a| Task {
-                // Founding is not among the server's actions: it can't be ended.
-                token: (self.game.dev_mode && a.action_type != shared::ActionTypeEnum::FoundHamlet)
+            .map(|a| (a, a.status == ActionStatusEnum::Resting))
+            .map(|(a, rests)| Task {
+                // Founding is not among the server's actions, and rest takes its time: these can't
+                // be ended.
+                token: (self.game.dev_mode && !rests && a.action_type != shared::ActionTypeEnum::FoundHamlet)
                     .then_some(a.action_id),
+                work: a.action_type.is_work().then_some(a.action_id),
                 name: a
                     .action_name
                     .clone()
+                    .map(|name| if rests { text::rests(&name) } else { name })
                     .unwrap_or_else(|| a.action_type.to_name().into()),
                 icon: match a.action_type {
                     shared::ActionTypeEnum::BuildRoad => "route",
@@ -225,12 +239,38 @@ impl Facts<'_> {
             })
     }
 
+    /// What the encyclopedia tells of the domain.
+    pub fn home(&self) -> pages::Home {
+        let lord = self.player.lord.as_ref().map_or(0, |lord| lord.id);
+        let carried = self.stock.get_inventory(lord).into_iter().flatten();
+        let places = self.world.loaded_buildings().filter_map(|building| {
+            let cell = building.base_data.cell;
+            Some((self.building(&cell)?, cell))
+        });
+        let mut places: Vec<_> = places.collect();
+        places.sort_by_key(|(_, cell)| (cell.q, cell.r));
+        pages::Home {
+            people: self.people(),
+            stock: carried.map(|item| (item.item_id, item.quantity)).collect(),
+            places,
+            rank: self.player.organization.as_ref().map(|domain| domain.organization_type),
+        }
+    }
+
     pub fn building_image(&self, kind: BuildingTypeEnum) -> Option<Handle<Image>> {
         self.atlas.get_sprite(kind, 0).cloned()
     }
 
     pub fn item(&self, id: i32) -> String {
         self.game.item_name(id, FRENCH)
+    }
+
+    pub fn skill(&self, id: i16) -> String {
+        self.game.name("skill", id.into(), FRENCH).unwrap_or_else(|| Key::Unknown.into())
+    }
+
+    pub fn family(&self, id: i16) -> String {
+        self.game.name("skill_family", id.into(), FRENCH).unwrap_or_else(|| Key::Unknown.into())
     }
 
     pub fn recipe(&self, id: i32) -> String {

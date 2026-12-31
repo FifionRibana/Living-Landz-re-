@@ -6,9 +6,10 @@ use crate::protocol::{
         ExplorationChannel, ReliableGameChannel,
     },
     components::{LordPosition, OwnedByPlayer},
+    people::{ForecastMsg, PeopleMsg, RequestForecastMsg, RequestPeopleMsg},
     messages::{
         ActionBuildBuildingMsg, ActionBuildRoadMsg, ActionCompletedMsg, ActionCraftResourceMsg,
-        ActionErrorMsg, ActionExploreMsg, ActionHarvestResourceMsg, ActionMoveUnitMsg,
+        ActionErrorMsg, OrderQuestionMsg, UnitsGoneMsg, ActionExploreMsg, ActionHarvestResourceMsg, ActionMoveUnitMsg,
         ActionStatusMsg, ActionTrainUnitMsg, DebugErrorMsg, DebugOrganizationCreatedMsg,
         DebugOrganizationDeletedMsg, DebugUnitSpawnedMsg, ExplorationPatchMsg,
         GameDataMsg, HamletFoundErrorMsg, HamletFoundedMsg, InventoryDataMsg, InventoryUpdateMsg,
@@ -24,7 +25,7 @@ use crate::protocol::{
         SendMessageMsg, DebugCreateOrganizationMsg, DebugDeleteOrganizationMsg,
         DebugSpawnUnitMsg, LordCreatedMsg, LordCreateErrorMsg,
         DestroyBuildingMsg, BuildingDestroyedMsg,
-        DebugTimeMsg, LiquidateOrganizationMsg, OrganizationLiquidatedMsg,
+        DebugTimeMsg, StopWorkMsg, LiquidateOrganizationMsg, OrganizationLiquidatedMsg,
     },
 };
 
@@ -71,6 +72,10 @@ impl Plugin for ProtocolPlugin {
         // Messages: server → client
         app.register_message::<ActionStatusMsg>()
             .add_direction(NetworkDirection::ServerToClient);
+        app.register_message::<UnitsGoneMsg>()
+            .add_direction(NetworkDirection::ServerToClient);
+        app.register_message::<OrderQuestionMsg>()
+            .add_direction(NetworkDirection::ServerToClient);
         app.register_message::<ActionErrorMsg>()
             .add_direction(NetworkDirection::ServerToClient);
         app.register_message::<UnitPositionUpdatedMsg>()
@@ -93,12 +98,20 @@ impl Plugin for ProtocolPlugin {
             .add_direction(NetworkDirection::ServerToClient);
 
         // Client → Server requests (#137 Step 2)
+        app.register_message::<RequestPeopleMsg>()
+            .add_direction(NetworkDirection::ClientToServer);
+        app.register_message::<RequestForecastMsg>()
+            .add_direction(NetworkDirection::ClientToServer);
         app.register_message::<RequestInventoryMsg>()
             .add_direction(NetworkDirection::ClientToServer);
         app.register_message::<RequestOrganizationAtCellMsg>()
             .add_direction(NetworkDirection::ClientToServer);
 
         // Server → Client events (#137 Step 2)
+        app.register_message::<PeopleMsg>()
+            .add_direction(NetworkDirection::ServerToClient);
+        app.register_message::<ForecastMsg>()
+            .add_direction(NetworkDirection::ServerToClient);
         app.register_message::<InventoryDataMsg>()
             .add_direction(NetworkDirection::ServerToClient);
         app.register_message::<InventoryUpdateMsg>()
@@ -165,6 +178,8 @@ impl Plugin for ProtocolPlugin {
             .add_direction(NetworkDirection::ClientToServer);
         app.register_message::<BuildingDestroyedMsg>()
             .add_direction(NetworkDirection::ServerToClient);
+        app.register_message::<StopWorkMsg>()
+            .add_direction(NetworkDirection::ClientToServer);
         app.register_message::<DebugTimeMsg>()
             .add_direction(NetworkDirection::ClientToServer);
         app.register_message::<LiquidateOrganizationMsg>()

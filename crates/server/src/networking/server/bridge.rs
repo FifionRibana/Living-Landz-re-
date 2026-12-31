@@ -1,9 +1,10 @@
 use shared::grid::GridCell;
 use shared::{
-    ActionStatusEnum, ActionTypeEnum, BuildingTypeEnum, ProfessionEnum, ResourceSpecificTypeEnum,
+    ActionStatusEnum, ActionTypeEnum, BuildingTypeEnum, Manner, ProfessionEnum, ResourceSpecificTypeEnum,
     TerrainChunkId,
 };
 use shared::protocol::InventoryItemData;
+use shared::protocol::people::{ForecastMsg, PeopleMsg, RequestForecastMsg};
 
 // ─── tokio → Bevy events (existing + new) ───────────────────────────
 
@@ -37,6 +38,10 @@ pub enum BridgeEvent {
     },
     /// Send an ActionErrorMsg to a specific player via lightyear.
     SendActionError { player_id: u64, reason: String },
+    SendUnitsGone { player_id: u64, unit_ids: Vec<u64> },
+    SendPeople { player_id: u64, people: PeopleMsg },
+    SendForecast { player_id: u64, forecast: ForecastMsg },
+    SendOrderQuestion { player_id: u64, refused: bool, lines: Vec<String> },
 
     /// A non-lord unit started moving — spawn a temporary replicated entity.
     SpawnMovingUnit {
@@ -236,6 +241,7 @@ pub enum ActionRequest {
         cell: GridCell,
         resource_specific_type: ResourceSpecificTypeEnum,
         unit_ids: Vec<u64>,
+        manner: Manner,
     },
     CraftResource {
         player_id: u64,
@@ -244,6 +250,7 @@ pub enum ActionRequest {
         recipe_id: String,
         quantity: u32,
         unit_ids: Vec<u64>,
+        manner: Manner,
     },
     TrainUnit {
         player_id: u64,
@@ -251,6 +258,7 @@ pub enum ActionRequest {
         chunk_id: TerrainChunkId,
         cell: GridCell,
         target_profession: ProfessionEnum,
+        manner: Manner,
     },
     Explore {
         player_id: u64,
@@ -262,6 +270,16 @@ pub enum ActionRequest {
         player_id: u64,
     },
 
+    /// How these people are, or everyone of theirs when nobody is named.
+    ShowPeople {
+        player_id: u64,
+        unit_ids: Vec<u64>,
+    },
+    /// What an order would give.
+    Forecast {
+        player_id: u64,
+        asked: RequestForecastMsg,
+    },
     LoadInventory {
         player_id: u64,
         unit_id: u64,
@@ -319,6 +337,10 @@ pub enum ActionRequest {
     },
     DebugSpeed {
         factor: u64,
+    },
+    StopWork {
+        player_id: u64,
+        action_id: u64,
     },
     DebugFinish {
         player_id: u64,

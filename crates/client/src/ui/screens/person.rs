@@ -1,9 +1,12 @@
 //! The sheet of the chosen person, just above the people.
 
 use bevy::prelude::*;
+use shared::people::StressLevel;
 
 use super::facts::{Facts, Person};
+use super::frame::fact;
 use super::orders::Order;
+use super::outlook::{self, State as How, Told, value};
 use super::sheet::time_left;
 use super::{Drawn, Go, Kit, Nav, Region, show};
 use crate::states::{GameView, Overlay};
@@ -19,6 +22,9 @@ pub struct PersonSheet {
     pub others: usize,
     pub moving: bool,
     pub can_found: bool,
+    /// Their wheel, and what they know best.
+    pub pieces: Vec<Piece>,
+    pub best: Vec<(String, i32)>,
 }
 
 pub(super) fn update(
@@ -37,6 +43,27 @@ pub(super) fn update(
     let sheet = person
         .and_then(|id| facts.person(id))
         .map(|person| PersonSheet {
+            pieces: person.state.as_ref().map_or(vec![], |state| {
+                outlook::pieces(&facts.game, state, state.on_wheel(&facts.game.people))
+            }),
+            best: person.state.as_ref().map_or(vec![], |state| {
+                let mut skills = state.skills.clone();
+                // The skills of the wheel only.
+                skills.retain(|one| {
+                    facts
+                        .game
+                        .people
+                        .skills
+                        .get(&one.skill)
+                        .is_some_and(|s| s.family.is_some())
+                });
+                skills.sort_by(|a, b| b.level.total_cmp(&a.level));
+                skills
+                    .iter()
+                    .take(3)
+                    .map(|s| (facts.skill(s.skill), s.level as i32))
+                    .collect()
+            }),
             others: chosen.count() - 1,
             moving: nav.moving,
             can_found: person.lord && facts.player.organization.is_none(),
@@ -59,32 +86,67 @@ impl Region for PersonSheet {
             identity(p, kit, &theme, &self.person, self.others);
             task(p, &theme, &self.person);
             p.spawn(row(18.0)).with_children(|p| {
-                for (icon, tip) in [
-                    ("sante", Key::Health),
-                    ("energie", Key::Energy),
-                    ("stress", Key::StressLevel),
+                let none = || (Key::Unknown.into(), false);
+                let (energy, stress, happiness) = match self.person.state.as_deref() {
+                    Some(state) => (
+                        (state.energy.to_string(), state.tired),
+                        (
+                            state.stress.value.to_string(),
+                            state.level >= StressLevel::Worn,
+                        ),
+                        (
+                            state.happiness.value.to_string(),
+                            state.happiness.value < 50,
+                        ),
+                    ),
+                    None => (none(), none(), none()),
+                };
+                let why = |title: Key, told: fn(&How) -> &Told| match self.person.state.as_deref() {
+                    Some(state) => format!("{}\n{}", title.fr(), told(state).why),
+                    None => title.into(),
+                };
+                for (icon, tip, (number, bad)) in [
+                    ("sante", Key::Health.into(), none()),
+                    ("energie", Key::Energy.into(), energy),
+                    (
+                        "stress",
+                        why(Key::StressLevel, |state| &state.stress),
+                        stress,
+                    ),
+                    (
+                        "joie",
+                        why(Key::Happiness, |state| &state.happiness),
+                        happiness,
+                    ),
                 ] {
-                    p.spawn((
-                        row(6.0),
-                        Interaction::default(),
-                        Tooltip(tip.into()),
-                        children![
-                            theme.icon(icon, 16.0, theme::TEXT),
-                            theme.bold(Key::Unknown, 15.0, theme::TEXT)
-                        ],
-                    ));
+                    p.spawn((row(11.0), Interaction::default(), Tooltip(tip)))
+                        .with_children(|p| {
+                            p.spawn(theme.icon(icon, 16.0, theme::TEXT));
+                            value(p, &theme, number, bad);
+                        });
                 }
             });
             p.spawn(row(14.0)).with_children(|p| {
-                wheel(p, 110.0);
+                wheel(
+                    p,
+                    &mut kit.wheels,
+                    &theme,
+                    &self.pieces,
+                    118.0,
+                    None::<fn(usize) -> Go>,
+                );
                 p.spawn(Node {
                     flex_basis: px(0),
                     flex_grow: 1.0,
                     ..column(4.0)
                 })
                 .with_children(|p| {
-                    p.spawn(theme.bold(Key::Skills, 15.0, theme::TEXT));
-                    p.spawn(theme.text(Key::SkillsLater, theme::MUTED));
+                    if self.best.is_empty() {
+                        p.spawn(theme.text(Key::NotYetKnown, theme::MUTED));
+                    }
+                    for (name, level) in &self.best {
+                        fact(p, &theme, None, name.clone(), level.to_string());
+                    }
                 });
             });
             if self.can_found {
@@ -140,7 +202,7 @@ fn identity(
                 link(
                     p,
                     theme.text(person.job_name(), theme::MUTED),
-                    Go::Job(person.job),
+                    Go::Read(super::pages::Subject::Job(person.job)),
                 );
                 if others > 0 {
                     p.spawn(theme.bold(Key::AndOthers.with(others), 14.0, theme::ACCENT));
@@ -181,31 +243,4 @@ pub fn task(p: &mut ChildSpawnerCommands, theme: &Theme, person: &Person) {
         time_left(p, theme, &task.end);
     });
     gauge(p, task.done as f32 / 100.0, theme::GOOD);
-}
-
-/// The place of the wheel of skills: three rings around the portrait.
-pub fn wheel<'a>(p: &'a mut ChildSpawnerCommands, size: f32) -> EntityCommands<'a> {
-    let ring = |size: f32| {
-        (
-            Node {
-                width: px(size),
-                height: px(size),
-                flex_shrink: 0.0,
-                border: px(2).all(),
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-                border_radius: BorderRadius::MAX,
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.2)),
-            BorderColor::all(theme::OUTLINE),
-        )
-    };
-    p.spawn((
-        ring(size),
-        children![(
-            ring(size * 0.78),
-            children![(ring(size * 0.56), children![ring(size * 0.33)])]
-        )],
-    ))
 }

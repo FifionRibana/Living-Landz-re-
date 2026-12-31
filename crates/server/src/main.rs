@@ -16,10 +16,12 @@ mod exploration;
 mod game_data;
 mod http;
 mod networking;
+mod outlook;
 mod population;
 mod road;
 mod units;
 mod utils;
+mod work;
 mod world;
 
 // Convenience aliases for the new lightyear module
@@ -260,6 +262,9 @@ fn main() {
             db_tables_arc.clone(),
             bridge_sender_arc.clone(),
             name_generator.clone(),
+            game_state_arc.clone(),
+            dev_config_arc.clone(),
+            action_processor.clone(),
         ));
         population::start_population_tick(population_system);
 

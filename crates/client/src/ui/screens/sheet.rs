@@ -3,10 +3,15 @@
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use shared::grid::{GridCell, GridConfig};
+use shared::protocol::people::Outcome;
 use shared::{BiomeTypeEnum, BuildingTypeEnum, ResourceSpecificTypeEnum, ShoreType};
 
 use super::facts::{Facts, Task};
-use super::orders::Order;
+use super::frame::line;
+use super::orders::{Order, workers};
+use super::outlook::{Told, told, value};
+use super::pages::Subject;
+use super::person::link;
 use super::{Drawn, Go, Kit, Nav, Region, clock, show};
 use crate::camera::MainCamera;
 use crate::grid::resources::SelectedHexes;
@@ -66,6 +71,8 @@ pub enum Page {
     Buildings(usize),
     Building(BuildingTypeEnum),
     Recipes,
+    /// Who would do a craft or a harvest, and how.
+    Work(Order),
     Demolish,
 }
 
@@ -75,6 +82,8 @@ pub struct CellSheet {
     pub inside: bool,
     pub page: Page,
     pub title: String,
+    /// Its page in the encyclopedia: the building, or the land.
+    pub about: Subject,
     /// The species of its forest.
     pub trees: Option<String>,
     pub icon: Option<Handle<Image>>,
@@ -96,6 +105,7 @@ pub struct CellSheet {
     pub built: bool,
     /// Needed by the building or for each recipe.
     pub offers: Vec<Offer>,
+    pub plan: Option<Plan>,
 }
 
 /// Something to build or to make.
@@ -103,10 +113,52 @@ pub struct CellSheet {
 pub struct Offer {
     pub order: Order,
     pub name: String,
+    pub about: Subject,
     pub image: Option<Handle<Image>>,
     pub time: Option<String>,
-    /// Name, how many are needed, how many the lord carries.
-    pub costs: Vec<(String, i32, i32)>,
+    pub costs: Vec<Cost>,
+}
+
+#[derive(PartialEq, Clone)]
+pub struct Cost {
+    pub item: i32,
+    pub name: String,
+    pub need: i32,
+    /// Carried by the lord.
+    pub have: i32,
+}
+
+/// Everyone on the cell before an order, and what they would make of it.
+#[derive(PartialEq, Clone)]
+pub struct Plan {
+    pub name: String,
+    pub about: Subject,
+    pub icon: &'static str,
+    pub hands: Vec<Hand>,
+    /// Time, quality and chance of a refusal in percent, for those chosen.
+    pub together: Option<(String, Option<i32>, i32)>,
+}
+
+#[derive(PartialEq, Clone)]
+pub struct Hand {
+    pub id: u64,
+    pub name: String,
+    pub face: Handle<Image>,
+    pub chosen: bool,
+    /// Once the server has answered.
+    pub outcome: Option<HandOutcome>,
+}
+
+#[derive(PartialEq, Clone)]
+pub struct HandOutcome {
+    pub time: String,
+    pub speed: Told,
+    pub quality: Option<Told>,
+    /// Their level, and the one it takes, when it is too low.
+    pub too_low: Option<String>,
+    pub tired: bool,
+    /// In percent.
+    pub refusal: i32,
 }
 
 /// On the panel of a sheet laid beside its cell.
@@ -166,6 +218,7 @@ pub(super) fn update(
             inside: *view.get() == GameView::Cell,
             page: nav.page,
             title: facts.place(&cell),
+            about: kind.map_or(Subject::Land(biome), Subject::Building),
             trees: facts.trees(&cell),
             icon: kind.and_then(|kind| facts.building_image(kind)),
             picture: kit.theme.image(&match building {
@@ -199,24 +252,117 @@ pub(super) fn update(
                 && lord.is_some_and(|lord| lord.cell == cell),
             built: kind.is_some(),
             offers: offers(&facts, nav.page, kind),
+            plan: plan(&facts, nav.page, cell, &chosen),
         }
     });
     show(&mut commands, &mut kit, &drawn, sheet);
 }
 
-/// What the land gives. The server gathers anything anywhere: only offer what is really there.
-fn gathers(
-    facts: &Facts,
+/// What F1 is about on a page of the sheet.
+pub fn subject(page: Page, facts: &Facts) -> Option<Subject> {
+    Some(match page {
+        Page::Building(kind) => Subject::Building(kind),
+        Page::Work(Order::Craft(id)) => {
+            let recipe = facts.game.recipes.iter().find(|recipe| recipe.id == id)?;
+            Subject::Item(recipe.result_item_id)
+        }
+        Page::Work(Order::Gather(resource)) => {
+            let mut yields = facts.game.harvest_yields.iter();
+            let found = yields.find(|y| y.resource_specific_type_id == resource.to_id())?;
+            Subject::Item(found.result_item_id)
+        }
+        _ => return None,
+    })
+}
+
+fn plan(facts: &Facts, page: Page, cell: GridCell, chosen: &UnitSelectionState) -> Option<Plan> {
+    let Page::Work(order) = page else {
+        return None;
+    };
+    let (name, about, icon, needed) = match order {
+        Order::Craft(id) => {
+            let recipe = facts.game.recipes.iter().find(|recipe| recipe.id == id)?;
+            let name = format!("{} × {}", facts.recipe(id), recipe.result_quantity);
+            let about = Subject::Item(recipe.result_item_id);
+            (name, about, "production", recipe.required_skill_level)
+        }
+        Order::Gather(resource) => {
+            let found = facts.game.harvest_yields.iter();
+            let found = found
+                .clone()
+                .find(|y| y.resource_specific_type_id == resource.to_id())?;
+            (
+                Key::Gather.with(facts.item(found.result_item_id)),
+                Subject::Item(found.result_item_id),
+                "arbre",
+                0,
+            )
+        }
+        _ => return None,
+    };
+    let working = workers(facts, chosen.selected_ids(), &cell);
+    let forecast = facts.outlook.forecast.as_ref();
+    let forecast = forecast.filter(|f| f.asked.cell == cell && Some(f.asked.order) == order.work());
+    let time = |seconds: u64| clock::duration(seconds.min(i32::MAX as u64) as i32);
+    let percent = |chance: f64| (chance * 100.0).round() as i32;
+    let read = |one: &Outcome| HandOutcome {
+        time: time(one.seconds),
+        speed: told(Key::OfACraftsman, &one.speed, "\u{a0}%", &facts.game),
+        quality: one
+            .quality
+            .as_ref()
+            .map(|quality| told(Key::QualityComesFrom, quality, "", &facts.game)),
+        too_low: (!one.able).then(|| {
+            Key::TooLow
+                .with(text::decimal((one.level * 10.0).floor() / 10.0))
+                .replacen("{}", &needed.to_string(), 1)
+        }),
+        tired: one.tired,
+        refusal: percent(one.refusal),
+    };
+    let mut there = facts.people();
+    there.retain(|person| person.cell == cell);
+    let hands = there.into_iter().map(|person| Hand {
+        id: person.id,
+        chosen: working.contains(&person.id),
+        outcome: forecast
+            .and_then(|f| f.each.iter().find(|one| one.unit_id == person.id))
+            .map(read),
+        name: person.first_name,
+        face: person.face,
+    });
+    Some(Plan {
+        name,
+        about,
+        icon,
+        hands: hands.collect(),
+        // Those of another choice would mislead.
+        together: forecast
+            .filter(|f| f.asked.unit_ids == working)
+            .and_then(|f| f.together)
+            .map(|all| {
+                (
+                    time(all.seconds),
+                    all.quality.map(|q| q.round() as i32),
+                    percent(all.refusal),
+                )
+            }),
+    })
+}
+
+/// What the land or a building gives. The server gathers anything anywhere: only offer what is
+/// really there.
+pub fn resources(
     biome: BiomeTypeEnum,
     building: Option<BuildingTypeEnum>,
-) -> Vec<(ResourceSpecificTypeEnum, String, String, i32)> {
+) -> &'static [ResourceSpecificTypeEnum] {
     use BiomeTypeEnum::*;
     use ResourceSpecificTypeEnum as Resource;
-    let there: &[Resource] = match (building, biome) {
+    match (building, biome) {
         (Some(BuildingTypeEnum::Mine), _) => &[Resource::Ore, Resource::Metal],
-        (Some(BuildingTypeEnum::Carriere | BuildingTypeEnum::SiteExtraction), _) => {
-            &[Resource::Mineral]
-        }
+        (Some(BuildingTypeEnum::Carriere), _) => &[Resource::Mineral],
+        (Some(BuildingTypeEnum::SiteExtraction), _) => &[Resource::Mineral, Resource::Clay],
+        (Some(BuildingTypeEnum::QuaiPeche), _) => &[Resource::Fish],
         (Some(_), _) => &[],
         (
             None,
@@ -225,10 +371,17 @@ fn gathers(
             | TropicalDeciduousForest
             | TemperateRainForest
             | Taiga,
-        ) => &[Resource::Wood],
+        ) => &[Resource::Wood, Resource::Game, Resource::WildFruit],
         _ => &[],
-    };
-    there
+    }
+}
+
+fn gathers(
+    facts: &Facts,
+    biome: BiomeTypeEnum,
+    building: Option<BuildingTypeEnum>,
+) -> Vec<(ResourceSpecificTypeEnum, String, String, i32)> {
+    resources(biome, building)
         .iter()
         .flat_map(|resource| {
             facts
@@ -253,19 +406,28 @@ pub fn build_offer(facts: &Facts, kind: BuildingTypeEnum) -> Offer {
     Offer {
         order: Order::Build(kind),
         name: text::building(kind).into(),
+        about: Subject::Building(kind),
         image: facts.building_image(kind),
         time: None,
         costs: facts
             .game
             .building_costs(kind.to_id() as i32)
             .iter()
-            .map(|c| (facts.item(c.item_id), c.quantity, facts.carried(c.item_id)))
+            .map(|c| cost(facts, c.item_id, c.quantity))
             .collect(),
     }
 }
 
+fn cost(facts: &Facts, item: i32, need: i32) -> Cost {
+    Cost {
+        item,
+        name: facts.item(item),
+        need,
+        have: facts.carried(item),
+    }
+}
+
 fn offers(facts: &Facts, page: Page, kind: Option<BuildingTypeEnum>) -> Vec<Offer> {
-    let cost = |item: i32, quantity: i32| (facts.item(item), quantity, facts.carried(item));
     let build = |kind: &BuildingTypeEnum| build_offer(facts, *kind);
     match (page, kind) {
         (Page::Buildings(family), _) => BUILDABLE[FAMILIES[family].2.clone()]
@@ -273,19 +435,24 @@ fn offers(facts: &Facts, page: Page, kind: Option<BuildingTypeEnum>) -> Vec<Offe
             .map(build)
             .collect(),
         (Page::Building(kind), _) => vec![build(&kind)],
-        (Page::Recipes, Some(kind)) => facts
+        (Page::Recipes | Page::Work(Order::Craft(_)), Some(kind)) => facts
             .game
             .recipes_for_building(kind.to_id())
             .iter()
+            .filter(|recipe| match page {
+                Page::Work(order) => order == Order::Craft(recipe.id),
+                _ => true,
+            })
             .map(|recipe| Offer {
                 order: Order::Craft(recipe.id),
                 name: format!("{} × {}", facts.recipe(recipe.id), recipe.result_quantity),
+                about: Subject::Item(recipe.result_item_id),
                 image: None,
                 time: Some(clock::duration(recipe.craft_duration_seconds)),
                 costs: recipe
                     .ingredients
                     .iter()
-                    .map(|i| cost(i.item_id, i.quantity))
+                    .map(|i| cost(facts, i.item_id, i.quantity))
                     .collect(),
             })
             .collect(),
@@ -329,6 +496,7 @@ impl Region for CellSheet {
                 Page::Buildings(family) => self.choose(p, &theme, family),
                 Page::Building(_) => self.confirm(p, &theme),
                 Page::Recipes => self.recipes(p, &theme),
+                Page::Work(order) => self.before_work(p, kit, &theme, order),
                 Page::Demolish => {
                     p.spawn(theme.title(Key::ReallyDemolish, 22.0));
                     p.spawn(theme.text(Key::NoUndo, theme::MUTED));
@@ -356,7 +524,11 @@ impl CellSheet {
                 ..column(-3.0)
             })
             .with_children(|p| {
-                p.spawn(theme.title(self.title.clone(), theme::TITLE));
+                link(
+                    p,
+                    theme.title(self.title.clone(), theme::TITLE),
+                    Go::Read(self.about),
+                );
                 if let Some(trees) = &self.trees {
                     p.spawn(row(5.0)).with_children(|p| {
                         p.spawn(theme.icon("arbre", 15.0, theme::MUTED));
@@ -446,7 +618,7 @@ impl CellSheet {
                 line.insert((
                     Button,
                     Hover(theme::WELL, theme::LINE),
-                    Order::Gather(*resource),
+                    Go::Page(Page::Work(Order::Gather(*resource))),
                 ));
             }
         }
@@ -546,6 +718,106 @@ impl CellSheet {
         });
     }
 
+    /// What each one on the cell would do of it. Touching someone takes them in, or leaves them.
+    fn before_work(
+        &self,
+        p: &mut ChildSpawnerCommands,
+        kit: &mut Kit,
+        theme: &Theme,
+        order: Order,
+    ) {
+        let Some(plan) = &self.plan else {
+            return;
+        };
+        p.spawn(row(10.0)).with_children(|p| {
+            p.spawn(theme.icon(plan.icon, 24.0, theme::TEXT));
+            link(
+                p,
+                theme.title(plan.name.clone(), 23.0),
+                Go::Read(plan.about),
+            );
+        });
+        if let Some(offer) = self.offers.first() {
+            costs(p, theme, &offer.costs);
+        }
+        rule(p);
+        p.spawn(theme.text(Key::WhoDoesIt, theme::MUTED));
+        let crew: Vec<u64> = plan
+            .hands
+            .iter()
+            .filter(|h| h.chosen)
+            .map(|h| h.id)
+            .collect();
+        list(p, "hands", 330, |p| {
+            for hand in &plan.hands {
+                // At least one stays.
+                let mut others: Vec<u64> =
+                    crew.iter().copied().filter(|id| *id != hand.id).collect();
+                if !hand.chosen || others.is_empty() {
+                    others.push(hand.id);
+                }
+                line(p, hand.chosen, 58.0)
+                    .insert(Go::Crew(others))
+                    .with_children(|p| {
+                        let face = Token {
+                            image: Some(hand.face.clone()),
+                            ..default()
+                        };
+                        token(p, &mut kit.tokens, face, vec2(35.0, 40.0));
+                        p.spawn(Node {
+                            flex_grow: 1.0,
+                            flex_basis: px(0),
+                            ..column(-1.0)
+                        })
+                        .with_children(|p| {
+                            let ink = if hand.chosen {
+                                theme::TEXT
+                            } else {
+                                theme::MUTED
+                            };
+                            let name = theme.bold(hand.name.clone(), 15.0, ink);
+                            p.spawn((name, TextLayout::new_with_no_wrap()));
+                            if let Some(low) = hand.outcome.as_ref().and_then(|o| o.too_low.clone())
+                            {
+                                p.spawn(theme.text(low, theme::BAD));
+                            }
+                        });
+                        match &hand.outcome {
+                            Some(outcome) => promise(p, theme, outcome),
+                            None => {
+                                p.spawn(theme.text(Key::Unknown, theme::MUTED));
+                            }
+                        }
+                    });
+            }
+        });
+        let time = match &plan.together {
+            Some((time, quality, refusal)) => {
+                p.spawn(row(14.0)).with_children(|p| {
+                    p.spawn(theme.text(Key::Together.with(time), theme::TEXT));
+                    if let Some(quality) = quality {
+                        numbered(p, theme, "etoile", quality.to_string(), Key::Quality.into());
+                    }
+                    if *refusal > 0 {
+                        refuses(p, theme, *refusal);
+                    }
+                });
+                Some(time)
+            }
+            None => None,
+        };
+        let back = if matches!(order, Order::Craft(_)) {
+            Page::Recipes
+        } else {
+            Page::Overview
+        };
+        let word = time.map_or(Key::Launch.into(), |time| Key::LaunchFor.with(time));
+        p.spawn(row(6.0)).with_children(|p| {
+            button(p, theme, ButtonLook::Quiet, None, Key::Back.fr(), 1.0).insert(Go::Page(back));
+            button(p, theme, ButtonLook::Main, None, &word, 1.4).insert(order);
+        });
+    }
+
     fn choose(&self, p: &mut ChildSpawnerCommands, theme: &Theme, family: usize) {
         p.spawn(row(5.0)).with_children(|p| {
             button(p, theme, ButtonLook::Quiet, Some("retour"), "", 0.0)
@@ -582,7 +854,7 @@ impl CellSheet {
                             },
                             children![theme.bold(offer.name.clone(), 15.0, theme::TEXT)],
                         ));
-                        if offer.costs.iter().all(|(_, need, have)| have >= need) {
+                        if offer.costs.iter().all(|cost| cost.have >= cost.need) {
                             p.spawn(theme.icon("ok", 16.0, theme::GOOD));
                         }
                     });
@@ -596,7 +868,11 @@ impl CellSheet {
         };
         p.spawn(row(10.0)).with_children(|p| {
             picture(p, theme, &offer.image, "marteau");
-            p.spawn(theme.title(offer.name.clone(), 23.0));
+            link(
+                p,
+                theme.title(offer.name.clone(), 23.0),
+                Go::Read(offer.about),
+            );
         });
         rule(p);
         p.spawn(theme.text(Key::Materials, theme::MUTED));
@@ -645,14 +921,15 @@ impl CellSheet {
                             ..column(0.0)
                         })
                         .with_children(|p| {
-                            p.spawn(theme.bold(offer.name.clone(), 15.0, theme::TEXT));
+                            let name = theme.bold(offer.name.clone(), 15.0, theme::TEXT);
+                            link(p, name, Go::Read(offer.about));
                             if let Some(time) = &offer.time {
                                 time_left(p, theme, time);
                             }
                         });
                         if self.someone_here {
-                            button(p, theme, ButtonLook::Main, None, Key::Launch.fr(), 0.0)
-                                .insert(offer.order);
+                            button(p, theme, ButtonLook::Quiet, None, Key::Choose.fr(), 0.0)
+                                .insert(Go::Page(Page::Work(offer.order)));
                         }
                     });
                     costs(p, theme, &offer.costs);
@@ -663,6 +940,54 @@ impl CellSheet {
             p.spawn(theme.text(Key::NobodyHere, theme::MUTED));
         }
     }
+}
+
+/// Time, quality and risk of someone.
+fn promise(p: &mut ChildSpawnerCommands, theme: &Theme, outcome: &HandOutcome) {
+    if outcome.refusal > 0 {
+        refuses(p, theme, outcome.refusal);
+    } else if outcome.tired {
+        numbered(p, theme, "energie", String::new(), Key::RestsFirst.into());
+    }
+    if let Some(quality) = &outcome.quality {
+        numbered(
+            p,
+            theme,
+            "etoile",
+            quality.value.to_string(),
+            quality.why.clone(),
+        );
+    }
+    let speed = format!(
+        "{} : {}\u{a0}%\n{}",
+        Key::WorkSpeed.fr(),
+        outcome.speed.value,
+        outcome.speed.why
+    );
+    numbered(p, theme, "sablier", outcome.time.clone(), speed);
+}
+
+fn refuses(p: &mut ChildSpawnerCommands, theme: &Theme, percent: i32) {
+    value(p, theme, format!("{percent}\u{a0}%"), true).insert((
+        Interaction::default(),
+        Tooltip(Key::MayRefuse.with(percent)),
+    ));
+}
+
+/// An icon, a number, and why.
+fn numbered(p: &mut ChildSpawnerCommands, theme: &Theme, icon: &str, words: String, why: String) {
+    p.spawn((
+        row(4.0),
+        Interaction::default(),
+        Tooltip(why),
+        children![
+            theme.icon(icon, 14.0, theme::MUTED),
+            (
+                theme.bold(words, 15.0, theme::TEXT),
+                TextLayout::new_with_no_wrap()
+            )
+        ],
+    ));
 }
 
 /// A list that scrolls past `height`.
@@ -737,8 +1062,12 @@ pub fn under_way(p: &mut ChildSpawnerCommands, kit: &mut Kit, theme: &Theme, tas
     end_now(p, theme, task);
 }
 
-/// Debug: the button that ends an action.
+/// The button that stops a work, and the one that ends an action at once: debug only.
 pub fn end_now(p: &mut ChildSpawnerCommands, theme: &Theme, task: &Task) {
+    if let Some(action) = task.work {
+        button(p, theme, ButtonLook::Quiet, None, Key::Stop.fr(), 0.0)
+            .insert((Order::Stop(action), Tooltip(Key::StopWork.into())));
+    }
     if let Some(action) = task.token {
         button(p, theme, ButtonLook::Quiet, None, Key::Token.fr(), 0.0)
             .insert((Order::Finish(action), Tooltip(Key::EndNow.into())));
@@ -787,7 +1116,7 @@ pub fn picture(
 }
 
 /// What is needed and what the lord carries. What lacks also has an icon.
-pub fn costs(p: &mut ChildSpawnerCommands, theme: &Theme, costs: &[(String, i32, i32)]) {
+pub fn costs(p: &mut ChildSpawnerCommands, theme: &Theme, costs: &[Cost]) {
     if costs.is_empty() {
         p.spawn(theme.text(Key::NoCost, theme::MUTED));
     }
@@ -797,7 +1126,13 @@ pub fn costs(p: &mut ChildSpawnerCommands, theme: &Theme, costs: &[(String, i32,
         ..row(6.0)
     })
     .with_children(|p| {
-        for (name, need, have) in costs {
+        for Cost {
+            item,
+            name,
+            need,
+            have,
+        } in costs
+        {
             let enough = have >= need;
             let node = Node {
                 padding: UiRect::axes(px(8), px(3)),
@@ -810,7 +1145,11 @@ pub fn costs(p: &mut ChildSpawnerCommands, theme: &Theme, costs: &[(String, i32,
                     ("alerte", theme::BAD)
                 };
                 p.spawn(theme.icon(icon, 13.0, color));
-                p.spawn(theme.text(name.clone(), theme::TEXT));
+                link(
+                    p,
+                    theme.text(name.clone(), theme::TEXT),
+                    Go::Read(Subject::Item(*item)),
+                );
                 p.spawn(theme.bold(format!("{have} / {need}"), 15.0, color));
             });
         }

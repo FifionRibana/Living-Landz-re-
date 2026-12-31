@@ -4,13 +4,14 @@ use crate::action_processor::ActionProcessor;
 use crate::database::client::DatabaseTables;
 use crate::dev::DevConfig;
 use crate::units::PortraitGenerator;
+use crate::work::{Order, Post};
 use crate::world;
 use crate::world::resources::WorldGlobalState;
 use shared::grid::GridCell;
 use shared::protocol::ColorData;
 use shared::{
     ActionStatusEnum, ActionTypeEnum, BuildingTypeEnum, ContourSegmentData, GameState,
-    OrganizationType, ProfessionEnum, ResourceSpecificTypeEnum, SlotPosition, TerrainChunkId,
+    OrganizationType, ProfessionEnum, SlotPosition, TerrainChunkId,
 };
 use sqlx::Row;
 
@@ -103,20 +104,11 @@ pub fn start_action_rpc_handler(
                     cell,
                     resource_specific_type,
                     unit_ids,
+                    manner,
                 } => {
-                    handle_harvest_resource(
-                        player_id,
-                        chunk_id,
-                        cell,
-                        resource_specific_type,
-                        unit_ids,
-                        &bridge_sender,
-                        &db_tables,
-                        &action_processor,
-                        &dev_config,
-                        &game_state,
-                    )
-                    .await;
+                    let post = Post { player_id, chunk_id, cell };
+                    let order = Order::Harvest(resource_specific_type);
+                    action_processor.order_work(post, order, unit_ids, manner).await;
                 }
                 ActionRequest::CraftResource {
                     player_id,
@@ -125,21 +117,16 @@ pub fn start_action_rpc_handler(
                     recipe_id,
                     quantity,
                     unit_ids,
+                    manner,
                 } => {
-                    handle_craft_resource(
-                        player_id,
-                        chunk_id,
-                        cell,
-                        recipe_id,
-                        quantity,
-                        unit_ids,
-                        &bridge_sender,
-                        &db_tables,
-                        &action_processor,
-                        &dev_config,
-                        &game_state,
-                    )
-                    .await;
+                    let post = Post { player_id, chunk_id, cell };
+                    let recipe = game_state.find_recipe(&recipe_id).map(|recipe| recipe.id);
+                    // An unknown recipe is refused with the other checks.
+                    let recipe = recipe.unwrap_or_default();
+                    let quantity = quantity.max(1);
+                    action_processor
+                        .order_work(post, Order::Craft { recipe, quantity }, unit_ids, manner)
+                        .await;
                 }
                 ActionRequest::TrainUnit {
                     player_id,
@@ -147,19 +134,18 @@ pub fn start_action_rpc_handler(
                     chunk_id,
                     cell,
                     target_profession,
+                    manner,
                 } => {
-                    handle_train_unit(
-                        player_id,
-                        unit_id,
-                        chunk_id,
-                        cell,
-                        target_profession,
-                        &bridge_sender,
-                        &db_tables,
-                        &action_processor,
-                        &dev_config,
-                    )
-                    .await;
+                    let post = Post { player_id, chunk_id, cell };
+                    action_processor
+                        .order_work(post, Order::Train(target_profession), vec![unit_id], manner)
+                        .await;
+                }
+                ActionRequest::StopWork {
+                    player_id,
+                    action_id,
+                } => {
+                    action_processor.stop_work(player_id, action_id).await;
                 }
                 ActionRequest::Explore {
                     player_id,
@@ -187,6 +173,15 @@ pub fn start_action_rpc_handler(
                         &grid_config,
                     )
                     .await;
+                }
+                // Apart: these only read, and must not hold back the orders.
+                ActionRequest::ShowPeople { player_id, unit_ids } => {
+                    let processor = action_processor.clone();
+                    tokio::spawn(async move { processor.show_people(player_id, &unit_ids).await });
+                }
+                ActionRequest::Forecast { player_id, asked } => {
+                    let processor = action_processor.clone();
+                    tokio::spawn(async move { processor.show_forecast(player_id, asked).await });
                 }
                 ActionRequest::LoadInventory { player_id, unit_id } => {
                     handle_load_inventory(player_id, unit_id, &bridge_sender, &db_tables).await;
@@ -317,36 +312,6 @@ pub fn start_action_rpc_handler(
     });
 }
 
-// ─── Ownership check helper ──────────────────────────────────────────
-
-/// Check if a player controls a unit (directly or via organization).
-async fn player_controls_unit(
-    db_tables: &DatabaseTables,
-    unit_id: u64,
-    player_id: u64,
-    unit_player_id: Option<u64>,
-) -> bool {
-    if unit_player_id == Some(player_id) {
-        return true;
-    }
-    // Check via organization membership: unit belongs to an org led by the player's lord
-    let result = sqlx::query(
-        r#"
-        SELECT 1 FROM organizations.members om
-        JOIN organizations.organizations o ON o.id = om.organization_id
-        JOIN units.units lord ON lord.id = o.leader_unit_id
-        WHERE om.unit_id = $1 AND lord.player_id = $2 AND lord.is_lord = true
-        LIMIT 1
-        "#,
-    )
-    .bind(unit_id as i64)
-    .bind(player_id as i64)
-    .fetch_optional(&db_tables.pool)
-    .await;
-
-    matches!(result, Ok(Some(_)))
-}
-
 // ─── MoveUnit ────────────────────────────────────────────────────────
 
 async fn handle_move_unit(
@@ -376,7 +341,7 @@ async fn handle_move_unit(
     };
 
     // 2. Validate ownership
-    if !player_controls_unit(db_tables, unit_id, player_id, unit_data.player_id).await {
+    if !db_tables.units.belongs_to(unit_id, player_id).await {
         bridge_sender.send(BridgeEvent::SendActionError {
             player_id,
             reason: "Cette unité ne vous appartient pas".to_string(),
@@ -396,6 +361,9 @@ async fn handle_move_unit(
         });
         return;
     }
+
+    // Whoever leaves stops working.
+    action_processor.leave_work(&[unit_id]).await;
 
     // 4. Compute duration
     let duration_ms = dev_config.apply_speed(hex_distance * 2000);
@@ -752,515 +720,6 @@ async fn handle_build_road(
             bridge_sender.send(BridgeEvent::SendActionError {
                 player_id,
                 reason: format!("Failed to schedule action: {}", e),
-            });
-        }
-    }
-}
-
-// ─── HarvestResource ─────────────────────────────────────────────────
-
-async fn handle_harvest_resource(
-    player_id: u64,
-    chunk_id: TerrainChunkId,
-    cell: GridCell,
-    resource_specific_type: ResourceSpecificTypeEnum,
-    unit_ids: Vec<u64>,
-    bridge_sender: &BridgeSender,
-    db_tables: &DatabaseTables,
-    action_processor: &ActionProcessor,
-    dev_config: &DevConfig,
-    game_state: &GameState,
-) {
-    use shared::{
-        ActionBaseData, ActionData, ActionSpecificTypeEnum as AST, HarvestResourceAction,
-        SpecificAction,
-    };
-
-    // 1. Check harvest yields exist for this resource type
-    let yields = game_state.harvest_yields_for(resource_specific_type.to_id());
-    if yields.is_empty() {
-        bridge_sender.send(BridgeEvent::SendActionError {
-            player_id,
-            reason: format!(
-                "Aucun rendement de récolte défini pour ce type de ressource ({:?})",
-                resource_specific_type
-            ),
-        });
-        return;
-    }
-
-    // 2. Find the lord
-    match db_tables.units.load_lord_for_player(player_id).await {
-        Ok(Some(_)) => {} // Lord exists
-        Ok(None) => {
-            bridge_sender.send(BridgeEvent::SendActionError {
-                player_id,
-                reason: "Aucun seigneur trouvé".to_string(),
-            });
-            return;
-        }
-        Err(e) => {
-            tracing::error!("Failed to load lord: {}", e);
-            bridge_sender.send(BridgeEvent::SendActionError {
-                player_id,
-                reason: "Erreur serveur".to_string(),
-            });
-            return;
-        }
-    }
-
-    // 3. Check production line capacity
-    let building_type = db_tables
-        .buildings
-        .get_building_type_at_cell(&cell)
-        .await
-        .unwrap_or(None);
-
-    if let Some(bt) = building_type {
-        let max_lines = bt.production_lines() as usize;
-        let active_count = action_processor
-            .active_production_count_on_cell(&cell)
-            .await;
-
-        if active_count >= max_lines {
-            bridge_sender.send(BridgeEvent::SendActionError {
-                player_id,
-                reason: format!(
-                    "Toutes les lignes de production sont occupées ({}/{})",
-                    active_count, max_lines
-                ),
-            });
-            return;
-        }
-    }
-
-    // 4. Someone must be there, and free
-    if !db_tables.units.are_on_cell(&unit_ids, &cell).await {
-        bridge_sender.send(BridgeEvent::SendActionError {
-            player_id,
-            reason: "Personne n'est sur place pour y travailler".to_string(),
-        });
-        return;
-    }
-    if !unit_ids.is_empty() {
-        let busy = db_tables
-            .units
-            .get_busy_units(&unit_ids)
-            .await
-            .unwrap_or_default();
-        if !busy.is_empty() {
-            bridge_sender.send(BridgeEvent::SendActionError {
-                player_id,
-                reason: format!("Certaines unités sont déjà occupées : {:?}", busy),
-            });
-            return;
-        }
-    }
-
-    // 5. Schedule the action
-    let specific_data = SpecificAction::HarvestResource(HarvestResourceAction {
-        player_id,
-        chunk_id,
-        cell,
-        resource_specific_type,
-    });
-
-    let start_time = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
-
-    let duration_ms = dev_config.apply_speed((yields[0].duration_seconds as u64) * 1000);
-
-    let action_data = ActionData {
-        base_data: ActionBaseData {
-            player_id,
-            chunk: chunk_id,
-            cell,
-            action_type: ActionTypeEnum::HarvestResource,
-            action_specific_type: AST::HarvestResource,
-            start_time,
-            duration_ms,
-            completion_time: start_time + (duration_ms / 1000),
-            status: ActionStatusEnum::Pending,
-        },
-        specific_data,
-    };
-
-    match action_processor
-        .add_action_from_rpc(
-            &db_tables.actions,
-            &action_data,
-            ActionTypeEnum::HarvestResource,
-        )
-        .await
-    {
-        Ok(action_id) => {
-            // Assign units to this action
-            if !unit_ids.is_empty() {
-                if let Err(e) = db_tables
-                    .units
-                    .set_units_working_on(&unit_ids, action_id)
-                    .await
-                {
-                    tracing::error!("Failed to assign units to action {}: {}", action_id, e);
-                }
-            }
-
-            bridge_sender.send(BridgeEvent::SendActionStatus {
-                player_id,
-                action_id,
-                chunk_id,
-                cell,
-                status: ActionStatusEnum::Pending,
-                action_type: ActionTypeEnum::HarvestResource,
-                completion_time: start_time + (duration_ms / 1000),
-                action_name: None,
-                unit_ids: unit_ids.clone(),
-            });
-        }
-        Err(e) => {
-            tracing::error!("Failed to schedule harvest action: {}", e);
-            bridge_sender.send(BridgeEvent::SendActionError {
-                player_id,
-                reason: format!("Erreur : {}", e),
-            });
-        }
-    }
-}
-
-// ─── CraftResource ───────────────────────────────────────────────────
-
-async fn handle_craft_resource(
-    player_id: u64,
-    chunk_id: TerrainChunkId,
-    cell: GridCell,
-    recipe_id: String,
-    quantity: u32,
-    unit_ids: Vec<u64>,
-    bridge_sender: &BridgeSender,
-    db_tables: &DatabaseTables,
-    action_processor: &ActionProcessor,
-    dev_config: &DevConfig,
-    game_state: &GameState,
-) {
-    use shared::{
-        ActionBaseData, ActionData, ActionSpecificTypeEnum as AST, CraftResourceAction,
-        SpecificAction,
-    };
-
-    // 1. Find the recipe (by numeric ID or slug)
-    let recipe = match game_state.find_recipe(&recipe_id) {
-        Some(r) => r,
-        None => {
-            tracing::warn!(
-                "Player {} requested unknown recipe '{}'",
-                player_id,
-                recipe_id
-            );
-            bridge_sender.send(BridgeEvent::SendActionError {
-                player_id,
-                reason: format!("Recette inconnue : {}", recipe_id),
-            });
-            return;
-        }
-    };
-
-    // 2. Find the lord
-    let lord_unit_id = match db_tables.units.load_lord_for_player(player_id).await {
-        Ok(Some(lord)) => lord.id,
-        Ok(None) => {
-            bridge_sender.send(BridgeEvent::SendActionError {
-                player_id,
-                reason: "Aucun seigneur trouvé".to_string(),
-            });
-            return;
-        }
-        Err(e) => {
-            tracing::error!("Failed to load lord for player {}: {}", player_id, e);
-            bridge_sender.send(BridgeEvent::SendActionError {
-                player_id,
-                reason: "Erreur serveur".to_string(),
-            });
-            return;
-        }
-    };
-
-    // 3. Check ingredients
-    if !dev_config.skip_resource_check() && !recipe.ingredients.is_empty() {
-        let inventory = match db_tables
-            .resources
-            .load_inventory_summary(lord_unit_id)
-            .await
-        {
-            Ok(inv) => inv,
-            Err(e) => {
-                tracing::error!("Failed to load inventory: {}", e);
-                bridge_sender.send(BridgeEvent::SendActionError {
-                    player_id,
-                    reason: "Erreur de chargement de l'inventaire".to_string(),
-                });
-                return;
-            }
-        };
-
-        let mut missing = Vec::new();
-        for ingredient in &recipe.ingredients {
-            let needed = ingredient.quantity * quantity as i32;
-            let have = inventory.get(&ingredient.item_id).copied().unwrap_or(0);
-            if have < needed {
-                let item_name = game_state.item_name(ingredient.item_id, 1).clone();
-                missing.push(format!(
-                    "{} (besoin: {}, possédé: {})",
-                    item_name, needed, have
-                ));
-            }
-        }
-
-        if !missing.is_empty() {
-            bridge_sender.send(BridgeEvent::SendActionError {
-                player_id,
-                reason: format!("Ressources manquantes : {}", missing.join(", ")),
-            });
-            return;
-        }
-    }
-
-    // 4. Check production line capacity
-    let building_type = db_tables
-        .buildings
-        .get_building_type_at_cell(&cell)
-        .await
-        .unwrap_or(None);
-
-    if let Some(bt) = building_type {
-        let max_lines = bt.production_lines() as usize;
-        let active_count = action_processor
-            .active_production_count_on_cell(&cell)
-            .await;
-
-        if active_count >= max_lines {
-            bridge_sender.send(BridgeEvent::SendActionError {
-                player_id,
-                reason: format!(
-                    "Toutes les lignes de production sont occupées ({}/{})",
-                    active_count, max_lines
-                ),
-            });
-            return;
-        }
-    }
-
-    // 5. Someone must be there, and free
-    if !db_tables.units.are_on_cell(&unit_ids, &cell).await {
-        bridge_sender.send(BridgeEvent::SendActionError {
-            player_id,
-            reason: "Personne n'est sur place pour y travailler".to_string(),
-        });
-        return;
-    }
-    if !unit_ids.is_empty() {
-        let busy = db_tables
-            .units
-            .get_busy_units(&unit_ids)
-            .await
-            .unwrap_or_default();
-        if !busy.is_empty() {
-            bridge_sender.send(BridgeEvent::SendActionError {
-                player_id,
-                reason: format!("Certaines unités sont déjà occupées : {:?}", busy),
-            });
-            return;
-        }
-    }
-
-    // 6. Schedule the action
-    let specific_data = SpecificAction::CraftResource(CraftResourceAction {
-        player_id,
-        recipe_id: recipe.id.to_string(),
-        chunk_id,
-        cell,
-        quantity,
-    });
-
-    let start_time = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
-
-    let duration_ms =
-        dev_config.apply_speed((recipe.craft_duration_seconds as u64) * 1000 * (quantity as u64));
-
-    let action_data = ActionData {
-        base_data: ActionBaseData {
-            player_id,
-            chunk: chunk_id,
-            cell,
-            action_type: ActionTypeEnum::CraftResource,
-            action_specific_type: AST::CraftResource,
-            start_time,
-            duration_ms,
-            completion_time: start_time + (duration_ms / 1000),
-            status: ActionStatusEnum::Pending,
-        },
-        specific_data,
-    };
-
-    match action_processor
-        .add_action_from_rpc(
-            &db_tables.actions,
-            &action_data,
-            ActionTypeEnum::CraftResource,
-        )
-        .await
-    {
-        Ok(action_id) => {
-            // Assign units to this action
-            if !unit_ids.is_empty() {
-                if let Err(e) = db_tables
-                    .units
-                    .set_units_working_on(&unit_ids, action_id)
-                    .await
-                {
-                    tracing::error!("Failed to assign units to action {}: {}", action_id, e);
-                }
-            }
-
-            tracing::info!(
-                "Craft action {} scheduled: recipe '{}' x{} for player {} (duration: {}s) [via lightyear]",
-                action_id,
-                recipe.name,
-                quantity,
-                player_id,
-                duration_ms / 1000
-            );
-
-            bridge_sender.send(BridgeEvent::SendActionStatus {
-                player_id,
-                action_id,
-                chunk_id,
-                cell,
-                status: ActionStatusEnum::Pending,
-                action_type: ActionTypeEnum::CraftResource,
-                completion_time: start_time + (duration_ms / 1000),
-                action_name: Some(recipe.name.clone()),
-                unit_ids: unit_ids.clone(),
-            });
-        }
-        Err(e) => {
-            tracing::error!("Failed to schedule craft action: {}", e);
-            bridge_sender.send(BridgeEvent::SendActionError {
-                player_id,
-                reason: format!("Erreur lors de la planification : {}", e),
-            });
-        }
-    }
-}
-
-// ─── TrainUnit ───────────────────────────────────────────────────────
-
-async fn handle_train_unit(
-    player_id: u64,
-    unit_id: u64,
-    chunk_id: TerrainChunkId,
-    cell: GridCell,
-    target_profession: ProfessionEnum,
-    bridge_sender: &BridgeSender,
-    db_tables: &DatabaseTables,
-    action_processor: &ActionProcessor,
-    dev_config: &DevConfig,
-) {
-    use shared::{
-        ActionBaseData, ActionContext, ActionData, ActionSpecificTypeEnum as AST, SpecificAction,
-        SpecificActionData, TrainUnitAction,
-    };
-
-    // 1. Check production line capacity
-    let building_type = db_tables
-        .buildings
-        .get_building_type_at_cell(&cell)
-        .await
-        .unwrap_or(None);
-
-    if let Some(bt) = building_type {
-        let max_lines = bt.production_lines() as usize;
-        let active_count = action_processor
-            .active_production_count_on_cell(&cell)
-            .await;
-
-        if active_count >= max_lines {
-            bridge_sender.send(BridgeEvent::SendActionError {
-                player_id,
-                reason: format!(
-                    "Toutes les lignes de production sont occupées ({}/{})",
-                    active_count, max_lines
-                ),
-            });
-            return;
-        }
-    }
-
-    // 2. Schedule the action
-    let specific_data = SpecificAction::TrainUnit(TrainUnitAction {
-        player_id,
-        unit_id,
-        chunk_id,
-        cell,
-        target_profession,
-    });
-
-    let start_time = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
-    let duration_ms = dev_config.apply_speed(specific_data.duration_ms(&ActionContext {
-        player_id,
-        grid_cell: cell,
-    }));
-
-    let action_data = ActionData {
-        base_data: ActionBaseData {
-            player_id,
-            chunk: chunk_id,
-            cell,
-            action_type: ActionTypeEnum::TrainUnit,
-            action_specific_type: AST::TrainUnit,
-            start_time,
-            duration_ms,
-            completion_time: start_time + (duration_ms / 1000),
-            status: ActionStatusEnum::Pending,
-        },
-        specific_data,
-    };
-
-    match action_processor
-        .add_action_from_rpc(&db_tables.actions, &action_data, ActionTypeEnum::TrainUnit)
-        .await
-    {
-        Ok(action_id) => {
-            tracing::info!(
-                "Training unit {} to {:?} (action {}) [via lightyear]",
-                unit_id,
-                target_profession,
-                action_id
-            );
-            bridge_sender.send(BridgeEvent::SendActionStatus {
-                player_id,
-                action_id,
-                chunk_id,
-                cell,
-                status: ActionStatusEnum::Pending,
-                action_type: ActionTypeEnum::TrainUnit,
-                completion_time: start_time + (duration_ms / 1000),
-                action_name: None,
-                unit_ids: vec![],
-            });
-        }
-        Err(e) => {
-            tracing::error!("Failed to schedule training: {}", e);
-            bridge_sender.send(BridgeEvent::SendActionError {
-                player_id,
-                reason: format!("Failed to schedule training: {}", e),
             });
         }
     }

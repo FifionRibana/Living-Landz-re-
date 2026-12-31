@@ -215,6 +215,8 @@ fn handle_escape_key(
     mut nav: ResMut<Nav>,
     cells: Res<SelectedHexes>,
     mut people: ResMut<UnitSelectionState>,
+    mut inside: Option<ResMut<CellState>>,
+    world: Option<Res<crate::state::resources::WorldCache>>,
 ) {
     if !keyboard.just_pressed(KeyCode::Escape) {
         return;
@@ -236,6 +238,20 @@ fn handle_escape_key(
     }
     let view = game_view.map(|view| *view.get());
     if matches!(view, Some(GameView::Map | GameView::Cell)) && nav.step_back() {
+        return;
+    }
+    if view == Some(GameView::Encyclopedia)
+        && let Some(step) = nav.turn_back()
+    {
+        if let (GameView::Cell, Some(cell)) = (step.view, step.cell)
+            && let (Some(inside), Some(world)) = (&mut inside, &world)
+        {
+            let building = world.get_building(&cell).cloned();
+            inside.enter_view(world.get_cell(&cell).cloned(), building);
+        }
+        if step.view != GameView::Encyclopedia {
+            next_view.set(step.view);
+        }
         return;
     }
     if view.is_some_and(|view| view != GameView::Map) {

@@ -138,22 +138,36 @@
   },
 
   "profession": {
-    "unknown":    {"name": {"fr": "Inconnu",      "en": "Unknown"}},
+    "unknown":    {"name": {"fr": "Recrue",       "en": "Unknown"}},
     "baker":      {"name": {"fr": "Boulanger",    "en": "Baker"}},
     "farmer":     {"name": {"fr": "Fermier",      "en": "Farmer"}},
-    "warrior":    {"name": {"fr": "Guerrier",     "en": "Warrior"}},
+    "warrior":    {"name": {"fr": "Soldat",       "en": "Warrior"}},
     "blacksmith": {"name": {"fr": "Forgeron",     "en": "Blacksmith"}},
     "carpenter":  {"name": {"fr": "Charpentier",  "en": "Carpenter"}},
     "miner":      {"name": {"fr": "Mineur",       "en": "Miner"}},
     "merchant":   {"name": {"fr": "Marchand",     "en": "Merchant"}},
     "hunter":     {"name": {"fr": "Chasseur",     "en": "Hunter"}},
-    "healer":     {"name": {"fr": "Guérisseur",   "en": "Healer"}},
+    "healer":     {"name": {"fr": "Soigneur",     "en": "Healer"}},
     "scholar":    {"name": {"fr": "Érudit",       "en": "Scholar"}},
     "cook":       {"name": {"fr": "Cuisinier",    "en": "Cook"}},
     "fisherman":  {"name": {"fr": "Pêcheur",      "en": "Fisherman"}},
     "lumberjack": {"name": {"fr": "Bûcheron",     "en": "Lumberjack"}},
     "mason":      {"name": {"fr": "Maçon",        "en": "Mason"}},
     "brewer":     {"name": {"fr": "Brasseur",     "en": "Brewer"}},
-    "settler":    {"name": {"fr": "Colon",        "en": "Settler"}}
+    "settler":    {"name": {"fr": "Colon",        "en": "Settler"}},
+    "smelter":    {"name": {"fr": "Fondeur",      "en": "Smelter"}},
+    "scout":      {"name": {"fr": "Éclaireur",    "en": "Scout"}}
+  },
+  "resource_category": {
+    "wood": {"name": {"fr": "Bois", "en": "Wood"}},
+    "metal": {"name": {"fr": "Métaux", "en": "Metals"}},
+    "crudeMaterial": {"name": {"fr": "Matières brutes", "en": "Raw materials"}},
+    "food": {"name": {"fr": "Vivres", "en": "Food"}},
+    "furniture": {"name": {"fr": "Meubles", "en": "Furniture"}},
+    "weaponry": {"name": {"fr": "Armes", "en": "Weapons"}},
+    "jewelry": {"name": {"fr": "Bijoux", "en": "Jewels"}},
+    "meat": {"name": {"fr": "Viandes et poissons", "en": "Meat and fish"}},
+    "fruits": {"name": {"fr": "Fruits", "en": "Fruits"}},
+    "vegetables": {"name": {"fr": "Végétaux", "en": "Plants"}}
   }
 }

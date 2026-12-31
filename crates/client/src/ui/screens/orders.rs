@@ -5,8 +5,9 @@ use bevy::prelude::*;
 use shared::constants::CHUNK_SIZE;
 use shared::grid::{GridCell, GridConfig};
 use shared::protocol::messages::DebugTimeMsg;
-use shared::{BuildingTypeEnum, ProfessionEnum, ResourceSpecificTypeEnum, TerrainChunkId};
+use shared::{BuildingTypeEnum, Manner, ProfessionEnum, ResourceSpecificTypeEnum, TerrainChunkId};
 
+use super::question::{Question, Work};
 use super::sheet::Page;
 use super::{Group, Nav, facts::Facts};
 use crate::grid::resources::SelectedHexes;
@@ -34,8 +35,13 @@ pub enum Order {
     Dissolve,
     /// Debug: how many times faster the actions to come run.
     Speed(u64),
+    /// Stop a work, which would repeat.
+    Stop(u64),
     /// Debug: end an action now.
     Finish(u64),
+    /// The answer about the last work ordered, which its people were too tired for.
+    Answer(Manner),
+    GiveUp,
 }
 
 #[derive(SystemParam)]
@@ -51,6 +57,8 @@ pub(super) struct Orders<'w> {
     trainings: MessageWriter<'w, SendActionTrainUnit>,
     ends: MessageWriter<'w, SendLiquidateOrganization>,
     debug: MessageWriter<'w, SendDebugTime>,
+    stops: MessageWriter<'w, SendStopWork>,
+    question: ResMut<'w, Question>,
 }
 
 pub(super) fn send(
@@ -80,12 +88,13 @@ pub(super) fn send(
             }
             Order::Train(target_profession) => {
                 if let Some(person) = chosen.primary().and_then(|id| facts.person(id)) {
-                    orders.trainings.write(SendActionTrainUnit {
+                    orders.work(Work::Train(SendActionTrainUnit {
                         unit_id: person.id,
                         chunk_id: chunk_of(&grid, &person.cell),
                         cell: person.cell,
                         target_profession,
-                    });
+                        manner: Manner::Ask,
+                    }));
                 }
                 continue;
             }
@@ -98,6 +107,20 @@ pub(super) fn send(
                 orders
                     .debug
                     .write(SendDebugTime(DebugTimeMsg::Speed(factor)));
+                continue;
+            }
+            Order::Answer(manner) => {
+                if let Some(work) = orders.question.work.clone() {
+                    orders.work(work.given(manner));
+                }
+                continue;
+            }
+            Order::GiveUp => {
+                orders.question.asked = None;
+                continue;
+            }
+            Order::Stop(action) => {
+                orders.stops.write(SendStopWork(action));
                 continue;
             }
             Order::Finish(action) => {
@@ -132,21 +155,23 @@ pub(super) fn send(
                 orders.demolishes.write(SendDestroyBuilding { cell });
             }
             Order::Craft(recipe) => {
-                orders.crafts.write(SendActionCraftResource {
+                orders.work(Work::Craft(SendActionCraftResource {
                     chunk_id,
                     cell,
                     recipe_id: recipe.to_string(),
                     quantity: 1,
                     unit_ids: workers(&facts, &chosen, &cell),
-                });
+                    manner: Manner::Ask,
+                }));
             }
             Order::Gather(resource_specific_type) => {
-                orders.gathers.write(SendActionHarvestResource {
+                orders.work(Work::Gather(SendActionHarvestResource {
                     chunk_id,
                     cell,
                     resource_specific_type,
                     unit_ids: workers(&facts, &chosen, &cell),
-                });
+                    manner: Manner::Ask,
+                }));
             }
             Order::Explore => {
                 orders.explores.write(SendActionExplore {
@@ -158,7 +183,10 @@ pub(super) fn send(
             | Order::Train(_)
             | Order::Dissolve
             | Order::Speed(_)
-            | Order::Finish(_) => {}
+            | Order::Stop(_)
+            | Order::Finish(_)
+            | Order::Answer(_)
+            | Order::GiveUp => {}
         }
         nav.page = Page::Overview;
     }
@@ -191,6 +219,22 @@ pub(super) fn send_people(
 }
 
 impl Orders<'_> {
+    /// Order a work, and keep it in case the server asks something about it.
+    fn work(&mut self, work: Work) {
+        match work.clone() {
+            Work::Craft(order) => {
+                self.crafts.write(order);
+            }
+            Work::Gather(order) => {
+                self.gathers.write(order);
+            }
+            Work::Train(order) => {
+                self.trainings.write(order);
+            }
+        }
+        *self.question = Question { work: Some(work), asked: None };
+    }
+
     fn send_to(&mut self, facts: &Facts, grid: &GridConfig, people: &[u64], cell: GridCell) {
         let away = |id: &&u64| {
             facts
@@ -209,7 +253,7 @@ impl Orders<'_> {
 }
 
 /// The chosen people who are on the cell, or else everyone free there.
-fn workers(facts: &Facts, chosen: &[u64], cell: &GridCell) -> Vec<u64> {
+pub(super) fn workers(facts: &Facts, chosen: &[u64], cell: &GridCell) -> Vec<u64> {
     let mut there = facts.people();
     there.retain(|person| person.cell == *cell);
     if there.iter().any(|person| chosen.contains(&person.id)) {
@@ -249,6 +293,7 @@ pub(super) fn ask_stock(
                 .into_iter()
                 .chain(now.2),
         ),
+        GameView::Encyclopedia => Vec::from_iter(lord),
         _ if now.1 != Page::Overview => Vec::from_iter(lord),
         _ => vec![],
     };

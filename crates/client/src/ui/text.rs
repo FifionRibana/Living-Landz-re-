@@ -1,8 +1,9 @@
 //! Every displayed text. A translation is one more function like `fr`.
 
+use shared::people::{Effect, Link, Need, Stat, StressLevel, Why};
 use shared::{
-    BiomeTypeEnum, BuildingTypeEnum, EquipmentSlotEnum, ItemTypeEnum, OrganizationType,
-    ProfessionEnum,
+    BiomeTypeEnum, BuildingCategoryEnum, BuildingTypeEnum, EquipmentSlotEnum, ItemTypeEnum,
+    OrganizationCategory, OrganizationType, ProfessionEnum,
 };
 
 macro_rules! texts {
@@ -71,7 +72,9 @@ texts! {
     PeopleHere => "Gens sur la case",
     BuildHere => "Bâtir ici",
     Build => "Bâtir",
+    UsedUp => "vide",
     Launch => "Lancer",
+    Choose => "Choisir",
     Make => "Fabriquer",
     FreeLine => "Ligne libre",
     NoLine => "Ce bâtiment ne fabrique rien.",
@@ -105,7 +108,6 @@ texts! {
     Energy => "Énergie",
     StressLevel => "Stress",
     Skills => "Compétences",
-    SkillsLater => "Le serveur n'envoie pas encore les compétences.",
     MoveTo => "Déplacer",
     Find => "Le trouver",
     WhereTo => "Touchez la case où aller",
@@ -197,11 +199,7 @@ texts! {
     Mind => "Esprit",
     Will => "Volonté",
     Presence => "Présence",
-    GiftsLater => "Le serveur n'envoie pas encore ces valeurs.",
     WhoLacksWhat => "Qui manque de quoi",
-    LacksLater => "Ici viendront les gens à qui il manque un toit, un habit ou un repas.",
-    FamiliesLater => "Ici viendra l'arbre des familles : parents, maîtres et traits.",
-    TrainingLater => "Ici viendront la durée, le maître et les étapes de l'apprentissage.",
     CannotLearn => "On n'y vient pas depuis : {}.",
     Busy => "Cette personne est occupée.",
     Start => "Commencer",
@@ -219,7 +217,90 @@ texts! {
     ToHeal => "Se soigner",
     ToEnjoy => "Se distraire",
     ToPray => "Prier",
-    NeedsLater => "Le serveur n'envoie pas encore les besoins des gens.",
+    NeedsOfADomain => "Fondez un domaine pour voir ce qu'il consomme.",
+    ToLiveWell => "Pour bien vivre",
+    PartsOfFood => "{} parts",
+    Drinks => "{} boissons",
+    Garments => "{} habits",
+    Logs => "{} bûches",
+    PeopleAndBeds => "{} gens, {} lits",
+    NobodyLacks => "Personne ne manque de rien d'essentiel.",
+    BuildAHome => "Bâtir une maison",
+    Tiredness => "Fatigue",
+    // Why a number is what it is
+    GoesTo => "Le bonheur va vers {}",
+    DayAtWork => "Un jour de travail change le stress de :",
+    DayAtRest => "Un jour de repos change le stress de :",
+    OfACraftsman => "100 % : un artisan de niveau 7, reposé",
+    QualityComesFrom => "La qualité vient de :",
+    NothingWeighs => "Rien ne pèse dessus.",
+    EmptyBelly => "Ventre vide",
+    HopeOfSettlers => "Espoir du colon",
+    ToolsWeigh => "Outil",
+    Teaches => "Forme quelqu'un",
+    WorkItself => "Travail",
+    RestItself => "Repos",
+    PlacesNearby => "Taverne, temple ou bains",
+    WrathNearby => "Quelqu'un en colère sur la case",
+    // How someone is
+    YearsOld => "{} ans",
+    AtHisBest => "Peut atteindre le niveau {}",
+    MakesPossible => "Permet de faire",
+    AsksForLevel => "Demande le niveau {}",
+    Strongest => "Les plus forts chez vous",
+    SimpleGestures => "Gestes de base",
+    Experience => "Expérience de la vie",
+    WorkSpeed => "Vitesse au travail",
+    Traits => "Caractère",
+    LifeStory => "Journal de vie",
+    Rested => "En forme",
+    SoonTired => "Se fatigue",
+    MustRest => "Doit se reposer",
+    Calm => "Serein",
+    Tense => "Tendu : travaille moins vite",
+    WornOut => "À bout : peut refuser un ordre",
+    InCrisis => "En crise : peut craquer",
+    Happy => "Content",
+    SoSo => "Mécontent",
+    Miserable => "Malheureux : songe à partir",
+    Today => "aujourd'hui",
+    Arrived => "Arrivée au domaine",
+    TookUp => "Prend le métier : {}",
+    Masterpiece => "Premier objet d'exception : {}",
+    Broke => "A craqué : {}",
+    Healed => "Guérison : {}",
+    BornHere => "Naissance au domaine",
+    CameOfAge => "Devient adulte",
+    CoupleWith => "En couple avec {}",
+    HadAChild => "Un enfant : {}",
+    Mourned => "Deuil : {}",
+    // Families
+    AChild => "Enfant",
+    DiedAt => "† à {} ans",
+    From_ => "de {}",
+    FromOneParent => "À la naissance. La zone claire va d'un parent à l'autre.",
+    AtTheirBirth => "À la naissance.",
+    TiredOnes => "Fatigués",
+    StressedOnes => "Stressés",
+    // Before an order
+    WhoDoesIt => "Qui s'en charge",
+    Together => "Ensemble : {}",
+    LaunchFor => "Lancer, {}",
+    TooLow => "niveau {}, il faut {}",
+    MayRefuse => "Peut refuser si on ne le laisse pas souffler : {} %",
+    RestsFirst => "Fatigué : se reposera d'abord",
+    NotYetKnown => "Le serveur calcule…",
+    // Training
+    WithMaster => "Avec {}",
+    MasterPresence => "Présence {}. Le maître produit moins pendant ce temps.",
+    ByPractice => "Par la pratique",
+    FromGestures => "Seul, à partir des gestes de base.",
+    Apprentice => "Apprenti",
+    Companion => "Compagnon",
+    MasterOf => "Maître",
+    OutOfReach => "hors d'atteinte",
+    AMasterIsThere => "Quelqu'un ici peut l'enseigner",
+    StartFor => "Commencer, {}",
     // Domain
     Summary => "Résumé",
     Money => "Finances",
@@ -249,6 +330,13 @@ texts! {
     NamedUnits => "Unités nommées",
     ConditionsLater => "Ici viendront les conditions pour grandir.",
     Dissolve => "Dissoudre le domaine",
+    TheyAreTired => "Il faudrait se reposer",
+    TheyRefuse => "L'ordre est refusé",
+    WithoutRest => "Tout de suite : ils travailleront sans repos jusqu'à un nouvel ordre.",
+    InsistingCosts => "Insister ajoute 5 de stress. Ils travailleront sans repos.",
+    AtOnce => "Tout de suite",
+    Insist => "Insister",
+    RestFirst => "Laisser souffler",
     ReallyDissolve => "Dissoudre ce domaine ?",
     MoneyLater => "Le serveur n'envoie pas encore les comptes.",
     Shrinking => "Ressources qui baissent",
@@ -341,20 +429,108 @@ texts! {
     Jobs => "Métiers",
     Organizations => "Organisations",
     World => "Le monde",
-    Rankings => "Classements",
     SearchFor => "Chercher…",
     NothingFound => "Rien ne porte ce nom.",
-    CategoryLater => "Ces pages ne sont pas encore écrites.",
-    PageLater => "Ici viendra le reste de la page.",
     Land => "Terre",
-    Yes => "Oui",
-    No => "Non",
     BasePrice => "Prix de base",
-    Spoils => "Se gâte",
-    MadeIn => "Comment la faire",
-    UsedFor => "Sert à faire",
+    UsedFor => "Sert à fabriquer",
+    ToBuild => "Sert à bâtir",
+    ToMakeSome => "Pour en faire {}, en {}",
+    GatheredIn => "Se récolte",
+    GathersThere => "Ce qu'on y récolte",
+    SomeIn => "× {} en {}",
+    FillsNeed => "Répond à un besoin",
+    FilledBy => "Ce qui y répond",
+    Parts => "{} part",
+    FilledTo => "comblé à {}",
+    Family => "Famille",
+    MatterFamily => "Famille de matières",
+    ItsMembers => "En font partie",
+    WornAt => "Se porte",
+    ForEver => "Sans limite",
+    SomeDays => "{} jours",
+    SomeHours => "{} heures",
+    NotYet => "Pas encore",
+    CanBeBuilt => "Peut se bâtir",
+    Beds => "Lits",
+    Brings => "Ce qu'il apporte",
+    FallsFaster => "descend {} fois plus vite",
+    RestsOn => "Repose sur",
+    ThenOn => "Puis sur",
+    StartsFrom => "Part du geste",
+    SimpleGesture => "Geste de base",
+    ASkill => "Compétence",
+    SkillFamily => "Famille de compétences",
+    MainSkill => "Compétence principale",
+    SecondSkill => "Seconde compétence",
+    ItsSkills => "Ses compétences",
+    CanMake => "Peut fabriquer ou récolter",
+    ComesFrom => "On y vient depuis",
+    LevelAt => "Niveau {}",
+    Neighbours => "Compétences voisines",
+    LinkOf => "Lien {}",
+    ExpectedThere => "Ce que les gens commencent à y attendre",
+    PartOfHappiness => "{} du bonheur",
+    ItIsYours => "C'est votre domaine",
+    Faithful => "Religion",
+    Brotherhood => "Compagnie",
+    Statistic => "Statistique",
+    Statistics => "Statistiques",
+    CountsMost => "Compte le plus",
+    CountsToo => "Compte aussi",
+    ANeed => "Besoin",
+    CountsFor => "Compte dans le bonheur",
+    ExpectedFrom => "Attendu dès le rang",
+    Heals => "Soigne",
+    CuredBy => "Se soigne avec",
+    FromToDays => "de {} à {} jours",
+    LacksIt => "en manque",
+    Affliction => "Affliction",
+    Virtue => "Vertu",
+    WhatItChanges => "Ce que cela change",
+    NothingYet => "Rien encore dans le jeu",
+    LevelOfStress => "Niveau de stress",
+    GreatRule => "Règle du monde",
+    StartsAt => "Commence à",
+    FromStress => "à partir de {}",
+    ChanceOfRefusal => "Refuse un ordre",
+    ToKnowMore => "En savoir plus",
+    ItsLevels => "Ses niveaux",
+    Soothing => "Ce qui apaise",
+    WalksADay => "Fait chaque jour, vers son but",
+    MostOnEmptyBelly => "Au plus, le ventre vide",
+    LeavesUnder => "On songe à partir sous",
+    LeavesAfter => "Un départ est possible après",
+    AnHourOfWork => "Une heure de travail",
+    AnHourOfRest => "Une heure de repos",
+    RestsAt => "On s'arrête à",
+    StartsAgainAt => "On reprend à",
+    MasterAdds => "Un maître ajoute, au plus",
+    SecondSkillAt => "Vitesse, seconde compétence",
+    OutsideAt => "Vitesse, hors du métier",
+    LeastGifted => "Le moins doué atteint",
+    MostGifted => "Le plus doué atteint",
+    AYearOfLife => "Une année de vie",
+    LosesAPoint => "un point de moins tous les {} ans, après {} ans",
+    ComesOfAge => "Adulte",
+    FormsACouple => "Couples",
+    MotherOf => "Naissances",
+    NaturalDeath => "Mort naturelle",
+    AtAge => "à {} ans",
+    BetweenAges => "de {} à {} ans",
+    FromAge => "possible dès {} ans",
+    ChildrenOfACouple => "Enfants par couple",
+    AtMost => "{} au plus",
+    GainsAPoint => "un point de plus à {} ans",
+    JustGoodEnough => "Au niveau demandé",
+    SoManyAbove => "{} niveaux au-dessus",
+    ExceptionalFrom => "Exceptionnelle à partir de",
+    StillLacks => "Ce qui vous manque",
+    CarriedByLord => "porté par votre seigneur",
+    NobodyAtLevel => "personne au niveau {}",
+    MissingSoMany => "il en manque {}",
+    NotBuilt => "pas encore bâti",
     MakesThere => "Ce qu'on y fait",
-    OnTheMap => "Sur la carte",
     GoThere => "Y aller",
     InYourDomain => "Dans votre domaine",
     LeadsTo => "Mène à",
@@ -410,6 +586,8 @@ texts! {
     ActionSpeed => "Vitesse des actions",
     ActionSpeedNote => "Pour tout le serveur, sur les actions lancées ensuite. Le bouton « Token » d'une action la termine tout de suite.",
     Token => "Token",
+    Stop => "Arrêter",
+    StopWork => "Ce travail se répète tout seul jusqu'à un nouvel ordre",
     EndNow => "Terminer maintenant (débug)",
     Weather => "Météo",
     WeatherNote => "Le ciel seulement, et sur cet écran seulement : le serveur n'a pas encore de météo.",
@@ -454,6 +632,130 @@ impl From<Key> for String {
     fn from(key: Key) -> Self {
         key.fr().to_owned()
     }
+}
+
+pub fn why(why: Why) -> Key {
+    match why {
+        // Named by the server.
+        Why::Need(_) | Why::Trait(_) => Key::Unknown,
+        Why::EmptyBelly => Key::EmptyBelly,
+        Why::Settler => Key::HopeOfSettlers,
+        Why::Level => Key::Level,
+        Why::Tool => Key::ToolsWeigh,
+        Why::Material => Key::Materials,
+        Why::Teaching => Key::Teaches,
+        Why::Mood => Key::Happiness,
+        Why::Stress => Key::StressLevel,
+        Why::Fatigue => Key::Tiredness,
+        Why::Work => Key::WorkItself,
+        Why::Rest => Key::RestItself,
+        Why::Will => Key::Will,
+        Why::Places => Key::PlacesNearby,
+        Why::WrathNearby => Key::WrathNearby,
+    }
+}
+
+pub fn link(link: Link) -> &'static str {
+    match link {
+        Link::Strong => "fort",
+        Link::Medium => "modéré",
+        Link::Weak => "faible",
+    }
+}
+
+pub fn need_icon(need: Need) -> &'static str {
+    match need {
+        Need::Food => "assiette",
+        Need::Drink => "biere",
+        Need::Clothing => "etoffe",
+        Need::Housing => "maison",
+        Need::Warmth => "flamme",
+        Need::Care => "sante",
+        Need::Leisure => "masque",
+        Need::Faith => "priere",
+    }
+}
+
+pub fn need(need: Need) -> Key {
+    match need {
+        Need::Food => Key::ToEat,
+        Need::Drink => Key::ToDrink,
+        Need::Clothing => Key::ToDress,
+        Need::Housing => Key::ToHouse,
+        Need::Warmth => Key::ToWarm,
+        Need::Care => Key::ToHeal,
+        Need::Leisure => Key::ToEnjoy,
+        Need::Faith => Key::ToPray,
+    }
+}
+
+/// Icon and name.
+pub fn stat(stat: Stat) -> (&'static str, Key) {
+    match stat {
+        Stat::Vigor => ("marteau", Key::Vigour),
+        Stat::Dexterity => ("main", Key::Skill),
+        Stat::Perception => ("oeil", Key::Perception),
+        Stat::Mind => ("ecole", Key::Mind),
+        Stat::Will => ("bouclier", Key::Will),
+        Stat::Presence => ("pers", Key::Presence),
+    }
+}
+
+pub fn stress(level: StressLevel) -> &'static str {
+    match level {
+        StressLevel::Calm => "Serein",
+        StressLevel::Tense => "Tendu",
+        StressLevel::Worn => "À bout",
+        StressLevel::Crisis => "En crise",
+    }
+}
+
+/// What a trait changes, with its number.
+pub fn effect(effect: Effect, value: f64) -> String {
+    let (words, unit) = match effect {
+        Effect::Speed => ("Vitesse au travail", "%"),
+        Effect::TeamSpeed => ("Vitesse au travail, à plusieurs", "%"),
+        Effect::Quality => ("Qualité de l'ouvrage", "points"),
+        Effect::Learning => ("Apprentissage", "%"),
+        Effect::OutsideLearning => ("Apprentissage hors du métier", "%"),
+        Effect::Pupils => ("Apprentissage de ses élèves", "%"),
+        Effect::Forgetting => ("Oubli", "%"),
+        Effect::Food => ("Nourriture", "%"),
+        Effect::Drinks => ("Boissons", "%"),
+        Effect::Happiness => ("Bonheur", "points"),
+        Effect::VariedTable => ("Bonheur, si la table est variée", "points"),
+        Effect::Company => ("Distraction, en travaillant à plusieurs", "%"),
+        Effect::Tiring => ("Fatigue au travail", "%"),
+        Effect::Recovery => ("Récupération", "%"),
+        Effect::RestAlone => ("Récupération, sans personne autour", "%"),
+        Effect::RestInCrowd => ("Récupération, dans la foule", "%"),
+        Effect::Stress => ("Stress reçu", "%"),
+        Effect::StressAway => ("Stress reçu loin du domaine", "%"),
+        Effect::StressAround => ("Stress de ceux qui sont sur sa case", "%"),
+        Effect::RefusesRest => ("Risque de refuser le repos", "%"),
+        Effect::NeverRefuses => return "Ne refuse pas un ordre, même à bout".into(),
+    };
+    format!("{words} {}\u{a0}{unit}", signed(value.round() as i32))
+}
+
+/// With a comma, and without a useless zero: "0,7", "12".
+pub fn decimal(n: f64) -> String {
+    let words = format!("{n:.1}");
+    words.strip_suffix(".0").unwrap_or(&words).replace('.', ",")
+}
+
+/// "+4", "−12" or "0".
+pub fn signed(n: i32) -> String {
+    match n {
+        0 => "0".into(),
+        n if n > 0 => format!("+{n}"),
+        n => format!("−{}", -n),
+    }
+}
+
+/// A work that waits for its people to be rested.
+pub fn rests(work: &str) -> String {
+    format!("Repos, puis {work}")
 }
 
 /// Chêne, hêtre et charme. Nothing for no name, and no name twice.
@@ -551,6 +853,35 @@ pub fn organization(kind: OrganizationType) -> &'static str {
     }
 }
 
+pub fn organization_category(kind: OrganizationCategory) -> Key {
+    match kind {
+        OrganizationCategory::Territorial => Key::Territory,
+        OrganizationCategory::Religious => Key::Faithful,
+        OrganizationCategory::Commercial => Key::Trade,
+        OrganizationCategory::Social => Key::Brotherhood,
+        OrganizationCategory::Unknown => Key::Organizations,
+    }
+}
+
+pub fn building_category(kind: BuildingCategoryEnum) -> &'static str {
+    use BuildingCategoryEnum::*;
+    match kind {
+        SemiSpecialized => "Atelier à tout faire",
+        Metal => "Mine et métal",
+        Earth => "Terre et verre",
+        Food => "Vivres",
+        Wood => "Bois",
+        Textile => "Cuir et tissu",
+        FineArtisan => "Artisanat fin",
+        AnimalBreeding => "Élevage",
+        ServiceCombined | ServiceDedicated => "Service",
+        Defense => "Défense",
+        Infrastructure => "Équipement du domaine",
+        Residential => "Maison",
+        _ => "Bâtiment",
+    }
+}
+
 pub fn item_type(id: i16) -> &'static str {
     match ItemTypeEnum::from_id(id) {
         Some(ItemTypeEnum::Resource) => "Matière",
@@ -601,6 +932,8 @@ pub fn job_icon(job: ProfessionEnum) -> &'static str {
         Lumberjack => "hache",
         Mason => "maison",
         Brewer => "biere",
+        Smelter => "enclume",
+        Scout => "bottes",
     }
 }
 

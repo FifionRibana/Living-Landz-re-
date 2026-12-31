@@ -4,6 +4,7 @@ use bevy::prelude::*;
 
 use super::facts::{Facts, Task};
 use super::frame::*;
+use super::pages::Subject;
 use super::person::link;
 use super::sheet::time_left;
 use super::{Drawn, Go, Group, Kit, Nav, Region, show};
@@ -43,6 +44,7 @@ pub struct Store {
 
 #[derive(PartialEq)]
 pub struct Item {
+    pub id: i32,
     pub name: String,
     pub quantity: i32,
     pub quality: f32,
@@ -72,6 +74,7 @@ pub(super) fn update(
                 let mut items: Vec<_> = items
                     .iter()
                     .map(|item| Item {
+                        id: item.item_id,
                         name: facts.item(item.item_id),
                         quantity: item.quantity,
                         quality: item.quality * 5.0,
@@ -259,10 +262,8 @@ impl Production {
                 ..row(6.0)
             };
             well(p, node).with_children(|p| {
-                p.spawn((
-                    theme.bold(item.name.clone(), 14.0, theme::TEXT),
-                    TextLayout::new_with_no_wrap(),
-                ));
+                let name = theme.bold(item.name.clone(), 14.0, theme::TEXT);
+                link(p, name, Go::Read(Subject::Item(item.id)));
                 spacer(p);
                 tag(p, theme, text::number(item.quantity));
             });
@@ -294,7 +295,10 @@ impl Production {
             for (store, item) in items {
                 table_row(p).with_children(|p| {
                     let widths = STORES.map(|column| column.1);
-                    cell(p, widths[0]).with_child(theme.bold(item.name.clone(), 15.0, theme::TEXT));
+                    cell(p, widths[0]).with_children(|p| {
+                        let name = theme.bold(item.name.clone(), 15.0, theme::TEXT);
+                        link(p, name, Go::Read(Subject::Item(item.id)));
+                    });
                     cell(p, widths[1])
                         .with_child(theme.text(text::number(item.quantity), theme::TEXT));
                     cell(p, widths[2]).with_children(|p| {

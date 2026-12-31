@@ -1,15 +1,21 @@
-use shared::{BuildingTypeEnum, ProfessionEnum, SlotConfiguration, SlotPosition, SlotType, TerrainChunkId, grid::GridCell};
+use shared::people::notables_of;
+use shared::{BuildingTypeEnum, GameState, ProfessionEnum, SlotConfiguration, SlotPosition, SlotType, TerrainChunkId, grid::GridCell};
 use sqlx::Row;
 use std::sync::Arc;
 
+use crate::action_processor::ActionProcessor;
 use crate::database::client::DatabaseTables;
+use crate::dev::DevConfig;
 use crate::networking::server::bridge::{BridgeEvent, BridgeSender};
 use crate::units::{NameGenerator, PortraitGenerator};
 
 pub struct PopulationSystem {
-    db_tables: Arc<DatabaseTables>,
-    bridge_sender: Arc<BridgeSender>,
-    name_generator: Arc<NameGenerator>,
+    pub(super) db_tables: Arc<DatabaseTables>,
+    pub(super) bridge_sender: Arc<BridgeSender>,
+    pub(super) name_generator: Arc<NameGenerator>,
+    pub(super) game_state: Arc<GameState>,
+    pub(super) dev_config: Arc<DevConfig>,
+    pub(super) action_processor: Arc<ActionProcessor>,
 }
 
 impl PopulationSystem {
@@ -17,11 +23,17 @@ impl PopulationSystem {
         db_tables: Arc<DatabaseTables>,
         bridge_sender: Arc<BridgeSender>,
         name_generator: Arc<NameGenerator>,
+        game_state: Arc<GameState>,
+        dev_config: Arc<DevConfig>,
+        action_processor: Arc<ActionProcessor>,
     ) -> Self {
         Self {
             db_tables,
             bridge_sender,
             name_generator,
+            game_state,
+            dev_config,
+            action_processor,
         }
     }
 
@@ -45,7 +57,8 @@ impl PopulationSystem {
     /// Load organizations that have a leader (founded by a player)
     async fn load_active_organizations(&self) -> Result<Vec<(u64, u64)>, String> {
         let rows = sqlx::query(
-            "SELECT id, leader_unit_id FROM organizations.organizations WHERE leader_unit_id IS NOT NULL",
+            "SELECT id, leader_unit_id FROM organizations.organizations WHERE leader_unit_id IS NOT NULL
+             AND organization_type_id BETWEEN 1 AND 19",
         )
         .fetch_all(&self.db_tables.pool)
         .await
@@ -62,59 +75,37 @@ impl PopulationSystem {
             .collect())
     }
 
-    /// Tick an individual organization — logistic growth + named unit emergence
+    /// Tick a domain: its people live the hours gone by, and a named one may emerge.
     async fn tick_organization(&self, org_id: u64, leader_unit_id: u64) -> Result<(), String> {
-        // 1. Housing capacity = sum of housing_capacity() of all built buildings
+        let before = self.load_population(org_id).await?;
+        let grown = self.live(org_id, leader_unit_id).await?;
+
         let capacity = self.calculate_housing_capacity(org_id).await?;
-
-        // 2. Current aggregated population from DB
-        let current_pop = self.load_population(org_id).await?;
-
-        // 3. Named unit count (non-lord units in territory)
+        let new_pop = self.load_population(org_id).await?;
+        // Named unit count (non-lord units in territory)
         let named_count = self.count_named_units(org_id).await?;
-
-        // 4. Logistic growth (only if capacity > 0 and room available)
-        let mut new_pop = current_pop;
-        if capacity > 0 && current_pop < capacity as i32 {
-            let cap = capacity as f64;
-            let pop = current_pop as f64;
-            let r = 0.05; // 5% growth rate per tick
-            let growth = (r * pop * (1.0 - pop / cap)).max(0.0);
-            // Bootstrap: minimum +1 if below capacity (so pop=1 can grow)
-            let growth = if pop < cap && growth < 1.0 {
-                1.0
-            } else {
-                growth
-            };
-            new_pop = ((pop + growth) as i32).min(capacity as i32);
-
-            if new_pop > current_pop {
-                self.update_population(org_id, new_pop).await?;
-                self.notify_population_changed(
-                    org_id,
-                    leader_unit_id,
-                    new_pop,
-                    named_count as i32,
-                    capacity as i32,
-                    None,
-                )
-                .await;
-
-                tracing::info!(
-                    "📈 Org {} population: {} → {} / {} ({} named)",
-                    org_id,
-                    current_pop,
-                    new_pop,
-                    capacity,
-                    named_count
-                );
-            }
+        if new_pop != before {
+            self.notify_population_changed(
+                org_id,
+                leader_unit_id,
+                new_pop,
+                named_count as i32,
+                capacity as i32,
+                None,
+            )
+            .await;
+            tracing::info!(
+                "📈 Org {org_id} population: {before} → {new_pop} / {capacity} ({named_count} named)"
+            );
         }
 
-        // 5. Named unit emergence check
-        let emergence_threshold = 25 * (named_count as i32 + 1);
+        for id in grown {
+            let unit = self.db_tables.units.load_unit(id).await?;
+            self.welcome(org_id, leader_unit_id, new_pop, named_count, capacity, unit).await;
+        }
 
-        if new_pop >= emergence_threshold {
+        // Someone comes out of the crowd when children did not take every place.
+        if notables_of(new_pop) > named_count as i32 {
             match self.find_cell_with_free_slot(org_id).await {
                 Ok((cell, chunk, building_type)) => {
                     match self
@@ -131,21 +122,15 @@ impl PopulationSystem {
                                 new_pop,
                                 new_named
                             );
-                            self.notify_population_changed(
+                            self.welcome(
                                 org_id,
                                 leader_unit_id,
                                 new_pop,
-                                new_named as i32,
-                                capacity as i32,
-                                Some(unit_data.clone()),
+                                new_named,
+                                capacity,
+                                unit_data,
                             )
                             .await;
-                            if let Ok(player_id) = self.get_player_id(leader_unit_id).await {
-                                self.bridge_sender.send(BridgeEvent::SendDebugUnitSpawned {
-                                    player_id,
-                                    unit_data,
-                                });
-                            }
                         }
                         Err(e) => {
                             tracing::debug!("No emergence for org {}: {}", org_id, e);
@@ -157,6 +142,25 @@ impl PopulationSystem {
         }
 
         Ok(())
+    }
+
+    /// Show the player someone new with a name.
+    async fn welcome(
+        &self,
+        org_id: u64,
+        leader_unit_id: u64,
+        population: i32,
+        named: usize,
+        capacity: u32,
+        unit_data: shared::UnitData,
+    ) {
+        let (named, capacity) = (named as i32, capacity as i32);
+        let shown = Some(unit_data.clone());
+        self.notify_population_changed(org_id, leader_unit_id, population, named, capacity, shown)
+            .await;
+        if let Ok(player_id) = self.get_player_id(leader_unit_id).await {
+            self.bridge_sender.send(BridgeEvent::SendDebugUnitSpawned { player_id, unit_data });
+        }
     }
 
     // ─── Helpers ────────────────────────────────────────────────────────
@@ -197,16 +201,6 @@ impl PopulationSystem {
         .map_err(|e| format!("Failed to load population: {}", e))
     }
 
-    async fn update_population(&self, org_id: u64, new_pop: i32) -> Result<(), String> {
-        sqlx::query("UPDATE organizations.organizations SET population = $1 WHERE id = $2")
-            .bind(new_pop)
-            .bind(org_id as i64)
-            .execute(&self.db_tables.pool)
-            .await
-            .map_err(|e| format!("Failed to update population: {}", e))?;
-        Ok(())
-    }
-
     async fn count_named_units(&self, org_id: u64) -> Result<usize, String> {
         let count = sqlx::query_scalar::<_, i64>(
             r#"SELECT COUNT(*) FROM units.units u
@@ -221,7 +215,7 @@ impl PopulationSystem {
         Ok(count as usize)
     }
 
-    async fn get_player_id(&self, leader_unit_id: u64) -> Result<u64, String> {
+    pub(super) async fn get_player_id(&self, leader_unit_id: u64) -> Result<u64, String> {
         let leader = self.db_tables.units.load_unit(leader_unit_id).await?;
         leader
             .player_id
@@ -250,7 +244,7 @@ impl PopulationSystem {
     }
 
     /// Find a cell in the territory with a building that has a free slot
-    async fn find_cell_with_free_slot(
+    pub(super) async fn find_cell_with_free_slot(
         &self,
         org_id: u64,
     ) -> Result<(GridCell, TerrainChunkId, BuildingTypeEnum), String> {
@@ -297,7 +291,7 @@ impl PopulationSystem {
         Err("No building with free slot in territory".to_string())
     }
 
-    /// Spawn a named unit (settler) in the organization
+    /// Spawn a named unit, a recruit without a trade, in the organization
     async fn spawn_named_unit(
         &self,
         org_id: u64,
@@ -307,7 +301,7 @@ impl PopulationSystem {
         building_type: BuildingTypeEnum,
     ) -> Result<shared::UnitData, String> {
         let (is_male, gender_str, profession) = {
-            let profession = ProfessionEnum::Settler;
+            let profession = ProfessionEnum::Unknown;
             use rand::Rng;
             let mut rng = rand::rng();
             let is_male: bool = rng.random_bool(0.5);
@@ -350,7 +344,7 @@ impl PopulationSystem {
     }
 
     /// Assign a random free slot to a unit on a cell
-    async fn assign_random_slot(
+    pub(super) async fn assign_random_slot(
         &self,
         unit_id: u64,
         cell: &GridCell,

@@ -14,6 +14,8 @@ pub struct GameDataCache {
     pub construction_costs: Vec<ConstructionCostNet>,
     pub harvest_yields: Vec<HarvestYieldNet>,
     pub tree_species: Vec<shared::TreeSpecies>,
+    /// Skills, trades, needs and traits.
+    pub people: shared::people::Catalogue,
     /// Translations indexed by (entity_type, entity_id, language_id, field) → value
     translations: HashMap<(String, i32, i16, String), String>,
     pub loaded: bool,
@@ -30,6 +32,7 @@ impl GameDataCache {
         self.construction_costs = payload.construction_costs;
         self.harvest_yields = payload.harvest_yields;
         self.tree_species = payload.tree_species;
+        self.people = payload.people;
 
         self.translations.clear();
         for t in payload.translations {
@@ -99,6 +102,18 @@ impl GameDataCache {
     /// Item definition by ID.
     pub fn get_item(&self, item_id: i32) -> Option<&ItemDefinitionNet> {
         self.items.iter().find(|i| i.id == item_id)
+    }
+
+    /// Translated name of a skill, a family of skills, a need or a trait.
+    pub fn name(&self, kind: &str, id: i32, lang_id: i16) -> Option<String> {
+        self.get_translation(kind, id, "name", lang_id)
+    }
+
+    /// The sentence of the encyclopedia, in French when the language has none.
+    pub fn summary(&self, kind: &str, id: i32, lang_id: i16) -> Option<String> {
+        const FRENCH: i16 = 1;
+        self.get_translation(kind, id, "summary", lang_id)
+            .or_else(|| self.get_translation(kind, id, "summary", FRENCH))
     }
 
     fn get_translation(

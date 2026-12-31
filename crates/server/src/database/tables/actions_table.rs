@@ -8,6 +8,8 @@ use shared::{
 };
 use sqlx::{PgPool, Row};
 
+use crate::action_processor::ActionInfo;
+
 #[derive(Resource, Clone)]
 pub struct ScheduledActionsTable {
     pool: PgPool,
@@ -391,76 +393,53 @@ impl ScheduledActionsTable {
         Ok(actions)
     }
 
-    /// Charge toutes les actions actives (Pending ou InProgress)
-    pub async fn load_active_actions(
-        &self,
-    ) -> Result<
-        Vec<(
-            u64,
-            u64,
-            TerrainChunkId,
-            GridCell,
-            ActionTypeEnum,
-            ActionStatusEnum,
-            u64,
-            u64,
-            u64,
-        )>,
-        String,
-    > {
-        let result = sqlx::query(
+    /// Actions waiting or under way, and finished works whose people wait for the next round.
+    pub async fn load_active_actions(&self) -> Result<Vec<ActionInfo>, String> {
+        let rows = sqlx::query(
             r#"
-            SELECT
-                id, player_id, chunk_x, chunk_y, cell_q, cell_r,
-                action_type_id, status_id, start_time, duration_ms, completion_time
-            FROM actions.scheduled_actions
-            WHERE status_id IN (1, 2)
+            SELECT * FROM (
+                SELECT a.*, ARRAY(
+                    SELECT id FROM units.units WHERE working_on_action_id = a.id
+                    UNION SELECT unit_id FROM actions.move_unit_actions WHERE action_id = a.id
+                ) AS unit_ids
+                FROM actions.scheduled_actions a
+                WHERE status_id IN (1, 2)
+                   OR id IN (SELECT working_on_action_id FROM units.units)
+            ) known
+            WHERE status_id IN (1, 2, 3)
             "#,
         )
         .fetch_all(&self.pool)
         .await
         .map_err(|e| format!("Failed to load active actions: {}", e))?;
 
-        let mut actions = Vec::new();
-
-        for row in result {
-            let action_id = row.get::<i64, &str>("id") as u64;
-            let player_id = row.get::<i64, &str>("player_id") as u64;
-            let Some(action_type) = ActionTypeEnum::from_id(row.get("action_type_id")) else {
-                continue;
-            };
-            let Some(status) = ActionStatusEnum::from_id(row.get("status_id")) else {
-                continue;
-            };
-
-            let chunk_id = TerrainChunkId {
-                x: row.get("chunk_x"),
-                y: row.get("chunk_y"),
-            };
-
-            let cell = GridCell {
-                q: row.get("cell_q"),
-                r: row.get("cell_r"),
-            };
-
-            let start_time = row.get::<i64, &str>("start_time") as u64;
-            let duration_ms = row.get::<i64, &str>("duration_ms") as u64;
-            let completion_time = row.get::<i64, &str>("completion_time") as u64;
-
-            actions.push((
-                action_id,
-                player_id,
-                chunk_id,
-                cell,
-                action_type,
-                status,
-                start_time,
-                duration_ms,
-                completion_time,
-            ));
-        }
-
-        Ok(actions)
+        let actions = rows.iter().filter_map(|row| {
+            Some(ActionInfo {
+                action_id: row.get::<i64, _>("id") as u64,
+                player_id: row.get::<i64, _>("player_id") as u64,
+                chunk_id: TerrainChunkId {
+                    x: row.get("chunk_x"),
+                    y: row.get("chunk_y"),
+                },
+                cell: GridCell {
+                    q: row.get("cell_q"),
+                    r: row.get("cell_r"),
+                },
+                action_type: ActionTypeEnum::from_id(row.get("action_type_id"))?,
+                status: ActionStatusEnum::from_id(row.get("status_id"))?,
+                start_time: row.get::<i64, _>("start_time") as u64,
+                duration_ms: row.get::<i64, _>("duration_ms") as u64,
+                completion_time: row.get::<i64, _>("completion_time") as u64,
+                name: None,
+                forced: row.get("forced"),
+                unit_ids: row
+                    .get::<Vec<i64>, _>("unit_ids")
+                    .into_iter()
+                    .map(|id| id as u64)
+                    .collect(),
+            })
+        });
+        Ok(actions.collect())
     }
 
     /// Load train_unit specific data for a completed action.
