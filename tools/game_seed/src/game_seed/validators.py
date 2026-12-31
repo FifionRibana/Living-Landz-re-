@@ -209,6 +209,7 @@ def validate_seed_data(data: SeedData) -> list[str]:
         "profession": profession_ids,
         "skill": skill_ids,
         "tree_type": {t.id for t in data.tree_types},
+        "resource_category": {c.id for c in data.resource_categories},
     }
     for t in data.translations:
         id_set = entity_id_sets.get(t.entity_type)

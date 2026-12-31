@@ -157,5 +157,17 @@
     "settler":    {"name": {"fr": "Colon",        "en": "Settler"}},
     "smelter":    {"name": {"fr": "Fondeur",      "en": "Smelter"}},
     "scout":      {"name": {"fr": "Éclaireur",    "en": "Scout"}}
+  },
+  "resource_category": {
+    "wood": {"name": {"fr": "Bois", "en": "Wood"}},
+    "metal": {"name": {"fr": "Métaux", "en": "Metals"}},
+    "crudeMaterial": {"name": {"fr": "Matières brutes", "en": "Raw materials"}},
+    "food": {"name": {"fr": "Vivres", "en": "Food"}},
+    "furniture": {"name": {"fr": "Meubles", "en": "Furniture"}},
+    "weaponry": {"name": {"fr": "Armes", "en": "Weapons"}},
+    "jewelry": {"name": {"fr": "Bijoux", "en": "Jewels"}},
+    "meat": {"name": {"fr": "Viandes et poissons", "en": "Meat and fish"}},
+    "fruits": {"name": {"fr": "Fruits", "en": "Fruits"}},
+    "vegetables": {"name": {"fr": "Végétaux", "en": "Plants"}}
   }
 }

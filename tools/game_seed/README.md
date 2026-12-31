@@ -61,6 +61,7 @@ Or copy the file into `migrations/` with a proper timestamp prefix.
 | `harvest.json` | resources.harvest_yields |
 | `trees.json` | buildings.tree_types, buildings.biome_tree_weights, and the names of the species in game.translations |
 | `translations.json` | game.translations |
+| `encyclopedia.fr.json` | the sentences of the encyclopedia, in game.translations (field `summary`). For English, add `encyclopedia.en.json`; until then the game shows French |
 
 All files are optional — if missing, that domain is skipped.
 

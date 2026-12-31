@@ -657,6 +657,7 @@ def _parse_translations(
         "building_type": "building_type",
         "profession": "profession",
         "skill": "skill",
+        "resource_category": "resource_category",
     }
 
     entries = []
@@ -698,6 +699,44 @@ def _parse_translations(
                             value=value,
                         )
                     )
+    return entries
+
+
+def _parse_encyclopedia(
+    data_dir: Path, people: dict[str, Any], resolver: SlugResolver
+) -> list[TranslationEntry]:
+    """Parse the sentences of the encyclopedia: one file for each language that has one."""
+    # What has no table of its own is numbered in people.json.
+    for kind, table in (
+        ("stat", "stats"),
+        ("stress", "stress_levels"),
+        ("world", "topics"),
+    ):
+        for row in people.get(table, []):
+            resolver.register(kind, row["slug"], row["id"])
+    # The other kinds have the name of what they are about.
+    kinds = {"family": "skill_family", "fundamental": "skill"}
+    entries = [
+        TranslationEntry("world", row["id"], LANG_CODES[lang], "name", row[key])
+        for row in people.get("topics", [])
+        for lang, key in (("fr", "name_fr"), ("en", "name"))
+    ]
+    for lang, language_id in LANG_CODES.items():
+        path = data_dir / f"encyclopedia.{lang}.json"
+        if not path.exists():
+            continue
+        for kind, sentences in _load_json(path).items():
+            entity_type = kinds.get(kind, kind)
+            entries += [
+                TranslationEntry(
+                    entity_type,
+                    resolver.resolve_required(entity_type, slug),
+                    language_id,
+                    "summary",
+                    sentence,
+                )
+                for slug, sentence in sentences.items()
+            ]
     return entries
 
 
@@ -798,7 +837,10 @@ def load_seed_data(data_dir: Path) -> SeedData:
     # 7. Translations (need all slugs)
     translations_raw = _load_json(data_dir / "translations.json")
     translations = (
-        _parse_translations(translations_raw, resolver) + tree_names + skill_names
+        _parse_translations(translations_raw, resolver)
+        + tree_names
+        + skill_names
+        + _parse_encyclopedia(data_dir, people_raw, resolver)
     )
 
     return SeedData(

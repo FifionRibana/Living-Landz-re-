@@ -108,6 +108,17 @@ class TestLoadSeedData:
         kinds = [t.kind for t in data.traits]
         assert [kinds.count(k) for k in ("trait", "affliction", "virtue")] == [14, 8, 3]
 
+    def test_encyclopedia(self) -> None:
+        data = load_seed_data(DATA_DIR)
+        told = {
+            (t.entity_type, t.entity_id): t.value
+            for t in data.translations
+            if t.field == "summary" and t.language_id == 1
+        }
+        assert len(told) == 86
+        assert {("skill", s.id) for s in data.skills} <= told.keys()
+        assert {("profession", p.id) for p in data.professions} <= told.keys()
+
     def test_translations_resolved_to_ids(self) -> None:
         data = load_seed_data(DATA_DIR)
         wood_fr = next(

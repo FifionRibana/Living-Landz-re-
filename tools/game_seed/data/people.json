@@ -170,5 +170,29 @@
     {"id": 31, "slug": "hardened", "kind": "virtue", "name": "Hardened", "name_fr": "Endurci"},
     {"id": 32, "slug": "resolute", "kind": "virtue", "name": "Resolute", "name_fr": "Résolu"},
     {"id": 33, "slug": "inspired", "kind": "virtue", "name": "Inspired", "name_fr": "Inspiré"}
+  ],
+  "stats": [
+    {"id": 1, "slug": "vigor"},
+    {"id": 2, "slug": "dexterity"},
+    {"id": 3, "slug": "perception"},
+    {"id": 4, "slug": "mind"},
+    {"id": 5, "slug": "will"},
+    {"id": 6, "slug": "presence"}
+  ],
+  "stress_levels": [
+    {"id": 1, "slug": "calm"},
+    {"id": 2, "slug": "tense"},
+    {"id": 3, "slug": "worn"},
+    {"id": 4, "slug": "crisis"}
+  ],
+  "topics": [
+    {"id": 1, "slug": "happiness", "name": "Happiness", "name_fr": "Bonheur"},
+    {"id": 2, "slug": "stress", "name": "Stress", "name_fr": "Stress"},
+    {"id": 3, "slug": "fatigue", "name": "Tiredness", "name_fr": "Fatigue"},
+    {"id": 4, "slug": "learning", "name": "Learning", "name_fr": "Apprentissage"},
+    {"id": 5, "slug": "kinship", "name": "Kinship of skills", "name_fr": "Parenté des compétences"},
+    {"id": 6, "slug": "ceiling", "name": "The limits of each one", "name_fr": "Limites de chacun"},
+    {"id": 7, "slug": "ageing", "name": "Ageing", "name_fr": "Vieillissement"},
+    {"id": 8, "slug": "quality", "name": "Quality", "name_fr": "Qualité"}
   ]
 }
