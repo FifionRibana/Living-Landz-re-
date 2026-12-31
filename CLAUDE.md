@@ -24,7 +24,7 @@ Les maisons sont décrites dans `docs/maisons/regles.md`, les bâtiments dans `d
 | `cargo vitrine -- --houses` | Montre douze maisons du kit, la molette zoome (`--images` les enregistre) |
 | `cargo vitrine -- --buildings` | Montre les 47 bâtiments et une forge sous douze angles, les chantiers, les fumées et la neige, les flèches changent de page (`--images` les enregistre) |
 | `cargo vitrine -- --trees` | Montre les arbres de neuf paysages, la molette zoome, les flèches changent la saison (`--images` les enregistre) |
-| `cargo vitrine -- --fields` | Montre les champs dessinés par le sol, la molette zoome, les flèches changent de paysage (`--images` les enregistre, `--bench` donne le temps d’une image) |
+| `cargo vitrine -- --fields` | Montre les champs dessinés par le sol, leurs haies et les vergers, la molette zoome, les flèches changent de paysage (`--images` les enregistre, `--bench` donne le temps d’une image) |
 
 `clear` efface les cases, les arbres et l'exploration de **toutes** les cartes.
 

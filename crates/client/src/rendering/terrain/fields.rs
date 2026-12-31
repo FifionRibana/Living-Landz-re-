@@ -19,7 +19,7 @@ use crate::state::resources::{GameDataCache, WorldCache};
 use crate::ui::screens::facts::now;
 
 /// How far a cell weighs, in metres on the ground. As in the shader, like the flags below.
-const REACH: f64 = 62.163;
+pub const REACH: f64 = 62.163;
 /// The width of a strip of a field.
 const STRIP: f64 = 15.0;
 
@@ -60,7 +60,7 @@ pub struct FieldParams {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Look {
     /// Cells of the same number are of the same field.
-    key: f32,
+    pub key: f32,
     color: Rgb,
     /// How much the rows show.
     contrast: f32,
@@ -245,39 +245,43 @@ impl FieldMap {
 }
 
 /// Seconds between two looks at how much the fields have grown.
-const GROWING: f32 = 5.0;
+pub const GROWING: f32 = 5.0;
+
+/// The fields as they are now.
+pub fn grown(world: &WorldCache, game: &GameDataCache) -> impl Iterator<Item = Field> {
+    let speed = game.speed_factor.max(1) as f64;
+    world.fields().map(move |field| {
+        let mut field = field.clone();
+        let plant = field.crop.and_then(|id| game.farming.plant(id));
+        let climate = Climate::now(world.mean(&field.chunk).unwrap_or_default(), speed);
+        field.pass(plant, &climate, ((now() as f64 - field.computed_at) / 86_400.0).max(0.0));
+        field
+    })
+}
 
 /// Paints the fields again when one changed, when a chunk appears, and as they grow. A chunk
 /// that would not change is left alone.
 pub fn paint_fields(
     time: Res<Time>,
     game: Res<GameDataCache>,
-    mut world: ResMut<WorldCache>,
+    world: Res<WorldCache>,
     chunks: Query<(Ref<Terrain>, &MeshMaterial2d<TerrainMaterial>)>,
     mut materials: ResMut<Assets<TerrainMaterial>>,
     mut images: ResMut<Assets<Image>>,
     mut painted: Local<HashMap<AssetId<TerrainMaterial>, FieldMap>>,
     mut next: Local<f32>,
+    mut seen: Local<u64>,
 ) {
-    let all = world.fields_changed() || time.elapsed_secs() >= *next;
+    let all = *seen != world.fields_version() || time.elapsed_secs() >= *next;
     if !all && !chunks.iter().any(|(chunk, _)| chunk.is_added()) {
         return;
     }
     if all {
         *next = time.elapsed_secs() + GROWING;
-        world.fields_are_drawn();
+        *seen = world.fields_version();
     }
-    let speed = game.speed_factor.max(1) as f64;
-    let looks: HashMap<GridCell, Look> = world
-        .fields()
-        .map(|field| {
-            let mut field = field.clone();
-            let plant = field.crop.and_then(|id| game.farming.plant(id));
-            let climate = Climate::now(world.mean(&field.chunk).unwrap_or_default(), speed);
-            field.pass(plant, &climate, ((now() as f64 - field.computed_at) / 86_400.0).max(0.0));
-            (field.cell, look(&field, |id| game.farming.plant(id)))
-        })
-        .collect();
+    let looks: HashMap<GridCell, Look> =
+        grown(&world, &game).map(|field| (field.cell, look(&field, |id| game.farming.plant(id)))).collect();
     let mut alive = HashSet::new();
     for (chunk, material) in &chunks {
         alive.insert(material.id());

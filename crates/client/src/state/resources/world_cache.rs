@@ -22,7 +22,7 @@ pub struct WorldCache {
     means: HashMap<TerrainChunkId, f64>,
     /// Those given back to the grass too, for their soil.
     fields: HashMap<GridCell, Field>,
-    fields_changed: bool,
+    fields_version: u64,
     /// Chunks whose trees must be planted again.
     changed_ground: HashSet<TerrainChunkId>,
     ocean: OceanCache,
@@ -676,19 +676,15 @@ impl WorldCache {
     pub fn insert_country(&mut self, chunk: TerrainChunkId, country: Countryside) {
         self.means.insert(chunk, country.mean);
         self.fields.retain(|_, field| field.chunk != chunk);
-        self.fields_changed = true;
+        self.fields_version += 1;
         self.update_fields(country.fields);
     }
 
     /// Fields that changed, in the chunks that are loaded.
     pub fn update_fields(&mut self, fields: Vec<Field>) {
         for field in fields.into_iter().filter(|field| self.means.contains_key(&field.chunk)) {
-            // The trees make way, or come back.
-            if self.field(&field.cell).is_some() == field.is_left() {
-                self.changed_ground.insert(field.chunk);
-            }
             self.fields.insert(field.cell, field);
-            self.fields_changed = true;
+            self.fields_version += 1;
         }
     }
 
@@ -709,12 +705,9 @@ impl WorldCache {
         self.means.get(chunk).copied()
     }
 
-    pub fn fields_changed(&self) -> bool {
-        self.fields_changed
-    }
-
-    pub fn fields_are_drawn(&mut self) {
-        self.fields_changed = false;
+    /// Another number each time a field changes.
+    pub fn fields_version(&self) -> u64 {
+        self.fields_version
     }
 
     pub fn loaded_buildings(&self) -> impl Iterator<Item = &BuildingData> {
@@ -730,7 +723,7 @@ impl WorldCache {
             .collect()
     }
 
-    /// Something was built or removed there: the trees must be planted again.
+    /// Something was built, removed or cultivated there: the trees must be planted again.
     pub fn change_ground(&mut self, chunk: TerrainChunkId) {
         self.changed_ground.insert(chunk);
     }
@@ -769,7 +762,7 @@ impl WorldCache {
         self.means.retain(|id, _| near(id));
         let known = self.fields.len();
         self.fields.retain(|_, field| near(&field.chunk));
-        self.fields_changed |= self.fields.len() < known;
+        self.fields_version += u64::from(self.fields.len() < known);
         self.buildings.unload_distant(center, max_distance)
     }
 
