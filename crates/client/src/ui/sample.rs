@@ -261,6 +261,7 @@ pub fn game() -> GameDataCache {
         translations,
         dev_mode: false,
         speed_factor: 1,
+        season_shift: 0.0,
     });
     game
 }

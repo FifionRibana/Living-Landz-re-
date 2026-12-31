@@ -19,6 +19,8 @@ impl DevConfig {
     /// DEV_MODE=true enables dev mode
     /// DEV_SPEED_FACTOR=10 (default: 10 when dev mode, 1 otherwise)
     /// DEV_BYPASS_RESOURCES=true (default: same as DEV_MODE)
+    /// DEV_DAY_OF_YEAR=170 starts the server on that day (0 to 365), whatever the clock says: the
+    /// fields, the cold and what keeps follow it
     pub fn from_env() -> Self {
         let dev_mode = std::env::var("DEV_MODE")
             .map(|v| v == "true" || v == "1")
@@ -40,6 +42,11 @@ impl DevConfig {
         } else {
             false
         };
+
+        let day = std::env::var("DEV_DAY_OF_YEAR").ok().and_then(|v| v.parse::<f64>().ok());
+        if let Some(day) = day.filter(|day| dev_mode && day.is_finite()) {
+            shared::goods::shift_season(day - shared::goods::day_of_year());
+        }
 
         Self {
             dev_mode,

@@ -50,6 +50,7 @@ impl GameDataCache {
         self.loaded = true;
         self.dev_mode = payload.dev_mode;
         self.speed_factor = payload.speed_factor;
+        shared::goods::shift_season(payload.season_shift);
         if self.dev_mode {
             tracing::warn!("⚡ DEV MODE — resource checks disabled client-side");
         }

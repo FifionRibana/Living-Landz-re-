@@ -83,6 +83,8 @@ pub struct GameDataPayload {
     pub dev_mode: bool,
     /// How many times faster the actions run.
     pub speed_factor: u64,
+    /// The days between the clock and the season of the game: dev mode only.
+    pub season_shift: f64,
 }
 
 #[derive(Debug, Clone, Encode, Decode, Serialize, Deserialize)]

@@ -113,5 +113,6 @@ pub fn build_game_data_payload(game_state: &GameState, dev_config: &DevConfig) -
         translations,
         dev_mode: dev_config.dev_mode,
         speed_factor: dev_config.speed_factor(),
+        season_shift: shared::goods::season_shift(),
     }
 }
