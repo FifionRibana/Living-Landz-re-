@@ -7,7 +7,7 @@ use crate::dev::DevConfig;
 use crate::units::PortraitGenerator;
 use crate::work::{Order, Post};
 use crate::world;
-use crate::world::placement::{can_lay_street, place_anyhow};
+use crate::world::placement::{can_grow, can_lay_street, place_anyhow, show_building};
 use crate::world::resources::WorldGlobalState;
 use shared::grid::GridCell;
 use shared::protocol::ColorData;
@@ -294,7 +294,7 @@ pub fn start_action_rpc_handler(
                     handle_debug_spawn_unit(player_id, cell, &bridge_sender, &db_tables).await;
                 }
                 ActionRequest::DestroyBuilding { player_id, cell } => {
-                    handle_destroy_building(player_id, cell, &bridge_sender, &db_tables).await;
+                    handle_destroy_building(player_id, cell, &bridge_sender, &db_tables, &action_processor).await;
                 }
                 ActionRequest::DebugSpeed { factor } => {
                     tracing::info!("⚡ Actions now run {factor}x faster");
@@ -501,7 +501,7 @@ async fn handle_build_building(
     };
 
     // 2. The land must be free
-    if let Err(reason) = can_build_on(db_tables, lord_unit_id, cell).await {
+    if let Err(reason) = can_build_on(db_tables, lord_unit_id, cell, building_type).await {
         bridge_sender.send(BridgeEvent::SendActionError { player_id, reason });
         return;
     }
@@ -621,12 +621,14 @@ async fn handle_build_building(
     }
 }
 
-/// Why a lord cannot build on a cell, if so: another domain's land, or something already there.
+/// Why a lord cannot build on a cell, if so: another domain's land, or something already there
+/// that is not the same building, which grows.
 /// Trees make way.
 async fn can_build_on(
     db_tables: &DatabaseTables,
     lord_id: u64,
     cell: GridCell,
+    kind: BuildingTypeEnum,
 ) -> Result<(), String> {
     let elsewhere: bool = sqlx::query_scalar(
         "SELECT EXISTS (
@@ -644,10 +646,8 @@ async fn can_build_on(
     if elsewhere {
         return Err("Cette terre appartient à un autre domaine".to_string());
     }
-    if db_tables.buildings.is_built_on(cell).await? {
-        return Err("Il y a déjà un bâtiment sur cette case".to_string());
-    }
-    Ok(())
+    let standing = db_tables.buildings.load_on(&cell).await?;
+    standing.map_or(Ok(()), |building| can_grow(&building, kind).map(|_| ()))
 }
 
 // ─── BuildRoad ───────────────────────────────────────────────────────
@@ -1416,13 +1416,15 @@ async fn finish_hamlet(
         .unwrap()
         .as_secs();
 
+    let place = place_anyhow(db_tables, world, &grid_config.layout, camp_type, cell).await;
     let camp_data = shared::BuildingData {
         base_data: shared::BuildingBaseData {
             id: camp_id as u64,
             category: shared::BuildingCategoryEnum::Residential,
             building_type_id: camp_type.to_id(),
             cell,
-            place: place_anyhow(db_tables, world, &grid_config.layout, camp_type, cell).await,
+            place,
+            tiers: [place.map(|_| shared::Tier::new(camp_type, None)), None, None],
             chunk,
             quality: 1.0,
             durability: 1.0,
@@ -1436,7 +1438,10 @@ async fn finish_hamlet(
         Err(e) => Err(e.to_string()),
     };
     match placed {
-        Ok(()) => tracing::info!("⛺ Base camp placed at ({},{}) for org {}", cell.q, cell.r, org_id),
+        Ok(()) => {
+            tracing::info!("⛺ Base camp placed at ({},{}) for org {}", cell.q, cell.r, org_id);
+            show_building(db_tables, bridge_sender, cell).await;
+        }
         Err(e) => tracing::error!("Failed to create base camp: {e}"),
     }
 
@@ -1838,6 +1843,7 @@ async fn handle_destroy_building(
     cell: GridCell,
     bridge_sender: &BridgeSender,
     db_tables: &DatabaseTables,
+    action_processor: &ActionProcessor,
 ) {
     // 1. Get building ID at cell
     let building_id = match sqlx::query_scalar::<_, i64>(
@@ -1909,7 +1915,12 @@ async fn handle_destroy_building(
     .execute(&db_tables.pool)
     .await;
 
-    // 4. Delete building
+    // 4. Stop its site, if any, then delete the building
+    if let Ok(Some(action_id)) = db_tables.buildings.site_on(&cell).await
+        && let Err(e) = action_processor.fail_action(action_id).await
+    {
+        tracing::error!("Failed to stop site {action_id}: {e}");
+    }
     if let Err(e) = db_tables.buildings.delete_building(building_id).await {
         bridge_sender.send(BridgeEvent::SendActionError {
             player_id,
@@ -1917,6 +1928,8 @@ async fn handle_destroy_building(
         });
         return;
     }
+
+    show_building(db_tables, bridge_sender, cell).await;
 
     // 5. Recalculate capacity and clamp population
     let capacity = calculate_housing_capacity_for_org(db_tables, org_id).await;
@@ -2008,17 +2021,23 @@ async fn handle_liquidate_organization(
 
     // 1. Delete player-built buildings in territory. The first camp too: domains
     // founded before the zones were computed may have it outside their land.
-    let _ = sqlx::query(
+    let removed = sqlx::query(
         r#"DELETE FROM buildings.buildings_base
            WHERE (cell_q, cell_r) IN (
                SELECT cell_q, cell_r FROM organizations.territory_cells WHERE organization_id = $1
                UNION SELECT headquarters_cell_q, headquarters_cell_r
                FROM organizations.organizations WHERE id = $1
-           )"#,
+           )
+           RETURNING cell_q, cell_r"#,
     )
     .bind(org_id as i64)
-    .execute(&db_tables.pool)
-    .await;
+    .fetch_all(&db_tables.pool)
+    .await
+    .unwrap_or_default();
+    for row in removed {
+        let cell = GridCell { q: row.get("cell_q"), r: row.get("cell_r") };
+        bridge_sender.send(BridgeEvent::BroadcastBuilding { cell, building: None });
+    }
 
     // 2. Delete territory contours
     let _ = sqlx::query(

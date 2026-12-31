@@ -1,14 +1,22 @@
+use std::collections::HashMap;
+
 use bevy::prelude::*;
 
+use shared::kit::{Roof, Wall};
 use shared::land::Place;
 use shared::{
-    BuildingBaseData, BuildingCategoryEnum, BuildingData, BuildingTypeEnum, TerrainChunkId,
+    BuildingBaseData, BuildingCategoryEnum, BuildingData, BuildingTypeEnum, TerrainChunkId, Tier,
     grid::GridCell,
 };
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Row};
 
 use crate::world::placement::is_near;
+
+/// A building and its place, before its sizes.
+const SELECT: &str = "SELECT b.id, b.building_type_id, b.category_id, b.cell_q, b.cell_r, b.chunk_x, b.chunk_y,
+    b.quality, b.durability, b.damage, b.created_at, c.x, c.y, c.angle, c.side, c.largest
+    FROM buildings.buildings_base b LEFT JOIN buildings.building_cells c ON c.building_id = b.id";
 
 #[derive(Resource, Clone)]
 pub struct BuildingsTable {
@@ -60,10 +68,41 @@ impl BuildingsTable {
         .execute(&mut *db)
         .await
         .map_err(|e| format!("Failed to create building: {e}"))?;
-        match &base.place {
-            Some(place) => Self::insert_place(db, base.id, base.cell, place).await,
-            None => Ok(()),
+        if let Some(place) = &base.place {
+            Self::insert_place(db, base.id, base.cell, place).await?;
         }
+        if let Some(tier) = &base.tiers[0] {
+            Self::insert_tier(db, base.id, 1, tier, base.id, base.created_at).await?;
+        }
+        Ok(())
+    }
+
+    /// A size of a building. `action`: the one that builds it, if it is under way; `now` is for
+    /// the others.
+    pub async fn insert_tier(
+        db: &mut PgConnection,
+        id: u64,
+        size: u8,
+        tier: &Tier,
+        action: u64,
+        now: u64,
+    ) -> Result<(), String> {
+        let [start, end] = tier.site.unwrap_or([now, now]);
+        sqlx::query(
+            "INSERT INTO buildings.building_tiers (building_id, tier, wall, roof, action_id, started_at, ends_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)",
+        )
+        .bind(id as i64)
+        .bind(i16::from(size))
+        .bind(tier.wall.piece())
+        .bind(tier.roof.piece())
+        .bind(tier.site.map(|_| action as i64))
+        .bind(start as i64)
+        .bind(end as i64)
+        .execute(db)
+        .await
+        .map_err(|e| format!("Failed to add a size: {e}"))?;
+        Ok(())
     }
 
     pub async fn insert_place(db: &mut PgConnection, id: u64, cell: GridCell, place: &Place) -> Result<(), String> {
@@ -96,21 +135,42 @@ impl BuildingsTable {
         })
     }
 
-    /// Marque un bâtiment comme construit
-    pub async fn mark_building_as_built(&self, building_id: u64) -> Result<(), String> {
-        sqlx::query(
-            r#"
-            UPDATE buildings.buildings_base
-            SET is_built = true
-            WHERE id = $1
-            "#,
-        )
-        .bind(building_id as i64)
-        .execute(&self.pool)
-        .await
-        .map_err(|e| format!("Failed to mark building as built: {}", e))?;
-
+    /// The site of an action is finished: a new building, or a larger one.
+    pub async fn finish_site(&self, action_id: u64) -> Result<(), String> {
+        for query in [
+            "UPDATE buildings.building_tiers SET action_id = NULL WHERE action_id = $1",
+            "UPDATE buildings.buildings_base SET is_built = true WHERE id = $1",
+        ] {
+            let done = sqlx::query(query).bind(action_id as i64).execute(&self.pool).await;
+            done.map_err(|e| format!("Failed to finish site: {e}"))?;
+        }
         Ok(())
+    }
+
+    /// The site of an action stops: nothing of it is left.
+    pub async fn drop_site(&self, action_id: u64) -> Result<(), String> {
+        sqlx::query("DELETE FROM buildings.building_tiers WHERE action_id = $1")
+            .bind(action_id as i64)
+            .execute(&self.pool)
+            .await
+            .map_err(|e| format!("Failed to drop site: {e}"))?;
+        // A building has the number of the action that built its first size.
+        self.delete_building(action_id).await
+    }
+
+    /// The action that builds something on a cell, if any.
+    pub async fn site_on(&self, cell: &GridCell) -> Result<Option<u64>, String> {
+        let action: Option<i64> = sqlx::query_scalar(
+            "SELECT t.action_id FROM buildings.building_tiers t
+             JOIN buildings.buildings_base b ON b.id = t.building_id
+             WHERE b.cell_q = $1 AND b.cell_r = $2 AND t.action_id IS NOT NULL",
+        )
+        .bind(cell.q)
+        .bind(cell.r)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|e| format!("Erreur DB: {e}"))?;
+        Ok(action.map(|id| id as u64))
     }
 
     /// Supprime un bâtiment (en cas d'échec de construction)
@@ -132,66 +192,89 @@ impl BuildingsTable {
     }
 
     /// The buildings of a chunk, and those just past its edge for which its houses make way.
+    /// Sites too, except those of the dwellings.
     pub async fn load_chunk_buildings(
         &self,
         chunk_id: &TerrainChunkId,
     ) -> Result<Vec<BuildingData>, sqlx::Error> {
-        let mut buildings = Vec::new();
-
-        let base_buildings_rows = sqlx::query(
-            r#"
-            SELECT
-                b.id, b.building_type_id, b.category_id,
-                b.cell_q, b.cell_r, b.chunk_x, b.chunk_y,
-                b.quality, b.durability, b.damage, b.created_at,
-                c.x, c.y, c.angle, c.side, c.largest
-            FROM buildings.buildings_base b
-            LEFT JOIN buildings.building_cells c ON c.building_id = b.id
-            WHERE b.is_built AND (
+        let rows = sqlx::query(&format!(
+            "{SELECT} WHERE (b.is_built OR c.building_id IS NOT NULL) AND (
                 (b.chunk_x = $1 AND b.chunk_y = $2)
                 OR (c.building_id IS NOT NULL
                     AND b.chunk_x BETWEEN $1 - 1 AND $1 + 1 AND b.chunk_y BETWEEN $2 - 1 AND $2 + 1)
-            )
-        "#,
-        )
+            )"
+        ))
         .bind(chunk_id.x)
         .bind(chunk_id.y)
         .fetch_all(&self.pool)
         .await?;
-
-        for r in base_buildings_rows {
-            let id = r.get::<i64, &str>("id");
-            let cell = GridCell { q: r.get("cell_q"), r: r.get("cell_r") };
-            let chunk = TerrainChunkId { x: r.get("chunk_x"), y: r.get("chunk_y") };
-            if chunk != *chunk_id && !is_near(&cell, chunk_id) {
-                continue;
-            }
-            let category_id: i16 = r.try_get("category_id").unwrap_or(0);
-            let category =
-                BuildingCategoryEnum::from_id(category_id).unwrap_or(BuildingCategoryEnum::Unknown);
-            let building_type_id: i32 = r.get("building_type_id");
-            if BuildingTypeEnum::from_id(building_type_id as i16).is_none() {
-                tracing::error!("Building {id} is of unknown type {building_type_id}: left out");
-                continue;
-            }
-
-            let base_data = BuildingBaseData {
-                id: id as u64,
-                category,
-                building_type_id: building_type_id as i16,
-                cell,
-                place: Self::read_place(&r),
-                chunk,
-                quality: r.get::<f64, &str>("quality") as f32,
-                durability: r.get::<f64, &str>("durability") as f32,
-                damage: r.get::<f64, &str>("damage") as f32,
-                created_at: (r.get::<i64, &str>("created_at")) as u64,
-            };
-
-            buildings.push(BuildingData { base_data });
-        }
-
+        let mut buildings: Vec<_> = rows.iter().filter_map(Self::read).collect();
+        buildings.retain(|b| b.base_data.chunk == *chunk_id || is_near(&b.base_data.cell, chunk_id));
+        self.read_tiers(&mut buildings).await?;
         Ok(buildings)
+    }
+
+    /// What stands on a cell, finished or not.
+    pub async fn load_on(&self, cell: &GridCell) -> Result<Option<BuildingData>, String> {
+        let failed = |e: sqlx::Error| format!("Erreur DB: {e}");
+        let row = sqlx::query(&format!("{SELECT} WHERE b.cell_q = $1 AND b.cell_r = $2"))
+            .bind(cell.q)
+            .bind(cell.r)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(failed)?;
+        let mut building: Vec<_> = row.iter().filter_map(Self::read).collect();
+        self.read_tiers(&mut building).await.map_err(failed)?;
+        Ok(building.pop())
+    }
+
+    fn read(r: &PgRow) -> Option<BuildingData> {
+        let id = r.get::<i64, &str>("id");
+        let category_id: i16 = r.try_get("category_id").unwrap_or(0);
+        let building_type_id: i32 = r.get("building_type_id");
+        if BuildingTypeEnum::from_id(building_type_id as i16).is_none() {
+            tracing::error!("Building {id} is of unknown type {building_type_id}: left out");
+            return None;
+        }
+        let base_data = BuildingBaseData {
+            id: id as u64,
+            category: BuildingCategoryEnum::from_id(category_id).unwrap_or(BuildingCategoryEnum::Unknown),
+            building_type_id: building_type_id as i16,
+            cell: GridCell { q: r.get("cell_q"), r: r.get("cell_r") },
+            place: Self::read_place(r),
+            tiers: [None; 3],
+            chunk: TerrainChunkId { x: r.get("chunk_x"), y: r.get("chunk_y") },
+            quality: r.get::<f64, &str>("quality") as f32,
+            durability: r.get::<f64, &str>("durability") as f32,
+            damage: r.get::<f64, &str>("damage") as f32,
+            created_at: (r.get::<i64, &str>("created_at")) as u64,
+        };
+        Some(BuildingData { base_data })
+    }
+
+    async fn read_tiers(&self, buildings: &mut [BuildingData]) -> Result<(), sqlx::Error> {
+        let ids: Vec<i64> = buildings.iter().map(|b| b.base_data.id as i64).collect();
+        let rows = sqlx::query("SELECT * FROM buildings.building_tiers WHERE building_id = ANY($1)")
+            .bind(ids)
+            .fetch_all(&self.pool)
+            .await?;
+        let mut tiers: HashMap<i64, [Option<Tier>; 3]> = HashMap::new();
+        for row in rows {
+            let (id, size): (i64, i16) = (row.get("building_id"), row.get("tier"));
+            let (wall, roof): (&str, &str) = (row.get("wall"), row.get("roof"));
+            let (Some(wall), Some(roof)) = (Wall::named(wall), Roof::named(roof)) else {
+                tracing::error!("Building {id}: unknown materials {wall}, {roof}: size {size} left out");
+                continue;
+            };
+            let times = [row.get::<i64, _>("started_at") as u64, row.get::<i64, _>("ends_at") as u64];
+            let site = row.get::<Option<i64>, _>("action_id").map(|_| times);
+            tiers.entry(id).or_default()[size as usize - 1] = Some(Tier { wall, roof, site });
+        }
+        for building in buildings {
+            let base = &mut building.base_data;
+            base.tiers = tiers.get(&(base.id as i64)).copied().unwrap_or_default();
+        }
+        Ok(())
     }
 
     /// Get building type at a specific cell

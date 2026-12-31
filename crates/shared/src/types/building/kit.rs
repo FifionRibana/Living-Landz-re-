@@ -6,7 +6,8 @@ use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use bevy::math::Vec2;
-use serde::Deserialize;
+use bincode::{Decode, Encode};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::BuildingTypeEnum;
@@ -23,7 +24,7 @@ const fn rgb(hex: u32) -> Rgb {
     ]
 }
 
-#[derive(Clone, Copy, PartialEq, Debug, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Debug, Encode, Decode, Serialize, Deserialize)]
 pub enum Wall {
     #[serde(rename = "calcaire")]
     Limestone,
@@ -42,7 +43,11 @@ pub enum Wall {
 }
 
 impl Wall {
-    /// Its name in the atlas.
+    pub fn named(name: &str) -> Option<Self> {
+        Self::deserialize(Value::from(name)).ok()
+    }
+
+    /// Its name in the atlas and in the database.
     pub fn piece(self) -> &'static str {
         match self {
             Self::Limestone => "calcaire",
@@ -80,7 +85,7 @@ impl Wall {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Debug, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Debug, Encode, Decode, Serialize, Deserialize)]
 pub enum Roof {
     #[serde(rename = "tuile")]
     Tile,
@@ -93,7 +98,11 @@ pub enum Roof {
 }
 
 impl Roof {
-    /// Its name in the atlas.
+    pub fn named(name: &str) -> Option<Self> {
+        Self::deserialize(Value::from(name)).ok()
+    }
+
+    /// Its name in the atlas and in the database.
     pub fn piece(self) -> &'static str {
         match self {
             Self::Tile => "tuile",
@@ -412,7 +421,7 @@ pub struct Building {
     /// For each size, the pieces it adds to the one before.
     pub sizes: [Vec<Piece>; 3],
     /// Its main body, alone on the street: all there is when the cell has no room for more.
-    alone: Piece,
+    pub alone: Piece,
 }
 
 /// Read at the first use. The game does not start with a file that has a mistake.

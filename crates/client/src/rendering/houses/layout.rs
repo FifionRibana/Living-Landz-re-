@@ -462,7 +462,7 @@ mod tests {
             let lands: Vec<(Hex, Rect)> = built
                 .zip(kinds.iter().cycle())
                 .filter_map(|(cell, kind)| {
-                    let place = place_building(&layout(), cell, *kind, &streets_data, |_, _| true)?;
+                    let (place, _) = place_building(&layout(), cell, *kind, &streets_data, |_, _| true)?;
                     Some((cell, place.kept(*kind)))
                 })
                 .collect();

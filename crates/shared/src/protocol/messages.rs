@@ -6,7 +6,7 @@ use crate::protocol::{
     TerritoryContourChunkData,
 };
 use crate::{
-    ActionStatusEnum, ActionTypeEnum, BuildingTypeEnum, Manner, OrganizationSummary, ProfessionEnum,
+    ActionStatusEnum, ActionTypeEnum, BuildingData, BuildingTypeEnum, Manner, OrganizationSummary, ProfessionEnum,
     ResourceSpecificTypeEnum, RoadChunkSdfData, SlotPosition, StreetData, TerritoryBorderChunkSdfData,
     TerrainChunkId, UnitData,
 };
@@ -231,6 +231,13 @@ pub struct RoadChunkSdfUpdateMsg {
     pub terrain_name: String,
     pub chunk_id: TerrainChunkId,
     pub road_sdf_data: RoadChunkSdfData,
+}
+
+/// What stands on a cell now, a site included; nothing if it was removed. Sent to everyone.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct BuildingUpdateMsg {
+    pub cell: GridCell,
+    pub building: Option<BuildingData>,
 }
 
 /// The streets of a chunk and of two cells around it, all of them: they replace the former

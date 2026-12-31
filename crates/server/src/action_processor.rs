@@ -14,7 +14,7 @@ use crate::database::client::DatabaseTables;
 use crate::database::tables::{BuildingsTable, consume_items};
 use crate::dev::DevConfig;
 use crate::networking::server::bridge::{BridgeEvent, BridgeSender};
-use crate::world::placement::{can_lay_street, choose_place};
+use crate::world::placement::{can_grow, can_lay_street, choose_place, show_building};
 use crate::world::resources::WorldGlobalState;
 use shared::GameState;
 
@@ -311,12 +311,13 @@ impl ActionProcessor {
                     if let Err(e) = self
                         .db_tables
                         .buildings
-                        .mark_building_as_built(action_id)
+                        .finish_site(action_id)
                         .await
                     {
                         tracing::error!("Failed to mark building {} as built: {}", action_id, e);
                     } else {
                         tracing::info!("Building {} marked as built", action_id);
+                        show_building(&self.db_tables, &self.bridge_sender, action_info.cell).await;
 
                         // Notify client of updated population capacity
                         self.send_population_update(action_info.player_id).await;
@@ -495,7 +496,8 @@ impl ActionProcessor {
     }
 
     /// Starts a building site: takes its materials from the lord and puts the building, not
-    /// finished, on its cell. All of it, or nothing.
+    /// finished, on its cell. Where this building already stands, it grows by one size. All of
+    /// it, or nothing.
     async fn start_site(&self, action_id: u64, info: &ActionInfo) -> Result<(), String> {
         let id = self
             .db_tables
@@ -510,7 +512,13 @@ impl ActionProcessor {
             false => self.game_state.building_costs(id.into()),
         };
         let lord = self.find_lord_unit_id(info.player_id).await?.ok_or("Aucun seigneur trouvé")?;
-        let place = choose_place(&self.db_tables, &self.world, &self.grid_config.layout, kind, info.cell).await?;
+        let standing = self.db_tables.buildings.load_on(&info.cell).await?;
+        let grows = standing.map(|building| can_grow(&building, kind).map(|size| (building, size))).transpose()?;
+        let place = match grows {
+            Some(_) => None,
+            None => choose_place(&self.db_tables, &self.world, &self.grid_config.layout, kind, info.cell).await?,
+        };
+        let tier = shared::Tier::new(kind, Some([info.start_time, info.completion_time]));
 
         let mut tx = self.db_tables.pool.begin().await.map_err(|e| e.to_string())?;
         for cost in costs {
@@ -519,21 +527,27 @@ impl ActionProcessor {
                 .map_err(|e| e.to_string())?
                 .ok_or_else(|| format!("Il manque : {}", self.game_state.item_name(cost.item_id, 1)))?;
         }
-        let site = shared::BuildingData {
-            base_data: shared::BuildingBaseData {
-                id: action_id,
-                category: kind.category(),
-                building_type_id: kind.to_id(),
-                chunk: info.chunk_id,
-                cell: info.cell,
-                place,
-                created_at: info.start_time,
-                quality: 1.0,
-                durability: 1.0,
-                damage: 0.0,
-            },
-        };
-        BuildingsTable::insert(&mut tx, &site, false).await?;
+        if let Some((building, size)) = &grows {
+            let id = building.base_data.id;
+            BuildingsTable::insert_tier(&mut tx, id, *size, &tier, action_id, info.start_time).await?;
+        } else {
+            let site = shared::BuildingData {
+                base_data: shared::BuildingBaseData {
+                    id: action_id,
+                    category: kind.category(),
+                    building_type_id: kind.to_id(),
+                    chunk: info.chunk_id,
+                    cell: info.cell,
+                    place,
+                    tiers: [place.map(|_| tier), None, None],
+                    created_at: info.start_time,
+                    quality: 1.0,
+                    durability: 1.0,
+                    damage: 0.0,
+                },
+            };
+            BuildingsTable::insert(&mut tx, &site, false).await?;
+        }
         tx.commit().await.map_err(|e| e.to_string())?;
 
         for cost in costs {
@@ -546,6 +560,7 @@ impl ActionProcessor {
                 new_total: left.unwrap_or(0),
             });
         }
+        show_building(&self.db_tables, &self.bridge_sender, info.cell).await;
         tracing::info!("Site {action_id} started: {kind:?} on ({},{})", info.cell.q, info.cell.r);
         Ok(())
     }
@@ -1441,9 +1456,9 @@ impl ActionProcessor {
                 .update_action_status(action_id, ActionStatusEnum::Failed)
                 .await?;
 
-            // Si c'est une action BuildBuilding qui était InProgress, supprimer le bâtiment
+            // A site that was under way: a new building goes, a growing one keeps its size.
             if action_info.action_type == ActionTypeEnum::BuildBuilding && started {
-                if let Err(e) = self.db_tables.buildings.delete_building(action_id).await {
+                if let Err(e) = self.db_tables.buildings.drop_site(action_id).await {
                     tracing::error!(
                         "Failed to delete building {} after action failure: {}",
                         action_id,
@@ -1451,6 +1466,7 @@ impl ActionProcessor {
                     );
                 } else {
                     tracing::info!("Building {} deleted after action failure", action_id);
+                    show_building(&self.db_tables, &self.bridge_sender, action_info.cell).await;
                 }
             }
 

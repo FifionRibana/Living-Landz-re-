@@ -4,19 +4,19 @@ use bevy::math::Vec2;
 use hexx::HexLayout;
 use shared::constants::METRES_PER_UNIT;
 use shared::grid::{GridCell, GridConfig};
-use shared::ground::{in_water, to_ground, to_world};
-use shared::kit::{BUILDINGS, Manner};
-use shared::land::{Place, Rect, place};
-use shared::{BuildingTypeEnum, TerrainChunkId};
+use shared::ground::to_ground;
+use shared::kit::BUILDINGS;
+use shared::land::{NoRoom, Place, Rect, choose};
+use shared::{BuildingData, BuildingTypeEnum, TerrainChunkId, Tier};
 use sqlx::Row;
 
 use crate::database::client::DatabaseTables;
 use crate::database::tables::{BuildingsTable, RoadSegmentsTable};
+use crate::networking::server::bridge::{BridgeEvent, BridgeSender};
 use crate::road::{RoadConfig, streets_around};
 use crate::world::resources::WorldGlobalState;
 
 /// The place of a new building, with the streets as they are now. Nothing for a dwelling.
-/// A quay looks for a place with its back in the water, the others for dry land.
 pub async fn choose_place(
     db: &DatabaseTables,
     global: &WorldGlobalState,
@@ -24,43 +24,72 @@ pub async fn choose_place(
     kind: BuildingTypeEnum,
     cell: GridCell,
 ) -> Result<Option<Place>, String> {
-    let Some(building) = BUILDINGS.get(&kind) else { return Ok(None) };
     let chunk = cell.to_chunk_id(layout);
     let segments = db.road_segments.load_road_segments_with_neighbors(chunk.x, chunk.y).await;
     let streets = streets_around(segments.map_err(|e| format!("Erreur DB: {e}"))?, &chunk);
-    let shores = global.chunk_shores(&chunk);
-    let center = layout.hex_to_world_pos(cell.to_hex());
-    let wet = |p: Vec2| in_water(&shores, &chunk, center + to_world(p));
-    place(layout, cell.to_hex(), kind, &streets, |front, back| {
-        let dry_front = !front.into_iter().any(wet);
-        dry_front && back.into_iter().all(|p| wet(p) == (building.manner == Manner::Water))
-    })
-    .map(Some)
-    .ok_or_else(|| "Il n'y a pas la place entre les rues de cette case".to_string())
+    let chosen = choose(layout, &cell, kind, &streets, &global.chunk_shores(&chunk));
+    chosen
+        .map(|found| found.map(|(place, _)| place))
+        .map_err(|NoRoom| "Il n'y a pas la place entre les rues de cette case".to_string())
 }
 
-/// Gives a place to the buildings that have none: those built before the places existed.
+/// Gives a place and a first size to the buildings that have none: those built before the
+/// places and the sizes existed.
 pub async fn place_old_buildings(db: &DatabaseTables, global: &WorldGlobalState, grid: &GridConfig) {
     let rows = sqlx::query(
-        "SELECT b.id, b.building_type_id, b.cell_q, b.cell_r FROM buildings.buildings_base b
+        "SELECT b.id, b.building_type_id, b.cell_q, b.cell_r, b.created_at, b.is_built,
+                c.building_id IS NULL AS unplaced
+         FROM buildings.buildings_base b
          LEFT JOIN buildings.building_cells c ON c.building_id = b.id
-         WHERE c.building_id IS NULL ORDER BY b.id",
+         WHERE NOT EXISTS (SELECT 1 FROM buildings.building_tiers t WHERE t.building_id = b.id) ORDER BY b.id",
     )
     .fetch_all(&db.pool)
     .await
-    .expect("Run migrations/20261231_building_cells.sql first");
+    .expect("Run migrations/20261231_building_cells.sql, then 20261231_building_tiers.sql first");
     let mut placed = 0;
     for row in rows {
         let (id, type_id): (i64, i32) = (row.get("id"), row.get("building_type_id"));
+        let id = id as u64;
         let cell = GridCell { q: row.get("cell_q"), r: row.get("cell_r") };
         let Some(kind) = BuildingTypeEnum::from_id(type_id as i16) else { continue };
-        let Some(place) = place_anyhow(db, global, &grid.layout, kind, cell).await else { continue };
+        if !BUILDINGS.contains_key(&kind) {
+            continue;
+        }
         let mut pool = db.pool.acquire().await.expect("Failed to reach the database");
-        BuildingsTable::insert_place(&mut pool, id as u64, cell, &place).await.expect("Failed to place a building");
+        if row.get("unplaced") {
+            let Some(place) = place_anyhow(db, global, &grid.layout, kind, cell).await else { continue };
+            BuildingsTable::insert_place(&mut pool, id, cell, &place).await.expect("Failed to place a building");
+        }
+        // A site has the number of its building; what is left of it is not known here.
+        let start = row.get::<i64, _>("created_at") as u64;
+        let site = (!row.get::<bool, _>("is_built")).then_some([start, start]);
+        let tier = Tier::new(kind, site);
+        BuildingsTable::insert_tier(&mut pool, id, 1, &tier, id, start).await.expect("Failed to size a building");
         placed += 1;
     }
     if placed > 0 {
-        tracing::info!("✓ {placed} buildings got their place");
+        tracing::info!("✓ {placed} buildings got their place and their first size");
+    }
+}
+
+/// The next size of what already stands on a cell, when asked to build there again.
+pub fn can_grow(standing: &BuildingData, kind: BuildingTypeEnum) -> Result<u8, String> {
+    if standing.to_building_type() != Some(kind) {
+        return Err("Il y a déjà un bâtiment sur cette case".to_string());
+    }
+    if standing.site().is_some() {
+        return Err("Un chantier est déjà en cours sur cette case".to_string());
+    }
+    standing.next_size().ok_or_else(|| "Ce bâtiment ne peut pas s'agrandir davantage ici".to_string())
+}
+
+/// Tells everyone what stands on a cell now, a site included, or that nothing does.
+pub async fn show_building(db: &DatabaseTables, bridge: &BridgeSender, cell: GridCell) {
+    match db.buildings.load_on(&cell).await {
+        // The site of a dwelling is not drawn.
+        Ok(Some(building)) if building.base_data.place.is_none() => {}
+        Ok(building) => bridge.send(BridgeEvent::BroadcastBuilding { cell, building }),
+        Err(e) => tracing::error!("Building on ({},{}) not sent: {e}", cell.q, cell.r),
     }
 }
 

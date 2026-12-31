@@ -122,6 +122,11 @@ pub enum BridgeEvent {
         chunk_id: TerrainChunkId,
         road_sdf_data: shared::RoadChunkSdfData,
     },
+    /// What stands on a cell now, nothing if it was removed.
+    BroadcastBuilding {
+        cell: GridCell,
+        building: Option<shared::BuildingData>,
+    },
     BroadcastStreetsUpdate {
         chunk_id: TerrainChunkId,
         streets: Vec<shared::StreetData>,

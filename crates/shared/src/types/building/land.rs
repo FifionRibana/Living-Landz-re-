@@ -10,12 +10,14 @@ use std::f32::consts::{FRAC_PI_2, PI};
 use bevy::prelude::*;
 use bincode::{Decode, Encode};
 use hexx::{Hex, HexLayout};
+use serde::{Deserialize, Serialize};
 
 use super::BuildingTypeEnum;
-use super::kit::{PieceKind, pieces};
-use crate::StreetData;
+use super::kit::{BUILDINGS, Manner, PieceKind, pieces};
 use crate::constants::METRES_PER_UNIT;
-use crate::ground::{chance, to_ground, to_world};
+use crate::grid::GridCell;
+use crate::ground::{chance, in_water, to_ground, to_world};
+use crate::{StreetData, TerrainChunkSdfData};
 
 /// Between a street and a land.
 const MARGIN: f32 = 0.7;
@@ -100,7 +102,7 @@ impl Land {
 }
 
 /// Where a building stands, as the server remembers it.
-#[derive(Clone, Copy, Debug, PartialEq, Encode, Decode)]
+#[derive(Clone, Copy, Debug, PartialEq, Encode, Decode, Serialize, Deserialize)]
 pub struct Place {
     /// The origin of its land.
     pub x: f32,
@@ -167,18 +169,43 @@ pub fn strips(center: Vec2, street: &StreetData) -> impl Iterator<Item = Rect> {
     })
 }
 
+/// The place of a new building, chosen by the server and foretold by the client: a quay wants
+/// its back in the water, the others dry land. Nothing for a dwelling, and an error when the
+/// streets leave no room. `streets` and `shores` are those of the chunk of the cell.
+pub fn choose(
+    layout: &HexLayout,
+    cell: &GridCell,
+    kind: BuildingTypeEnum,
+    streets: &[StreetData],
+    shores: &[TerrainChunkSdfData],
+) -> Result<Option<(Place, bool)>, NoRoom> {
+    let Some(building) = BUILDINGS.get(&kind) else { return Ok(None) };
+    let chunk = cell.to_chunk_id(layout);
+    let center = layout.hex_to_world_pos(cell.to_hex());
+    let wet = |p: Vec2| in_water(shores, &chunk, center + to_world(p));
+    let suits = |front: [Vec2; 2], back: [Vec2; 2]| {
+        let dry_front = !front.into_iter().any(wet);
+        dry_front && back.into_iter().all(|p| wet(p) == (building.manner == Manner::Water))
+    };
+    place(layout, cell.to_hex(), kind, streets, suits).map(Some).ok_or(NoRoom)
+}
+
+/// The streets of a cell leave no room for a building.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NoRoom;
+
 /// The best place of a cell for a building: against a street, the closest to the centre, whole
 /// in the cell and on no street. The largest size first, then smaller ones. `streets` are at
 /// least those that come near the cell. `suits` says which land is good for the building, from
 /// its corners in front, then at the back: when none is, any other will do. Nothing if even the
-/// main body has no room.
+/// main body has no room. Also says whether the land is good.
 pub fn place(
     layout: &HexLayout,
     cell: Hex,
     kind: BuildingTypeEnum,
     streets: &[StreetData],
     suits: impl Fn([Vec2; 2], [Vec2; 2]) -> bool,
-) -> Option<Place> {
+) -> Option<(Place, bool)> {
     let center = layout.hex_to_world_pos(cell);
     // The offsets are small whatever the place on the map, so the numbers stay exact.
     let layout = HexLayout { origin: Vec2::ZERO, ..layout.clone() };
@@ -243,7 +270,8 @@ pub fn place(
         None
     };
     let any = |suits: &dyn Fn([Vec2; 2], [Vec2; 2]) -> bool| (0..=3).rev().find_map(|size| best(size, suits));
-    any(&suits).or_else(|| any(&|_, _| true)).map(|(_, place)| place)
+    let good = any(&suits).map(|(_, place)| (place, true));
+    good.or_else(|| any(&|_, _| true).map(|(_, place)| (place, false)))
 }
 
 /// Tried from the centre of a cell when a building is not against a street.
@@ -263,8 +291,6 @@ const AROUND: [(f32, f32); 9] = [
 mod tests {
     use super::*;
     use crate::constants::{HEX_RATIO, HEX_SIZE};
-    use crate::grid::GridCell;
-    use crate::kit::BUILDINGS;
 
     /// Made by `placer` in docs/batiments/reference, with the cells and the streets of the game.
     const REFERENCE: &str = include_str!("places.json");
@@ -306,7 +332,7 @@ mod tests {
             let hex = layout().world_pos_to_hex(to_world(cell.center));
             for (id, (size, far)) in reference.ids.iter().zip(&cell.places) {
                 let kind = BuildingTypeEnum::from_id(*id).unwrap();
-                let place = place(&layout(), hex, kind, &streets, |_, _| true);
+                let place = place(&layout(), hex, kind, &streets, |_, _| true).map(|(place, _)| place);
                 assert_eq!(place.map_or(-1, |p| p.largest.into()), *size, "{kind:?} on {hex:?}");
                 if let Some(place) = place {
                     let found = place.kept(kind).center.length();
@@ -323,7 +349,7 @@ mod tests {
             let hex = layout().world_pos_to_hex(to_world(cell.center));
             let center = layout().hex_to_world_pos(hex);
             for kind in BUILDINGS.keys() {
-                let Some(place) = place(&layout(), hex, *kind, &streets, |_, _| true) else { continue };
+                let Some((place, _)) = place(&layout(), hex, *kind, &streets, |_, _| true) else { continue };
                 let kept = place.kept(*kind);
                 for corner in kept.corners(0.0) {
                     assert_eq!(layout().world_pos_to_hex(center + to_world(corner)), hex, "{kind:?}");
@@ -345,7 +371,7 @@ mod tests {
                 width: 11.0,
                 paved: false,
             };
-            place(&layout(), cell, BuildingTypeEnum::Forge, &[street], |_, _| true).unwrap()
+            place(&layout(), cell, BuildingTypeEnum::Forge, &[street], |_, _| true).unwrap().0
         });
         assert_eq!(a.largest, b.largest);
         assert!(Vec2::new(a.x, a.y).distance(Vec2::new(b.x, b.y)) < 0.1, "{a:?} {b:?}");
@@ -354,7 +380,7 @@ mod tests {
     #[test]
     fn good_ground_comes_before_size() {
         let place = |suits: &dyn Fn([Vec2; 2], [Vec2; 2]) -> bool| {
-            place(&layout(), Hex::ZERO, BuildingTypeEnum::Forge, &[], suits).unwrap()
+            place(&layout(), Hex::ZERO, BuildingTypeEnum::Forge, &[], suits).unwrap().0
         };
         assert_eq!(place(&|_, _| true).largest, 3);
         // Only a small one is far enough from the bad ground.

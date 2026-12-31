@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 // ============ BUILDING CATEGORIES ============
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode, Serialize, Deserialize)]
 pub enum BuildingCategoryEnum {
     Unknown = 0,
     SemiSpecialized = 2,

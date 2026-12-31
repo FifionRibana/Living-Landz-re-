@@ -328,6 +328,8 @@ impl ActionProcessor {
         }
 
         let building = self.db_tables.buildings.get_building_type_at_cell(&post.cell).await?;
+        let standing = self.db_tables.buildings.load_on(&post.cell).await?;
+        let lines = building.and(standing).map(|standing| standing.production_lines());
         {
             let actions = self.active_actions.read().await;
             let concerns = |a: &ActionInfo| a.unit_ids.iter().any(|id| unit_ids.contains(id));
@@ -344,7 +346,7 @@ impl ActionProcessor {
                 .filter(|a| a.cell == post.cell && on_a_line(a) && a.is_active())
                 .filter(|a| a.unit_ids.is_empty() || stays(a))
                 .count();
-            if let Some(lines) = building.map(|kind| kind.production_lines() as usize)
+            if let Some(lines) = lines
                 && !matches!(order, Order::Train(_))
                 && taken >= lines
             {
