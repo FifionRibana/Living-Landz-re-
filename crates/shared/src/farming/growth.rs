@@ -78,9 +78,19 @@ fn remoteness(distance: u32) -> f64 {
     1.0 + FARMING.travel_per_cell * f64::from(distance.saturating_sub(1))
 }
 
+/// How long the work of a farmer of level 7 takes.
+fn hours(work: f64, level: f64, distance: u32) -> f64 {
+    work * remoteness(distance) / (0.6 + 0.06 * level)
+}
+
 /// The hours of a whole cycle.
 pub fn work_hours(crop: &CropParams, level: f64, distance: u32) -> f64 {
-    crop.work_h * remoteness(distance) / (0.6 + 0.06 * level)
+    hours(crop.work_h, level, distance)
+}
+
+/// The hours to plant a cell of an orchard, and as much for each week of picking.
+pub fn planting_hours(level: f64, distance: u32) -> f64 {
+    hours(FARMING.orchard_h, level, distance)
 }
 
 /// Whether a field is worth its way from the farm.

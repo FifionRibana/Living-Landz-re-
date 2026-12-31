@@ -45,6 +45,8 @@ pub struct Settings {
     /// The age of the first fruits and of the full yield, in days.
     pub orchard_first_days: f64,
     pub orchard_full_days: f64,
+    /// Hours to plant a cell for someone of level 7, and as much for each week of picking.
+    pub orchard_h: f64,
     /// A ripe field waits this long, then loses this part of its harvest a day.
     pub spoil_after_days: f64,
     pub spoil_per_day: f64,

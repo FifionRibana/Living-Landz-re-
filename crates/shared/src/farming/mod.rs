@@ -3,6 +3,7 @@
 
 mod catalogue;
 mod field;
+mod ground;
 mod growth;
 mod settings;
 mod soil;
@@ -12,6 +13,7 @@ mod tests;
 
 pub use catalogue::*;
 pub use field::*;
+pub use ground::*;
 pub use growth::*;
 pub use settings::*;
 pub use soil::*;

@@ -75,6 +75,12 @@ pub fn temperature(mean: f64, day_of_year: f64) -> f64 {
     mean - SEASONS * ((day_of_year - COLDEST_DAY) / 365.0 * TAU).cos()
 }
 
+/// From the clock, in the order of the seasons. 0 is the start of January 1st.
+pub fn day_of_year() -> f64 {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
+    (now.as_secs_f64() / 86_400.0) % 365.2425
+}
+
 /// Whether it is cold enough to wear out the buildings.
 pub fn is_winter(mean: f64, day_of_year: f64) -> bool {
     temperature(mean, day_of_year) < WINTER

@@ -12,7 +12,7 @@ fn file() -> Value {
 }
 
 /// As game-seed sends them to the server: the items have no number here.
-fn catalogue() -> Farming {
+pub(super) fn catalogue() -> Farming {
     let mut file: Value =
         serde_json::from_str(include_str!("../../../../tools/game_seed/data/cultures.json")).unwrap();
     for list in ["crops", "orchards"] {

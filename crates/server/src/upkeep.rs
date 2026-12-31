@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use shared::goods::{
-    Making, WEAR, is_remade, is_winter, mean, needs_repair, repair,
+    Making, WEAR, day_of_year, is_remade, is_winter, mean, needs_repair, repair,
 };
 use shared::grid::GridCell;
 use shared::people::{Skill, settings};
@@ -31,8 +31,6 @@ const FRENCH: i16 = 1;
 const BUILDERS: [&str; 2] = ["carpentry", "masonry"];
 /// A workshop where nobody worked for so many days is empty.
 const IDLE_DAYS: f64 = 7.0;
-/// Where the map tells no temperature, the mean of the year in °C.
-pub(crate) const MILD: f64 = 10.0;
 
 /// The domain that a player leads.
 struct Domain {
@@ -538,7 +536,7 @@ impl ActionProcessor {
             let lived_in = lived_in(all, |kind| workshops.contains(&kind.to_id()));
             let of = |(building, life): &(&BuildingData, &Life)| {
                 let center = layout.hex_to_world_pos(building.base_data.cell.to_hex());
-                let mean = self.world.temperature_at(center).map_or(MILD, f64::from);
+                let mean = self.world.mean_at(center);
                 Outside { lived_in: lived_in.contains(&life.id), winter: is_winter(mean, today) }
             };
             all.iter().map(of).collect()
@@ -583,12 +581,6 @@ impl ActionProcessor {
             Err(e) => tracing::error!("Building on ({},{}) not sent: {e}", cell.q, cell.r),
         }
     }
-}
-
-/// From the clock, in the order of the seasons.
-pub(crate) fn day_of_year() -> f64 {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
-    (now.as_secs_f64() / 86_400.0) % 365.2425
 }
 
 #[cfg(test)]

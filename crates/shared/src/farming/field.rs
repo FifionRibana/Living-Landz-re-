@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{FARMING, Plant, growth_per_day, restore};
 use crate::TerrainChunkId;
-use crate::goods::temperature;
+use crate::goods::{day_of_year, temperature};
 use crate::grid::GridCell;
 
 /// A cultivated cell: a row of `farming.fields`. What changes with time was right at
@@ -49,6 +49,15 @@ pub enum FieldState {
     Frozen,
 }
 
+/// What a chunk tells of its fields.
+#[derive(Debug, Clone, Default, Encode, Decode)]
+pub struct Countryside {
+    /// Temperature of the year, in °C.
+    pub mean: f64,
+    /// Those given back to the grass too, for their soil.
+    pub fields: Vec<Field>,
+}
+
 /// The weather of a place, as long as there is no real one: an ordinary year.
 #[derive(Debug, Clone, Copy)]
 pub struct Climate {
@@ -62,7 +71,30 @@ pub struct Climate {
     pub speed: f64,
 }
 
+impl Climate {
+    /// Now, by the clock.
+    pub fn now(mean: f64, speed: f64) -> Self {
+        Self { mean, water: super::ORDINARY_WATER, today: day_of_year(), speed }
+    }
+}
+
 impl Field {
+    /// Given back to the grass. The row stays: this land remembers what it was worth.
+    pub fn is_left(&self) -> bool {
+        self.crop.is_none() && self.farm.is_none() && self.rotation.is_empty()
+    }
+
+    pub fn leave(&mut self) {
+        (self.crop, self.farm, self.rotation) = (None, None, vec![]);
+        self.start_again();
+    }
+
+    /// Nothing done and nothing grown yet, whatever was there.
+    pub fn start_again(&mut self) {
+        self.state = FieldState::Marked;
+        (self.growth, self.care, self.waiting_days, self.age_days) = (0.0, 0.0, 0.0, 0.0);
+    }
+
     /// Let the last `days` go by, one after the other. `plant` is that of the field, nothing at
     /// rest. Two calls in a row give the same as one for the whole time.
     pub fn pass(&mut self, plant: Option<Plant>, climate: &Climate, days: f64) {
