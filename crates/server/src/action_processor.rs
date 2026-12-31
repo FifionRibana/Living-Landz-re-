@@ -1547,6 +1547,10 @@ impl ActionProcessor {
                 }
             }
 
+            if action_info.action_type == ActionTypeEnum::Repair {
+                self.show_worn(action_info.player_id, None).await;
+            }
+
             self.free(action_info.player_id, &action_info.unit_ids).await;
 
             // Notifier le joueur via lightyear bridge

@@ -8,9 +8,10 @@ use shared::goods::{
 };
 use shared::grid::GridCell;
 use shared::people::{Skill, settings};
+use shared::protocol::messages::WornBuilding;
 use shared::protocol::people::{LifeEvent, WorkOrder as Order};
 use shared::{
-    ActionSpecificTypeEnum, ActionStatusEnum, ActionTypeEnum, BuildingData, BuildingTypeEnum,
+    ActionSpecificTypeEnum, ActionStatusEnum, ActionTypeEnum, BuildingBaseData, BuildingData, BuildingTypeEnum,
     Recipe, RepairAction, RepairTarget, SpecificAction, TerrainChunkId, UpkeepRule, dwelling_level,
 };
 
@@ -133,6 +134,33 @@ impl ActionProcessor {
             let reason = failed(e);
             self.bridge_sender.send(BridgeEvent::SendActionError { player_id, reason });
         }
+        // Another rule, other buildings to see to.
+        self.show_worn(player_id, None).await;
+    }
+
+    /// Tells a player the buildings of their domain that need care. With a lord, only if it is
+    /// theirs.
+    pub(crate) async fn show_worn(&self, player_id: u64, lord: Option<u64>) {
+        let read = async {
+            let Some(domain) = self.domain_of(player_id).await? else { return Ok(None) };
+            if lord.is_some_and(|lord| lord != domain.lord) {
+                return Ok(None);
+            }
+            let below = WEAR.buildings.levels[0].from.max(domain.rule.buildings.into());
+            let all = self.db_tables.buildings.worn(domain.id, below).await.map_err(failed)?;
+            let short = |building: BuildingData| {
+                let BuildingBaseData { cell, building_type_id, condition, .. } = building.base_data;
+                WornBuilding { cell, building_type_id, condition }
+            };
+            Ok::<_, String>(Some(all.into_iter().map(short).collect()))
+        };
+        match read.await {
+            Ok(Some(buildings)) => {
+                self.bridge_sender.send(BridgeEvent::SendWornBuildings { player_id, buildings })
+            }
+            Ok(None) => {}
+            Err(e) => tracing::error!("Worn buildings of player {player_id} not sent: {e}"),
+        }
     }
 
     // ---------- Finding something to repair ----------
@@ -247,6 +275,10 @@ impl ActionProcessor {
             lord: domain.lord,
         };
         self.start_work(post, plan, people, false).await?;
+        if matches!(job.target, RepairTarget::Building(_)) {
+            // Someone sees to it: no need to tell any more.
+            self.show_worn(post.player_id, None).await;
+        }
         Ok(true)
     }
 
@@ -446,6 +478,7 @@ impl ActionProcessor {
         self.show_stock(info.player_id, domain.lord).await;
         if let Some(building) = repaired {
             self.show_finished(building.base_data.cell).await;
+            self.show_worn(info.player_id, None).await;
             if building.base_data.condition < 1.0 {
                 self.send_population_update(info.player_id).await;
             }
@@ -515,13 +548,17 @@ impl ActionProcessor {
             Ok(changed) => changed,
             Err(e) => return tracing::error!("The buildings did not wear out: {e}"),
         };
-        let closed: HashSet<i64> =
-            changed.iter().filter(|one| one.closed).filter_map(|one| one.domain).collect();
+        // Whether one of its buildings has just closed: fewer beds.
+        let mut domains: HashMap<i64, bool> = HashMap::new();
+        for one in &changed {
+            if let Some(domain) = one.domain {
+                *domains.entry(domain).or_default() |= one.closed;
+            }
+        }
         for one in changed {
             self.show_finished(one.cell).await;
         }
-        // Fewer beds.
-        for domain in closed {
+        for (domain, closed) in domains {
             let player: Result<Option<i64>, _> = sqlx::query_scalar(
                 "SELECT l.player_id FROM organizations.organizations o
                  JOIN units.units l ON l.id = o.leader_unit_id
@@ -531,7 +568,10 @@ impl ActionProcessor {
             .fetch_optional(&self.db_tables.pool)
             .await;
             if let Ok(Some(player)) = player {
-                self.send_population_update(player as u64).await;
+                self.show_worn(player as u64, None).await;
+                if closed {
+                    self.send_population_update(player as u64).await;
+                }
             }
         }
     }

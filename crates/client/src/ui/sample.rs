@@ -14,6 +14,8 @@ use shared::protocol::{
     RecipeNet, TranslationEntry,
 };
 
+use super::screens::Go;
+use super::screens::alerts::{Alert, Worry};
 use super::screens::clock;
 use super::screens::facts::Person;
 use super::screens::families::{Tree, grow};
@@ -622,4 +624,13 @@ pub fn family(game: &GameDataCache, people: &[Person]) -> Option<Tree> {
         let face = person.unwrap_or(&people[(kin.id % 5) as usize]).face.clone();
         (face, person.map(|one| one.job_name().to_owned()))
     })
+}
+
+pub fn alerts() -> Vec<Alert> {
+    let roofs = "Le pire : Forge, état 18 sur 100. On y vit et on y travaille moins bien.";
+    let food = "Dans les trois jours : Pommes 85, Viande 8.";
+    vec![
+        Alert::new(Worry::Leaking, 3, roofs.into(), Go::Pile(0)),
+        Alert::new(Worry::Food, 2, food.into(), Go::Pile(0)),
+    ]
 }

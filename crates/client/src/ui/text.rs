@@ -466,7 +466,21 @@ texts! {
     NoMoreUse => "Hors d'usage : il ne sert plus",
     PointsToWork => "{} points à la qualité du travail",
     FeedsHalf => "Nourrit moitié moins",
+    RoofLeaks => "Un toit prend l'eau",
+    RoofsLeak => "{} toits prennent l'eau",
+    BuildingClosed => "Un bâtiment est fermé",
+    BuildingsClosed => "{} bâtiments sont fermés",
+    ObjectWornOut => "Un objet est à bout",
+    ObjectsWornOut => "{} objets sont à bout",
+    FoodLost => "Des denrées vont se perdre",
+    WithinThreeDays => "Dans les trois jours : {}.",
+    NameAndState => "{}, état {} sur 100.",
+    TheWorst => "Le pire : {}",
+    NobodyThere => "On ne peut plus y vivre ni y travailler.",
+    LivesWorse => "On y vit et on y travaille moins bien.",
+    NeedsCraftsman => "Il faut un artisan libre et des matières.",
     GoThere => "Y aller",
+    Later => "Plus tard",
     Matter => "Matière",
     InReserve => "En réserve",
     Weight => "Poids",
@@ -840,6 +854,15 @@ pub fn list(names: impl Iterator<Item = String>) -> Option<String> {
     }
     let last = all.pop()?;
     Some(if all.is_empty() { last } else { format!("{} et {last}", all.join(", ")) })
+}
+
+/// A number at the start of a sentence, in letters when it is small.
+pub fn count(n: usize) -> String {
+    const WORDS: [&str; 13] = [
+        "Zéro", "Un", "Deux", "Trois", "Quatre", "Cinq", "Six", "Sept", "Huit", "Neuf", "Dix", "Onze",
+        "Douze",
+    ];
+    WORDS.get(n).map_or_else(|| n.to_string(), |word| (*word).into())
 }
 
 /// With an unbreakable space between thousands: 2 340.

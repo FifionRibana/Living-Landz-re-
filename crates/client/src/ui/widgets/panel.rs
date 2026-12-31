@@ -80,7 +80,9 @@ fn label<'a>(
     ))
 }
 
-/// What happens, and what to do about it. The buttons carry `Choice(0)` and `Choice(1)`.
+/// What happens, and what to do about it. The first answer carries `yes`, the other one and the
+/// cross `no`.
+#[allow(clippy::too_many_arguments)]
 pub fn alert<'a>(
     parent: &'a mut ChildSpawnerCommands,
     theme: &Theme,
@@ -89,6 +91,8 @@ pub fn alert<'a>(
     title: &str,
     text: &str,
     answers: [&str; 2],
+    yes: impl Bundle,
+    no: impl Bundle + Clone,
 ) -> EntityCommands<'a> {
     let mut alert = panel(
         parent,
@@ -121,22 +125,16 @@ pub fn alert<'a>(
                 p.spawn((
                     Node {
                         flex_grow: 1.0,
+                        flex_basis: px(0),
                         ..column(0.0)
                     },
                     children![theme.title(title, 23.0), theme.text(text, theme::MUTED)],
                 ));
-                close_button(p, theme);
+                close_button(p, theme).insert(no.clone());
             });
             p.spawn(row(6.0)).with_children(|p| {
-                for (i, answer) in answers.into_iter().enumerate() {
-                    let look = if i == 0 {
-                        ButtonLook::Main
-                    } else {
-                        ButtonLook::Quiet
-                    };
-                    let grow = if i == 0 { 2.0 } else { 1.0 };
-                    button(p, theme, look, None, answer, grow).insert(super::Choice(i));
-                }
+                button(p, theme, ButtonLook::Main, None, answers[0], 2.0).insert(yes);
+                button(p, theme, ButtonLook::Quiet, None, answers[1], 1.0).insert(no);
             });
         });
     alert

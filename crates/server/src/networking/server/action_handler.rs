@@ -195,6 +195,7 @@ pub fn start_action_rpc_handler(
                 }
                 ActionRequest::LoadInventory { player_id, unit_id } => {
                     action_processor.show_stock(player_id, unit_id).await;
+                    action_processor.show_worn(player_id, Some(unit_id)).await;
                 }
                 ActionRequest::LoadOrganizationAtCell { player_id, cell } => {
                     handle_load_organization_at_cell(player_id, cell, &bridge_sender, &db_tables)
@@ -1877,6 +1878,7 @@ async fn handle_destroy_building(
     }
 
     show_building(db_tables, bridge_sender, cell).await;
+    action_processor.show_worn(player_id, None).await;
 
     // 5. Recalculate capacity and clamp population
     let capacity = calculate_housing_capacity_for_org(db_tables, org_id).await;

@@ -4,6 +4,7 @@ use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use shared::grid::GridCell;
 
+use super::alerts::{Alert, Heard, alerts, unheard};
 use super::facts::{Facts, Person};
 use super::{Drawn, Go, Kit, Nav, Region, at, show};
 use crate::grid::resources::SelectedHexes;
@@ -12,7 +13,7 @@ use crate::states::{GameView, Overlay};
 use crate::ui::resources::{CellState, UnitSelectionState};
 use crate::ui::text::Key;
 use crate::ui::theme::{self, Theme};
-use crate::ui::widgets::*;
+use crate::ui::widgets::{self, *};
 
 /// Distance from one portrait to the next.
 const STEP: f32 = 53.0;
@@ -25,6 +26,8 @@ pub struct MapButtons {
     /// Works under way.
     pub todo: usize,
     pub moving: bool,
+    /// Takes the place of the buttons until it is read.
+    pub alert: Option<Alert>,
 }
 
 pub(super) fn update_buttons(
@@ -38,17 +41,29 @@ pub(super) fn update_buttons(
 ) {
     let shown =
         *view.get() == GameView::Map && !matches!(overlay.get(), Overlay::Region | Overlay::Events);
-    let buttons = shown.then(|| MapButtons {
+    let buttons = shown.then(|| {
+        let alerts = alerts(&facts);
+        MapButtons {
         alone: matches!(overlay.get(), Overlay::Works | Overlay::Todo),
-        todo: facts.tasks().len(),
+        todo: facts.tasks().len() + alerts.len(),
         moving: nav.moving,
-    });
+        alert: unheard(&nav, alerts),
+    }});
     show(&mut commands, &mut kit, &drawn, buttons);
 }
 
 impl Region for MapButtons {
     fn draw(&self, p: &mut ChildSpawnerCommands, kit: &mut Kit) {
         let theme = &kit.theme;
+        if let Some(alert) = self.alert.as_ref().filter(|_| !self.moving) {
+            let heard = Heard(alert.worry, alert.count);
+            let answers = [Key::GoThere, Key::Later].map(Key::fr);
+            p.spawn((at(12.0, 71.0, Node::default()), Pickable::IGNORE)).with_children(|p| {
+                let (icon, go) = (alert.icon(), (alert.go.clone(), heard));
+                widgets::alert(p, theme, &kit.fabrics, icon, &alert.title, &alert.text, answers, go, heard);
+            });
+            return;
+        }
         p.spawn((at(12.0, 71.0, row(8.0)), Pickable::IGNORE))
             .with_children(|p| {
                 for (icon, key, side) in [

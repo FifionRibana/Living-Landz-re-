@@ -20,6 +20,7 @@ use crate::grid::resources::SelectedHexes;
 use crate::state::resources::{GameDataCache, WorldCache};
 use crate::states::{AppState, GameView, Overlay};
 
+pub mod alerts;
 pub mod book;
 pub mod clock;
 pub mod domain;
@@ -98,6 +99,7 @@ impl Plugin for ScreensPlugin {
                         (settings::dye, settings::follow_weather, settings::follow_speed, settings::update).chain(),
                     ),
                     question::update,
+                    alerts::hear,
                     orders::ask_stock,
                     (outlook::receive, outlook::ask),
                 )
@@ -126,6 +128,8 @@ pub struct Nav {
     pub entry: Option<Subject>,
     /// Whose family is shown, when it is not the one chosen.
     kin: Option<u64>,
+    /// The alerts read, and how many things each was about.
+    heard: HashMap<alerts::Worry, usize>,
     /// What is looked for in the encyclopedia.
     pub search: String,
     /// Where the player was before each page they opened, to go back there.

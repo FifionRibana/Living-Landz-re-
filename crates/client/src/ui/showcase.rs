@@ -37,7 +37,7 @@ use crate::states::{GameView, Overlay};
 type Draw = fn(&mut ChildSpawnerCommands, &mut Kit);
 
 /// File name, close to the capture's, fabric tint, content.
-const SCREENS: [(&str, f32, Draw); 49] = [
+const SCREENS: [(&str, f32, Draw); 50] = [
     ("00_connexion", 0.0, login),
     ("00_compte", 0.0, register),
     ("00_personnage", 0.0, |p, kit| {
@@ -48,6 +48,7 @@ const SCREENS: [(&str, f32, Draw); 49] = [
     }),
     ("00_pause", 0.3, pause),
     ("01_carte", 0.3, map_screen),
+    ("01_carte_alerte", 0.3, alert_screen),
     ("02_bandeau_reduit", 0.3, reduced_screen),
     ("04_fiche_case", 0.3, cell_screen),
     ("05_fiche_atelier", 0.3, workshop_screen),
@@ -438,6 +439,7 @@ fn map_with(p: &mut ChildSpawnerCommands, kit: &mut Kit, side: Overlay, chosen: 
         alone: matches!(side, Overlay::Works | Overlay::Todo),
         todo: 6,
         moving: false,
+        alert: None,
     };
     buttons.draw(p, kit);
     row_of_people(&theme, chosen).draw(p, kit);
@@ -445,6 +447,13 @@ fn map_with(p: &mut ChildSpawnerCommands, kit: &mut Kit, side: Overlay, chosen: 
 
 fn map_screen(p: &mut ChildSpawnerCommands, kit: &mut Kit) {
     map_with(p, kit, Overlay::None, None);
+}
+
+fn alert_screen(p: &mut ChildSpawnerCommands, kit: &mut Kit) {
+    header(kit, GameView::Map, Overlay::None).draw(p, kit);
+    let alert = sample::alerts().into_iter().next();
+    map::MapButtons { alone: false, todo: 8, moving: false, alert }.draw(p, kit);
+    row_of_people(&kit.theme.clone(), None).draw(p, kit);
 }
 
 fn reduced_screen(p: &mut ChildSpawnerCommands, kit: &mut Kit) {
@@ -612,6 +621,7 @@ fn side(p: &mut ChildSpawnerCommands, kit: &mut Kit, side: Overlay) {
     if side == Overlay::Todo {
         todo::Todo {
             tab: 0,
+            alerts: sample::alerts(),
             tasks: tasks(&theme),
             people: everyone(&theme),
         }
@@ -719,6 +729,7 @@ fn domain(p: &mut ChildSpawnerCommands, kit: &mut Kit, tab: usize) {
             room: 2520,
             named: 24,
             upkeep: Default::default(),
+            to_repair: Some(4),
         }),
         busy: 16,
         free: 1,

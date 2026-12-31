@@ -96,6 +96,10 @@ pub enum BridgeEvent {
         compressed_data: Vec<u8>,
     },
 
+    SendWornBuildings {
+        player_id: u64,
+        buildings: Vec<shared::protocol::messages::WornBuilding>,
+    },
     SendInventoryData {
         player_id: u64,
         unit_id: u64,

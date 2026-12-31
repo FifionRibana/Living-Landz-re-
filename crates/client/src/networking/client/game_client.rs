@@ -33,7 +33,7 @@ use shared::protocol::messages::{
     DebugCreateOrganizationMsg, DebugDeleteOrganizationMsg, DebugErrorMsg,
     DebugOrganizationCreatedMsg, DebugOrganizationDeletedMsg, DebugSpawnUnitMsg,
     DebugUnitSpawnedMsg, DestroyBuildingMsg, ExplorationPatchMsg, FoundHamletMsg, GameDataMsg,
-    HamletFoundedMsg, InventoryDataMsg, DebugTimeMsg, EquipItemMsg, SetUpkeepMsg, StopWorkMsg, LiquidateOrganizationMsg,
+    HamletFoundedMsg, InventoryDataMsg, DebugTimeMsg, EquipItemMsg, SetUpkeepMsg, WornBuildingsMsg, StopWorkMsg, LiquidateOrganizationMsg,
     LoginSuccessMsg, LordCreateErrorMsg, LordCreatedMsg, LordDataMsg, MoveUnitToSlotMsg,
     OrganizationAtCellMsg, OrganizationLiquidatedMsg, PlayerOrganizationDataMsg,
     PopulationChangedMsg, RequestInventoryMsg, RequestOrganizationAtCellMsg,
@@ -280,6 +280,7 @@ impl Plugin for GameClientPlugin {
                 poll_http_global_results,
                 receive_exploration_patch,
                 receive_inventory_data,
+                receive_worn_buildings,
             )
                 .run_if(in_state(AppState::InGame)),
         );
@@ -1457,6 +1458,17 @@ fn receive_inventory_data(
                 "✓ Received inventory for unit {} via lightyear",
                 msg.unit_id
             );
+        }
+    }
+}
+
+fn receive_worn_buildings(
+    mut receivers: Query<&mut MessageReceiver<WornBuildingsMsg>>,
+    mut cache: ResMut<InventoryCache>,
+) {
+    for mut receiver in &mut receivers {
+        for WornBuildingsMsg(buildings) in receiver.receive() {
+            cache.worn_buildings = Some(buildings);
         }
     }
 }

@@ -68,6 +68,7 @@ pub struct Domain {
     pub room: i32,
     pub named: i32,
     pub upkeep: UpkeepRule,
+    pub to_repair: Option<usize>,
 }
 
 #[derive(PartialEq)]
@@ -110,6 +111,7 @@ pub(super) fn update(
                 room: domain.population_capacity,
                 named: domain.named_unit_count,
                 upkeep: domain.upkeep,
+                to_repair: facts.stock.worn_buildings.as_ref().map(Vec::len),
             }),
             busy: people.len() - free,
             free,
@@ -215,8 +217,10 @@ impl DomainScreen {
                 });
                 block(p, 0.0).with_children(|p| {
                     heading(p, theme, "maison", Key::Buildings);
+                    let to_repair = self.domain.as_ref().and_then(|domain| domain.to_repair);
+                    let to_repair = to_repair.map_or(Key::Unknown.into(), |n| n.to_string());
+                    fact(p, theme, Some("usure"), Key::ToRepair, to_repair);
                     for (icon, what) in [
-                        ("usure", Key::ToRepair),
                         ("plus", Key::FreeLines),
                         ("alerte", Key::FullReserves),
                     ] {

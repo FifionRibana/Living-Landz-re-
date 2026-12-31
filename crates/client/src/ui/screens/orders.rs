@@ -12,7 +12,7 @@ use super::sheet::Page;
 use super::{Group, Nav, facts::Facts};
 use crate::grid::resources::SelectedHexes;
 use crate::networking::client::game_client::*;
-use crate::states::GameView;
+use crate::states::{GameView, Overlay};
 use crate::ui::resources::{CellState, UnitSelectionState};
 
 /// Cells seen by someone exploring around them.
@@ -297,17 +297,20 @@ pub fn chunk_of(grid: &GridConfig, cell: &GridCell) -> TerrainChunkId {
 /// Ask what people carry when a screen is about to show it.
 pub(super) fn ask_stock(
     view: Res<State<GameView>>,
+    overlay: Res<State<Overlay>>,
     chosen: Res<UnitSelectionState>,
     nav: Res<Nav>,
     facts: Facts,
     mut asks: MessageWriter<SendRequestInventory>,
-    mut last: Local<Option<(GameView, Page, Option<u64>)>>,
+    mut last: Local<Option<(GameView, Page, Option<u64>, Option<u64>, bool)>>,
 ) {
-    let now = (*view.get(), nav.page, chosen.primary());
-    if last.replace(now) == Some(now) {
+    let lord = facts.player.lord.as_ref().map(|lord| lord.id);
+    let todo = *overlay.get() == Overlay::Todo;
+    let now = (*view.get(), nav.page, chosen.primary(), lord, todo);
+    let before = last.replace(now);
+    if before == Some(now) {
         return;
     }
-    let lord = facts.player.lord.as_ref().map(|lord| lord.id);
     let people = match now.0 {
         GameView::Production => facts.people().iter().map(|person| person.id).collect(),
         GameView::People => Vec::from_iter(
@@ -316,7 +319,9 @@ pub(super) fn ask_stock(
                 .chain(now.2),
         ),
         GameView::Encyclopedia => Vec::from_iter(lord),
-        _ if now.1 != Page::Overview => Vec::from_iter(lord),
+        _ if now.1 != Page::Overview || todo => Vec::from_iter(lord),
+        // On arriving: the alerts are about it.
+        _ if before.is_none_or(|before| before.3 != lord) => Vec::from_iter(lord),
         _ => vec![],
     };
     asks.write_batch(

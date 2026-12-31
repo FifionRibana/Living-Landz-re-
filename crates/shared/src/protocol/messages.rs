@@ -210,6 +210,18 @@ pub struct InventoryDataMsg {
     pub items: Vec<InventoryItemData>,
 }
 
+/// A building of the domain that needs care.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+pub struct WornBuilding {
+    pub cell: GridCell,
+    pub building_type_id: i16,
+    pub condition: f32,
+}
+
+/// All of them, the most worn first.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct WornBuildingsMsg(pub Vec<WornBuilding>);
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct UnitProfessionChangedMsg {
     pub unit_id: u64,

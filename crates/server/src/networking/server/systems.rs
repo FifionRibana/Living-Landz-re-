@@ -28,7 +28,7 @@ use shared::protocol::{
         DebugCreateOrganizationMsg, DebugDeleteOrganizationMsg, DebugSpawnUnitMsg,
         LordCreatedMsg, LordCreateErrorMsg,
         DestroyBuildingMsg, BuildingDestroyedMsg,
-        DebugTimeMsg, StopWorkMsg, EquipItemMsg, SetUpkeepMsg, LiquidateOrganizationMsg, OrganizationLiquidatedMsg,
+        DebugTimeMsg, StopWorkMsg, EquipItemMsg, SetUpkeepMsg, WornBuildingsMsg, LiquidateOrganizationMsg, OrganizationLiquidatedMsg,
     },
 };
 
@@ -489,6 +489,15 @@ pub fn poll_bridge_events(
             }
 
             // ── Step 2: remaining server→client messages ──
+
+            BridgeEvent::SendWornBuildings { player_id, buildings } => {
+                let Some(srv) = srv else { continue; };
+                let target = NetworkTarget::Single(PeerId::Netcode(player_id));
+                let msg = WornBuildingsMsg(buildings);
+                if let Err(e) = msg_sender.send::<_, ReliableGameChannel>(&msg, srv, &target) {
+                    tracing::error!("Failed to send WornBuildingsMsg to player {}: {:?}", player_id, e);
+                }
+            }
 
             BridgeEvent::SendInventoryData { player_id, unit_id, items } => {
                 let Some(srv) = srv else { continue; };
