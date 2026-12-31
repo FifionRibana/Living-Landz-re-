@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use bevy::prelude::*;
 
-use crate::BuildingTypeEnum;
+use crate::{BuildingCategoryEnum, BuildingTypeEnum};
 
 #[derive(Default, Resource)]
 pub struct BuildingAtlas {
@@ -50,6 +50,14 @@ impl BuildingAtlas {
 
                 (*building_type, sprite_variations)
             }));
+
+        // The others have the thumbnail of their drawing from the kit.
+        for kind in BuildingTypeEnum::iter() {
+            if kind.is_buildable() && kind.category() != BuildingCategoryEnum::Residential {
+                let thumbnail = || vec![format!("thumbnails/{}", kind.to_name_lowercase())];
+                self.sprites.entry(kind).or_insert_with(thumbnail);
+            }
+        }
     }
 
     pub fn get_variations(&self, building_type: BuildingTypeEnum) -> Option<&[String]> {

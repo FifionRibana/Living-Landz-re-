@@ -1,13 +1,12 @@
 //! Works: streets, houses, and later extensions and repairs.
 
 use bevy::prelude::*;
-use shared::BuildingTypeEnum;
 use shared::grid::{GridCell, GridConfig};
 
 use super::facts::Facts;
 use super::frame::*;
 use super::orders::Order;
-use super::sheet::{BUILDABLE, HOMES, Offer, build_offer, costs, picture};
+use super::sheet::{HOMES, Offer, build_offer, costs, picture, time_left};
 use super::{Drawn, Go, Group, Kit, Nav, Region, show};
 use crate::grid::resources::{RoadPreview, SelectedHexes};
 use crate::states::Overlay;
@@ -60,9 +59,8 @@ pub(super) fn update(
             (points.len() - 1, length as u32 / 10 * 10)
         }),
         home: nav.at(Group::Home),
-        homes: BUILDABLE[HOMES]
-            .iter()
-            .map(|kind| build_offer(&facts, *kind))
+        homes: (facts.game.buildable(HOMES))
+            .map(|kind| build_offer(&facts, kind))
             .collect(),
         free: selected
             .ids
@@ -71,13 +69,6 @@ pub(super) fn update(
         sites: facts.tasks().iter().filter(|task| task.is_site()).count(),
     });
     show(&mut commands, &mut kit, &drawn, works);
-}
-
-impl Works {
-    fn chosen(&self) -> Option<(BuildingTypeEnum, &Offer)> {
-        let kind = BUILDABLE[HOMES].get(self.home)?;
-        Some((*kind, self.homes.get(self.home)?))
-    }
 }
 
 impl Region for Works {
@@ -172,14 +163,17 @@ impl Works {
                     p.spawn(theme.bold(home.name.clone(), 15.0, theme::TEXT));
                 });
         }
-        let Some((kind, home)) = self.chosen() else {
+        let Some(home) = self.homes.get(self.home) else {
             return;
         };
+        if let Some(time) = &home.time {
+            time_left(p, theme, time);
+        }
         costs(p, theme, &home.costs);
         if self.free {
             p.spawn(row(0.0)).with_children(|p| {
                 let word = Key::BuildThenNext.fr();
-                button(p, theme, ButtonLook::Main, None, word, 1.0).insert(Order::Build(kind));
+                button(p, theme, ButtonLook::Main, None, word, 1.0).insert(home.order);
             });
         } else {
             note(p, theme, Key::TouchFreeCell);

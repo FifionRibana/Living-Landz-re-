@@ -14,7 +14,7 @@ use shared::{
 };
 
 use super::facts::{FRENCH, Person};
-use super::sheet::{BUILDABLE, resources};
+use super::sheet::resources;
 use super::{Go, clock};
 use crate::state::resources::GameDataCache;
 use crate::ui::text::{self, Key};
@@ -166,7 +166,7 @@ impl Subject {
         match self {
             Self::Item(id) => game.item_name(id, FRENCH),
             Self::MatterFamily(id) => named("resource_category", id.into()),
-            Self::Building(kind) => text::building(kind).into(),
+            Self::Building(kind) => game.building_type_name(kind.to_id().into(), FRENCH),
             Self::Job(job) => job.to_name_fr().into(),
             Self::Skill(id) => named("skill", id.into()),
             Self::SkillFamily(id) => named("skill_family", id.into()),
@@ -696,7 +696,7 @@ impl Writer<'_> {
         let all = self.home.places.iter().filter(|(built, _)| *built == kind);
         all.take(MOST)
             .map(|(_, cell)| Tile {
-                name: text::building(kind).into(),
+                name: Subject::Building(kind).name(self.game),
                 under: Key::GoThere.into(),
                 go: Some(Go::Cell(*cell)),
                 ..default()
@@ -717,8 +717,12 @@ impl Writer<'_> {
 
     fn building(&mut self, kind: BuildingTypeEnum) {
         let game = self.game;
-        if !BUILDABLE.contains(&kind) {
-            self.fact(Key::CanBeBuilt, Key::NotYet);
+        match game.building_type(kind).filter(|kind| kind.buildable) {
+            Some(kind) => {
+                let time = clock::duration(kind.construction_duration_seconds);
+                self.fact(Key::BuildTime, time);
+            }
+            None => self.fact(Key::CanBeBuilt, Key::NotYet),
         }
         if kind.housing_capacity() > 0 {
             self.fact(Key::Beds, kind.housing_capacity().to_string());

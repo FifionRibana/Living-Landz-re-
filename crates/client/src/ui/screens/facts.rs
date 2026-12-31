@@ -204,7 +204,7 @@ impl Facts<'_> {
     /// The building of a cell, or its land.
     pub fn place(&self, cell: &GridCell) -> String {
         match self.building(cell) {
-            Some(kind) => text::building(kind).into(),
+            Some(kind) => self.building_name(kind),
             None => self.land(cell),
         }
     }
@@ -233,7 +233,7 @@ impl Facts<'_> {
     /// Land seen, dry, with nothing on it.
     pub fn can_build(&self, cell: &GridCell) -> bool {
         use BiomeTypeEnum::*;
-        self.building(cell).is_none()
+        self.world.get_building(cell).is_none()
             && self.world.get_cell(cell).is_some_and(|data| {
                 !matches!(data.biome, Undefined | Ocean | DeepOcean | Lake | River)
             })
@@ -255,6 +255,10 @@ impl Facts<'_> {
             places,
             rank: self.player.organization.as_ref().map(|domain| domain.organization_type),
         }
+    }
+
+    pub fn building_name(&self, kind: BuildingTypeEnum) -> String {
+        self.game.building_type_name(kind.to_id().into(), FRENCH)
     }
 
     pub fn building_image(&self, kind: BuildingTypeEnum) -> Option<Handle<Image>> {
