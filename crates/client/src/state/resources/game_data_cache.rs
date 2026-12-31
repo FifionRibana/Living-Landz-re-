@@ -2,15 +2,18 @@ use bevy::{log::tracing, prelude::*};
 use std::collections::HashMap;
 
 use shared::protocol::{
-    ConstructionCostNet, GameDataPayload, HarvestYieldNet, ItemDefinitionNet, RecipeNet,
+    BuildingTypeNet, ConstructionCostNet, GameDataPayload, HarvestYieldNet, ItemDefinitionNet, RecipeNet,
     TranslationEntry,
 };
+use shared::{BuildingCategoryEnum, BuildingTypeEnum};
 
 /// Client-side cache for static game data received from the server at login.
 #[derive(Resource, Default)]
 pub struct GameDataCache {
     pub items: Vec<ItemDefinitionNet>,
     pub recipes: Vec<RecipeNet>,
+    /// In the order of their numbers.
+    pub building_types: Vec<BuildingTypeNet>,
     pub construction_costs: Vec<ConstructionCostNet>,
     pub harvest_yields: Vec<HarvestYieldNet>,
     pub tree_species: Vec<shared::TreeSpecies>,
@@ -29,6 +32,7 @@ impl GameDataCache {
     pub fn load_from_payload(&mut self, payload: GameDataPayload) {
         self.items = payload.items;
         self.recipes = payload.recipes;
+        self.building_types = payload.building_types;
         self.construction_costs = payload.construction_costs;
         self.harvest_yields = payload.harvest_yields;
         self.tree_species = payload.tree_species;
@@ -81,6 +85,24 @@ impl GameDataCache {
     pub fn building_type_name(&self, bt_id: i32, lang_id: i16) -> String {
         self.get_translation("building_type", bt_id, "name", lang_id)
             .unwrap_or_else(|| format!("Building #{}", bt_id))
+    }
+
+    /// What the server lets a player build, of these categories, or of all when there is none.
+    pub fn buildable(
+        &self,
+        categories: &[BuildingCategoryEnum],
+    ) -> impl Iterator<Item = BuildingTypeEnum> {
+        let wanted = |kind: &&BuildingTypeNet| {
+            let category = BuildingCategoryEnum::from_id(kind.category_id);
+            let listed = category.is_some_and(|category| categories.contains(&category));
+            kind.buildable && (categories.is_empty() || listed)
+        };
+        let kinds = self.building_types.iter().filter(wanted);
+        kinds.filter_map(|kind| BuildingTypeEnum::from_id(kind.id))
+    }
+
+    pub fn building_type(&self, kind: BuildingTypeEnum) -> Option<&BuildingTypeNet> {
+        self.building_types.iter().find(|row| row.id == kind.to_id())
     }
 
     /// Construction costs for a building type.

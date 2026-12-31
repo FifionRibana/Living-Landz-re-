@@ -1,9 +1,9 @@
 use crate::dev::DevConfig;
-use shared::GameState;
 use shared::protocol::{
-    ConstructionCostNet, GameDataPayload, HarvestYieldNet, ItemDefinitionNet, RecipeIngredientNet,
+    BuildingTypeNet, ConstructionCostNet, GameDataPayload, HarvestYieldNet, ItemDefinitionNet, RecipeIngredientNet,
     RecipeNet, TranslationEntry,
 };
+use shared::{BuildingTypeEnum, GameState};
 
 /// Build the GameDataPayload from the cached GameState.
 pub fn build_game_data_payload(game_state: &GameState, dev_config: &DevConfig) -> GameDataPayload {
@@ -48,6 +48,21 @@ pub fn build_game_data_payload(game_state: &GameState, dev_config: &DevConfig) -
         })
         .collect();
 
+    let types = game_state.building_types.iter().filter_map(|row| {
+        let kind = i16::try_from(row.id).ok().and_then(BuildingTypeEnum::from_id);
+        if kind.is_none() {
+            tracing::error!("Building type {} ({}) is unknown to the code", row.id, row.name);
+        }
+        Some(BuildingTypeNet {
+            id: kind?.to_id(),
+            category_id: row.category_id,
+            construction_duration_seconds: row.construction_duration_seconds,
+            buildable: kind?.is_buildable(),
+        })
+    });
+    let mut building_types: Vec<_> = types.collect();
+    building_types.sort_by_key(|kind| kind.id);
+
     let construction_costs = game_state
         .construction_costs
         .iter()
@@ -88,6 +103,7 @@ pub fn build_game_data_payload(game_state: &GameState, dev_config: &DevConfig) -
     GameDataPayload {
         items,
         recipes,
+        building_types,
         construction_costs,
         harvest_yields,
         tree_species: game_state.tree_species.clone(),

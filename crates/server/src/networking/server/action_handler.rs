@@ -469,6 +469,14 @@ async fn handle_build_building(
         cell.r
     );
 
+    if !building_type.is_buildable() {
+        bridge_sender.send(BridgeEvent::SendActionError {
+            player_id,
+            reason: "Ce bâtiment ne se construit pas encore".to_string(),
+        });
+        return;
+    }
+
     // 1. Find the lord
     let lord_unit_id = match db_tables.units.load_lord_for_player(player_id).await {
         Ok(Some(lord)) => lord.id,

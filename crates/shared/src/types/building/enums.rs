@@ -230,6 +230,22 @@ impl BuildingTypeEnum {
         }
     }
 
+    /// Works drawn from cell to cell. Nothing traces them yet.
+    pub fn is_traced(self) -> bool {
+        use BuildingTypeEnum::*;
+        matches!(
+            self,
+            Palissade | MurPierre | Murailles | DoubleEnceinte | PontBois | PontPierre | Aqueducs
+        )
+    }
+
+    /// A player can order it. The larger dwellings come by growing from the first two.
+    pub fn is_buildable(self) -> bool {
+        use BuildingTypeEnum::*;
+        let first = matches!(self, Campement | HuttePalierI | ChaumierePalierI);
+        !self.is_traced() && (first || self.category() != BuildingCategoryEnum::Residential)
+    }
+
     pub fn to_id(self) -> i16 {
         self as i16
     }
