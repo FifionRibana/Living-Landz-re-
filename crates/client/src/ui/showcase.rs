@@ -547,7 +547,7 @@ fn offers(theme: &Theme, categories: &[BuildingCategoryEnum]) -> Vec<Offer> {
                 .collect(),
             room: BUILDINGS.contains_key(&kind).then_some(match kind.to_id() % 7 {
                 0 => Room::Size(0),
-                1 => Room::None,
+                1 => Room::None(shared::land::NoRoom::Streets),
                 2..4 => Room::Size(2),
                 _ => Room::Size(3),
             }),
