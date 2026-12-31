@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use crate::action_processor::ActionProcessor;
 use crate::database::client::DatabaseTables;
+use crate::database::tables::BuildingsTable;
 use crate::dev::DevConfig;
 use crate::units::PortraitGenerator;
 use crate::work::{Order, Post};
@@ -1371,12 +1372,17 @@ async fn finish_hamlet(
 
     // Auto-place base camp on lord's cell
     let camp_type = BuildingTypeEnum::Campement;
-    let camp_id: i64 = sqlx::query_scalar(
-        "SELECT COALESCE(MAX(id), 0) + 1 FROM buildings.buildings_base",
-    )
-    .fetch_one(&db_tables.pool)
-    .await
-    .unwrap_or(1);
+    // A building has the number of the action that built it: no other one may take this number.
+    let camp_id: i64 = match sqlx::query_scalar("SELECT nextval('actions.scheduled_actions_id_seq')")
+        .fetch_one(&db_tables.pool)
+        .await
+    {
+        Ok(id) => id,
+        Err(e) => {
+            tracing::error!("No number for the base camp: {e}");
+            return;
+        }
+    };
 
     let chunk = cell.to_chunk_id(&grid_config.layout);
     let now = std::time::SystemTime::now()
@@ -1398,11 +1404,13 @@ async fn finish_hamlet(
         },
     };
 
-    if let Err(e) = db_tables.buildings.create_building(&camp_data).await {
-        tracing::warn!("Failed to create base camp: {}", e);
-    } else {
-        let _ = db_tables.buildings.mark_building_as_built(camp_id as u64).await;
-        tracing::info!("⛺ Base camp placed at ({},{}) for org {}", cell.q, cell.r, org_id);
+    let placed = match db_tables.pool.acquire().await {
+        Ok(mut db) => BuildingsTable::insert(&mut db, &camp_data, true).await,
+        Err(e) => Err(e.to_string()),
+    };
+    match placed {
+        Ok(()) => tracing::info!("⛺ Base camp placed at ({},{}) for org {}", cell.q, cell.r, org_id),
+        Err(e) => tracing::error!("Failed to create base camp: {e}"),
     }
 
     // Initialize population to base camp housing capacity

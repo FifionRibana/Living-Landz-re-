@@ -4,7 +4,7 @@ use shared::{
     BuildingBaseData, BuildingCategoryEnum, BuildingData, BuildingTypeEnum, TerrainChunkId,
     grid::GridCell,
 };
-use sqlx::{PgPool, Row};
+use sqlx::{PgConnection, PgPool, Row};
 
 #[derive(Resource, Clone)]
 pub struct BuildingsTable {
@@ -31,17 +31,9 @@ impl BuildingsTable {
         .map_err(|e| format!("Erreur DB: {e}"))
     }
 
-    /// Crée un nouveau bâtiment en construction
-    pub async fn create_building(&self, building_data: &BuildingData) -> Result<(), String> {
-        let mut tx = self
-            .pool
-            .begin()
-            .await
-            .map_err(|e| format!("Failed to begin transaction: {}", e))?;
-
-        // Insert into buildings_base
-        let building_type_id = building_data.base_data.building_type_id as i32;
-
+    /// Puts a building on its cell, finished or not.
+    pub async fn insert(db: &mut PgConnection, building: &BuildingData, built: bool) -> Result<(), String> {
+        let base = &building.base_data;
         sqlx::query(
             r#"
             INSERT INTO buildings.buildings_base
@@ -49,26 +41,21 @@ impl BuildingsTable {
             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
             "#,
         )
-        .bind(building_data.base_data.id as i64)
-        .bind(building_type_id)
-        .bind(building_data.base_data.category.to_id())
-        .bind(building_data.base_data.chunk.x)
-        .bind(building_data.base_data.chunk.y)
-        .bind(building_data.base_data.cell.q)
-        .bind(building_data.base_data.cell.r)
-        .bind(building_data.base_data.created_at as i64)
-        .bind(building_data.base_data.quality as f64)
-        .bind(building_data.base_data.durability as f64)
-        .bind(building_data.base_data.damage as f64)
-        .bind(false)    // is_built = false (en construction)
-        .execute(&mut *tx)
+        .bind(base.id as i64)
+        .bind(i32::from(base.building_type_id))
+        .bind(base.category.to_id())
+        .bind(base.chunk.x)
+        .bind(base.chunk.y)
+        .bind(base.cell.q)
+        .bind(base.cell.r)
+        .bind(base.created_at as i64)
+        .bind(f64::from(base.quality))
+        .bind(f64::from(base.durability))
+        .bind(f64::from(base.damage))
+        .bind(built)
+        .execute(db)
         .await
-        .map_err(|e| format!("Failed to create building: {}", e))?;
-
-        tx.commit()
-            .await
-            .map_err(|e| format!("Failed to commit transaction: {}", e))?;
-
+        .map_err(|e| format!("Failed to create building: {e}"))?;
         Ok(())
     }
 
