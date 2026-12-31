@@ -10,6 +10,7 @@ mod list;
 mod panel;
 mod token;
 mod tooltip;
+mod wheel;
 
 pub use button::*;
 pub use form::*;
@@ -18,12 +19,14 @@ pub use list::*;
 pub use panel::*;
 pub use token::*;
 pub use tooltip::Tooltip;
+pub use wheel::*;
 
 pub struct WidgetsPlugin;
 
 impl Plugin for WidgetsPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(UiMaterialPlugin::<TokenMaterial>::default())
+            .add_plugins(UiMaterialPlugin::<WheelMaterial>::default())
             .add_systems(
                 Update,
                 (

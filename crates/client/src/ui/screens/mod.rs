@@ -13,7 +13,7 @@ use shared::grid::{GridCell, GridConfig};
 use super::fabric::Fabrics;
 use super::resources::{CellState, UnitSelectionState};
 use super::theme::Theme;
-use super::widgets::TokenMaterial;
+use super::widgets::{TokenMaterial, WheelMaterial};
 use crate::camera::MainCamera;
 use crate::grid::resources::SelectedHexes;
 use crate::state::resources::WorldCache;
@@ -30,6 +30,7 @@ pub mod map;
 pub mod market;
 pub mod messages;
 pub mod orders;
+pub mod outlook;
 pub mod people;
 pub mod person;
 pub mod production;
@@ -94,6 +95,7 @@ impl Plugin for ScreensPlugin {
                     ),
                     question::update,
                     orders::ask_stock,
+                    (outlook::receive, outlook::ask),
                 )
                     .chain()
                     .in_set(ScreenSet),
@@ -164,6 +166,8 @@ pub enum Group {
     Filter,
     Sort,
     Trade,
+    /// A skill of the wheel, from 1; 0 for the one of their trade.
+    Skill,
     Domain,
     /// 1 while asking whether to dissolve the domain.
     Dissolve,
@@ -200,6 +204,8 @@ pub enum Go {
     /// Choose someone; with Ctrl or Shift, along with the others.
     Person(u64),
     Detail(u64),
+    /// Where to build a home.
+    Homes,
     ClosePeople,
     Page(sheet::Page),
     /// Show a cell on the map.
@@ -220,6 +226,7 @@ pub struct Kit<'w> {
     pub theme: Res<'w, Theme>,
     pub fabrics: Res<'w, Fabrics>,
     pub tokens: ResMut<'w, Assets<TokenMaterial>>,
+    pub wheels: ResMut<'w, Assets<WheelMaterial>>,
 }
 
 /// A part of the screen, drawn again when what it shows changes.
@@ -315,6 +322,11 @@ fn follow_clicks(
             Go::Detail(id) => {
                 chosen.select(*id);
                 open(GameView::People);
+            }
+            Go::Homes => {
+                nav.tabs.insert(Group::Works, works::HOMES_TAB);
+                next_view.set(GameView::Map);
+                next_overlay.set(Overlay::Works);
             }
             Go::ClosePeople => {
                 chosen.clear();

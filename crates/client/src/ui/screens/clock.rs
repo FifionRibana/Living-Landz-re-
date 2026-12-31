@@ -114,6 +114,22 @@ pub fn until(now: u64, end: u64) -> String {
     }
 }
 
+/// The day of a past or future moment: "21 mars", or "mai 2028" when it is not of this year.
+pub fn date(seconds: u64) -> String {
+    let Some(day) = chrono::DateTime::from_timestamp(seconds as i64, 0) else {
+        return Key::Unknown.into();
+    };
+    let (day, today) = (day.with_timezone(&Local), Local::now());
+    let month = crate::ui::text::month(day.month());
+    if day.date_naive() == today.date_naive() {
+        Key::Today.into()
+    } else if (day - today).num_days().abs() < 180 {
+        format!("{} {month}", day.day())
+    } else {
+        format!("{month} {}", day.year())
+    }
+}
+
 /// How long something takes.
 pub fn duration(seconds: i32) -> String {
     match seconds {

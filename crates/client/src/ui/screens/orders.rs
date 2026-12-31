@@ -253,7 +253,7 @@ impl Orders<'_> {
 }
 
 /// The chosen people who are on the cell, or else everyone free there.
-fn workers(facts: &Facts, chosen: &[u64], cell: &GridCell) -> Vec<u64> {
+pub(super) fn workers(facts: &Facts, chosen: &[u64], cell: &GridCell) -> Vec<u64> {
     let mut there = facts.people();
     there.retain(|person| person.cell == *cell);
     if there.iter().any(|person| chosen.contains(&person.id)) {

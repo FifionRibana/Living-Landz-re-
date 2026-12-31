@@ -2,6 +2,9 @@
 //!
 //! `cargo vitrine` opens it, the left and right arrows change screen.
 //! `cargo vitrine -- --images` saves every screen to `target/vitrine`, then quits.
+//! `cargo vitrine -- --images 21 22` saves those whose name starts so.
+
+use std::sync::Arc;
 
 use bevy::prelude::*;
 use bevy::render::view::window::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk};
@@ -11,6 +14,7 @@ use shared::grid::GridCell;
 use shared::{BuildingTypeEnum, OrganizationType, ProfessionEnum};
 
 use super::fabric::FabricPlugin;
+use super::sample;
 use super::screens::clock::{Now, Season};
 use super::screens::facts::{Person, Task};
 use super::screens::orders::Order;
@@ -44,8 +48,12 @@ const SCREENS: [(&str, f32, Draw); 41] = [
     ("02_bandeau_reduit", 0.3, reduced_screen),
     ("04_fiche_case", 0.3, cell_screen),
     ("05_fiche_atelier", 0.3, workshop_screen),
-    ("05_ordre_fatigue", 0.3, |p, kit| question_screen(p, kit, false)),
-    ("05_ordre_refuse", 0.3, |p, kit| question_screen(p, kit, true)),
+    ("05_ordre_fatigue", 0.3, |p, kit| {
+        question_screen(p, kit, false)
+    }),
+    ("05_ordre_refuse", 0.3, |p, kit| {
+        question_screen(p, kit, true)
+    }),
     ("06_choisir_batiment", 0.3, choice_screen),
     ("07_fiche_personne", 0.3, person_screen),
     ("10_a_faire", 0.3, |p, kit| side(p, kit, Overlay::Todo)),
@@ -141,10 +149,21 @@ fn change_screen(keys: Res<ButtonInput<KeyCode>>, mut current: ResMut<Current>) 
 fn save_images(
     mut commands: Commands,
     time: Res<Time>,
-    current: Res<Current>,
+    mut current: ResMut<Current>,
     mut wait: Local<Option<Timer>>,
+    mut exit: MessageWriter<AppExit>,
 ) {
-    let wait = wait.get_or_insert_with(|| Timer::from_seconds(3.0, TimerMode::Once));
+    let Some((name, ..)) = SCREENS.get(current.0) else {
+        exit.write(AppExit::Success);
+        return;
+    };
+    let mut asked = std::env::args().skip(2).peekable();
+    if asked.peek().is_some() && !asked.any(|start| name.starts_with(&start)) {
+        current.0 += 1;
+        *wait = None;
+        return;
+    }
+    let wait = wait.get_or_insert_with(|| Timer::from_seconds(4.0, TimerMode::Once));
     if current.is_changed() {
         wait.reset();
     }
@@ -152,25 +171,17 @@ fn save_images(
         return;
     }
     std::fs::create_dir_all("target/vitrine").expect("cannot create target/vitrine");
-    let path = format!("target/vitrine/{}.png", SCREENS[current.0].0);
+    let path = format!("target/vitrine/{name}.png");
     commands
         .spawn(Screenshot::primary_window())
         .observe(save_to_disk(path))
-        .observe(
-            |_: On<ScreenshotCaptured>,
-             mut current: ResMut<Current>,
-             mut exit: MessageWriter<AppExit>| {
-                if current.0 + 1 == SCREENS.len() {
-                    exit.write(AppExit::Success);
-                } else {
-                    current.0 += 1;
-                }
-            },
-        );
+        .observe(|_: On<ScreenshotCaptured>, mut current: ResMut<Current>| current.0 += 1);
 }
 
 fn dye(mut theme: ResMut<Theme>, current: Res<Current>) {
-    theme.fabric = theme::fabric_color(theme::EMBLEM[0], theme::EMBLEM[1], SCREENS[current.0].1);
+    if let Some((_, tint, _)) = SCREENS.get(current.0) {
+        theme.fabric = theme::fabric_color(theme::EMBLEM[0], theme::EMBLEM[1], *tint);
+    }
 }
 
 fn draw(
@@ -179,6 +190,9 @@ fn draw(
     current: Res<Current>,
     old: Query<Entity, With<Root>>,
 ) {
+    let Some((.., content)) = SCREENS.get(current.0) else {
+        return;
+    };
     for entity in &old {
         commands.entity(entity).despawn();
     }
@@ -189,7 +203,7 @@ fn draw(
     };
     commands
         .spawn((Root, node))
-        .with_children(|p| SCREENS[current.0].2(p, &mut kit));
+        .with_children(|p| content(p, &mut kit));
 }
 
 fn spot(left: f32, top: f32, width: f32) -> Node {
@@ -294,6 +308,7 @@ fn cell_at(i: usize) -> GridCell {
 }
 
 fn everyone(theme: &Theme) -> Vec<Person> {
+    let game = sample::game();
     PEOPLE
         .iter()
         .enumerate()
@@ -306,7 +321,7 @@ fn everyone(theme: &Theme) -> Vec<Person> {
             task: tasks(theme).into_iter().find(|t| t.people[0].0 == i as u64),
             cell: cell_at(i),
             place: (*place).into(),
-            level: 3,
+            state: Some(Arc::new(sample::state(&game, i, *job))),
             coins: 24,
             lord: i == 0,
             mine: true,
@@ -494,8 +509,16 @@ fn choice_screen(p: &mut ChildSpawnerCommands, kit: &mut Kit) {
 fn person_screen(p: &mut ChildSpawnerCommands, kit: &mut Kit) {
     let theme = kit.theme.clone();
     map_with(p, kit, Overlay::None, Some(1));
+    let person = everyone(&theme).swap_remove(1);
+    let wheel = sample::wheel(&sample::game(), std::slice::from_ref(&person), 0);
     person::PersonSheet {
-        person: everyone(&theme).swap_remove(1),
+        person,
+        pieces: wheel.map_or(vec![], |wheel| wheel.pieces),
+        best: vec![
+            ("Chasse".into(), 11),
+            ("Exploration".into(), 3),
+            ("Tir".into(), 3),
+        ],
         others: 0,
         moving: false,
         can_found: false,
@@ -539,16 +562,34 @@ fn works(p: &mut ChildSpawnerCommands, kit: &mut Kit, tab: usize) {
 
 fn people(p: &mut ChildSpawnerCommands, kit: &mut Kit, tab: usize, detail: usize) {
     use shared::EquipmentSlotEnum::*;
+    // Colin has more to say of his life, Björn of his trade.
+    let chosen = if detail == 1 || tab == people::TRAINING {
+        4
+    } else {
+        2
+    };
     let theme = kit.theme.clone();
     header(kit, GameView::People, Overlay::None).draw(p, kit);
+    let game = sample::game();
+    let everyone = everyone(&theme);
     people::People {
         tab,
         detail,
-        free_only: false,
+        filter: 0,
         sort: 0,
         trade: 0,
-        people: everyone(&theme),
-        chosen: 4,
+        wheel: sample::wheel(&game, &everyone, chosen),
+        best_names: game
+            .people
+            .skills
+            .keys()
+            .filter_map(|id| Some((*id, game.name("skill", (*id).into(), 1)?)))
+            .collect(),
+        needs: Some(sample::needs()),
+        trades: sample::trade_lines(&game, &everyone[chosen]),
+        lesson: Some(sample::lesson()),
+        people: everyone,
+        chosen,
         worn: vec![
             (MainHand, Some(("Marteau de forge".into(), 0.7))),
             (OffHand, Some(("Pinces".into(), 0.8))),

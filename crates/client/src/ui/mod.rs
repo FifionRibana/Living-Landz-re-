@@ -7,6 +7,8 @@ mod plugin;
 pub mod resources;
 pub mod screens;
 #[cfg(feature = "showcase")]
+mod sample;
+#[cfg(feature = "showcase")]
 pub mod showcase;
 pub mod systems;
 pub mod text;

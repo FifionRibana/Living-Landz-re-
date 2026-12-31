@@ -1,6 +1,7 @@
 //! What the client knows, in the words of the interface.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use bevy::asset::RenderAssetUsages;
@@ -14,6 +15,7 @@ use shared::{
 };
 
 use super::clock;
+use super::outlook::{Outlook, State};
 use crate::state::resources::*;
 use crate::ui::text::{self, Key};
 
@@ -28,6 +30,7 @@ pub struct Facts<'w> {
     pub game: Res<'w, GameDataCache>,
     pub world: Res<'w, WorldCache>,
     pub stock: Res<'w, InventoryCache>,
+    pub outlook: Res<'w, Outlook>,
     atlas: Res<'w, BuildingAtlas>,
     portraits: Res<'w, Portraits>,
     assets: Res<'w, AssetServer>,
@@ -43,7 +46,8 @@ pub struct Person {
     pub task: Option<Task>,
     pub cell: GridCell,
     pub place: String,
-    pub level: i32,
+    /// As the server last said.
+    pub state: Option<Arc<State>>,
     pub coins: i64,
     pub lord: bool,
     pub mine: bool,
@@ -124,7 +128,7 @@ impl Facts<'_> {
                 .find(|task| task.people.iter().any(|(id, _)| *id == unit.id)),
             cell: unit.current_cell,
             place: self.place(&unit.current_cell),
-            level: unit.level,
+            state: self.outlook.people.get(&unit.id).cloned(),
             coins: unit.money,
             lord: unit.is_lord,
             mine: self.is_mine(unit),
@@ -239,6 +243,14 @@ impl Facts<'_> {
 
     pub fn item(&self, id: i32) -> String {
         self.game.item_name(id, FRENCH)
+    }
+
+    pub fn skill(&self, id: i16) -> String {
+        self.game.name("skill", id.into(), FRENCH).unwrap_or_else(|| Key::Unknown.into())
+    }
+
+    pub fn family(&self, id: i16) -> String {
+        self.game.name("skill_family", id.into(), FRENCH).unwrap_or_else(|| Key::Unknown.into())
     }
 
     pub fn recipe(&self, id: i32) -> String {

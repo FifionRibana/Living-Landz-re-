@@ -54,6 +54,7 @@ fn init_world_resources(mut commands: Commands, player: Res<resources::PlayerInf
     commands.insert_resource(resources::CurrentOrganization::default());
     commands.insert_resource(resources::InventoryCache::default());
     commands.insert_resource(resources::UnitWorkState::default());
+    commands.insert_resource(crate::ui::screens::outlook::Outlook::default());
 }
 
 fn cleanup_world_resources(mut commands: Commands) {
@@ -64,4 +65,5 @@ fn cleanup_world_resources(mut commands: Commands) {
     commands.remove_resource::<resources::CurrentOrganization>();
     commands.remove_resource::<resources::InventoryCache>();
     commands.remove_resource::<resources::UnitWorkState>();
+    commands.remove_resource::<crate::ui::screens::outlook::Outlook>();
 }

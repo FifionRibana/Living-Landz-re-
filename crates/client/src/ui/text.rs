@@ -1,5 +1,6 @@
 //! Every displayed text. A translation is one more function like `fr`.
 
+use shared::people::{Link, Need, Stat, Why};
 use shared::{
     BiomeTypeEnum, BuildingTypeEnum, EquipmentSlotEnum, ItemTypeEnum, OrganizationType,
     ProfessionEnum,
@@ -71,7 +72,9 @@ texts! {
     PeopleHere => "Gens sur la case",
     BuildHere => "Bâtir ici",
     Build => "Bâtir",
+    UsedUp => "vide",
     Launch => "Lancer",
+    Choose => "Choisir",
     Make => "Fabriquer",
     FreeLine => "Ligne libre",
     NoLine => "Ce bâtiment ne fabrique rien.",
@@ -105,7 +108,6 @@ texts! {
     Energy => "Énergie",
     StressLevel => "Stress",
     Skills => "Compétences",
-    SkillsLater => "Le serveur n'envoie pas encore les compétences.",
     MoveTo => "Déplacer",
     Find => "Le trouver",
     WhereTo => "Touchez la case où aller",
@@ -197,11 +199,8 @@ texts! {
     Mind => "Esprit",
     Will => "Volonté",
     Presence => "Présence",
-    GiftsLater => "Le serveur n'envoie pas encore ces valeurs.",
     WhoLacksWhat => "Qui manque de quoi",
-    LacksLater => "Ici viendront les gens à qui il manque un toit, un habit ou un repas.",
     FamiliesLater => "Ici viendra l'arbre des familles : parents, maîtres et traits.",
-    TrainingLater => "Ici viendront la durée, le maître et les étapes de l'apprentissage.",
     CannotLearn => "On n'y vient pas depuis : {}.",
     Busy => "Cette personne est occupée.",
     Start => "Commencer",
@@ -219,7 +218,79 @@ texts! {
     ToHeal => "Se soigner",
     ToEnjoy => "Se distraire",
     ToPray => "Prier",
-    NeedsLater => "Le serveur n'envoie pas encore les besoins des gens.",
+    NeedsOfADomain => "Fondez un domaine pour voir ce qu'il consomme.",
+    ToLiveWell => "Pour bien vivre",
+    PartsOfFood => "{} parts",
+    Drinks => "{} boissons",
+    Garments => "{} habits",
+    Logs => "{} bûches",
+    PeopleAndBeds => "{} gens, {} lits",
+    NobodyLacks => "Personne ne manque de rien d'essentiel.",
+    BuildAHome => "Bâtir une maison",
+    Tiredness => "Fatigue",
+    // Why a number is what it is
+    GoesTo => "Le bonheur va vers {}",
+    DayAtWork => "Un jour de travail change le stress de :",
+    DayAtRest => "Un jour de repos change le stress de :",
+    OfACraftsman => "100 % : un artisan de niveau 7, reposé",
+    QualityComesFrom => "La qualité vient de :",
+    NothingWeighs => "Rien ne pèse dessus.",
+    EmptyBelly => "Ventre vide",
+    HopeOfSettlers => "Espoir du colon",
+    ToolsWeigh => "Outil",
+    Teaches => "Forme quelqu'un",
+    WorkItself => "Travail",
+    RestItself => "Repos",
+    PlacesNearby => "Taverne, temple ou bains",
+    WrathNearby => "Quelqu'un en colère sur la case",
+    // How someone is
+    YearsOld => "{} ans",
+    AtHisBest => "Peut atteindre le niveau {}",
+    MakesPossible => "Permet de faire",
+    AsksForLevel => "Demande le niveau {}",
+    Strongest => "Les plus forts chez vous",
+    SimpleGestures => "Gestes de base",
+    Experience => "Expérience de la vie",
+    WorkSpeed => "Vitesse au travail",
+    Traits => "Caractère",
+    LifeStory => "Journal de vie",
+    Rested => "En forme",
+    SoonTired => "Se fatigue",
+    MustRest => "Doit se reposer",
+    Calm => "Serein",
+    Tense => "Tendu : travaille moins vite",
+    WornOut => "À bout : peut refuser un ordre",
+    InCrisis => "En crise : peut craquer",
+    Happy => "Content",
+    SoSo => "Mécontent",
+    Miserable => "Malheureux : songe à partir",
+    Today => "aujourd'hui",
+    Arrived => "Arrivée au domaine",
+    TookUp => "Prend le métier : {}",
+    Masterpiece => "Premier objet d'exception : {}",
+    Broke => "A craqué : {}",
+    Healed => "Guérison : {}",
+    TiredOnes => "Fatigués",
+    StressedOnes => "Stressés",
+    // Before an order
+    WhoDoesIt => "Qui s'en charge",
+    Together => "Ensemble : {}",
+    LaunchFor => "Lancer, {}",
+    TooLow => "niveau {}, il faut {}",
+    MayRefuse => "Peut refuser si on ne le laisse pas souffler : {} %",
+    RestsFirst => "Fatigué : se reposera d'abord",
+    NotYetKnown => "Le serveur calcule…",
+    // Training
+    WithMaster => "Avec {}",
+    MasterPresence => "Présence {}. Le maître produit moins pendant ce temps.",
+    ByPractice => "Par la pratique",
+    FromGestures => "Seul, à partir des gestes de base.",
+    Apprentice => "Apprenti",
+    Companion => "Compagnon",
+    MasterOf => "Maître",
+    OutOfReach => "hors d'atteinte",
+    AMasterIsThere => "Quelqu'un ici peut l'enseigner",
+    StartFor => "Commencer, {}",
     // Domain
     Summary => "Résumé",
     Money => "Finances",
@@ -462,6 +533,88 @@ impl Key {
 impl From<Key> for String {
     fn from(key: Key) -> Self {
         key.fr().to_owned()
+    }
+}
+
+pub fn why(why: Why) -> Key {
+    match why {
+        // Named by the server.
+        Why::Need(_) | Why::Trait(_) => Key::Unknown,
+        Why::EmptyBelly => Key::EmptyBelly,
+        Why::Settler => Key::HopeOfSettlers,
+        Why::Level => Key::Level,
+        Why::Tool => Key::ToolsWeigh,
+        Why::Material => Key::Materials,
+        Why::Teaching => Key::Teaches,
+        Why::Mood => Key::Happiness,
+        Why::Stress => Key::StressLevel,
+        Why::Fatigue => Key::Tiredness,
+        Why::Work => Key::WorkItself,
+        Why::Rest => Key::RestItself,
+        Why::Will => Key::Will,
+        Why::Places => Key::PlacesNearby,
+        Why::WrathNearby => Key::WrathNearby,
+    }
+}
+
+pub fn link(link: Link) -> &'static str {
+    match link {
+        Link::Strong => "fort",
+        Link::Medium => "modéré",
+        Link::Weak => "faible",
+    }
+}
+
+pub fn need_icon(need: Need) -> &'static str {
+    match need {
+        Need::Food => "assiette",
+        Need::Drink => "biere",
+        Need::Clothing => "etoffe",
+        Need::Housing => "maison",
+        Need::Warmth => "flamme",
+        Need::Care => "sante",
+        Need::Leisure => "masque",
+        Need::Faith => "priere",
+    }
+}
+
+pub fn need(need: Need) -> Key {
+    match need {
+        Need::Food => Key::ToEat,
+        Need::Drink => Key::ToDrink,
+        Need::Clothing => Key::ToDress,
+        Need::Housing => Key::ToHouse,
+        Need::Warmth => Key::ToWarm,
+        Need::Care => Key::ToHeal,
+        Need::Leisure => Key::ToEnjoy,
+        Need::Faith => Key::ToPray,
+    }
+}
+
+/// Icon and name.
+pub fn stat(stat: Stat) -> (&'static str, Key) {
+    match stat {
+        Stat::Vigor => ("marteau", Key::Vigour),
+        Stat::Dexterity => ("main", Key::Skill),
+        Stat::Perception => ("oeil", Key::Perception),
+        Stat::Mind => ("ecole", Key::Mind),
+        Stat::Will => ("bouclier", Key::Will),
+        Stat::Presence => ("pers", Key::Presence),
+    }
+}
+
+/// With a comma, and without a useless zero: "0,7", "12".
+pub fn decimal(n: f64) -> String {
+    let words = format!("{n:.1}");
+    words.strip_suffix(".0").unwrap_or(&words).replace('.', ",")
+}
+
+/// "+4", "−12" or "0".
+pub fn signed(n: i32) -> String {
+    match n {
+        0 => "0".into(),
+        n if n > 0 => format!("+{n}"),
+        n => format!("−{}", -n),
     }
 }
 

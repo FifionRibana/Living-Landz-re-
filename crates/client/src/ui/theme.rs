@@ -17,6 +17,8 @@ pub const TEXT: Color = rgb(0xf7efde);
 pub const MUTED: Color = rgb(0xcfcdbd);
 pub const ACCENT: Color = rgb(0xf2c14e);
 pub const ON_ACCENT: Color = rgb(0x2a1d00);
+/// The ground of a number that asks for something.
+pub const WARN: Color = rgb(0xffdf80);
 pub const GOOD: Color = rgb(0xa5e0b0);
 pub const BAD: Color = rgb(0xffb98a);
 pub const ACTIVE: Color = rgb(0xf3ead6);

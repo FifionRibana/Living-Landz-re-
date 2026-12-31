@@ -23,6 +23,7 @@ const TABS: [(&str, Key); 4] = [
 ];
 /// The tab where streets are drawn.
 pub const STREETS: usize = 0;
+pub const HOMES_TAB: usize = 1;
 
 #[derive(PartialEq)]
 pub struct Works {
