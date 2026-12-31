@@ -7,6 +7,7 @@ use bevy::sprite_render::{AlphaMode2d, Material2d};
 use shared::constants::{CHUNK_SIZE, SHORE_REACH};
 
 use crate::rendering::river::ART_METRES_PER_UNIT;
+use crate::rendering::terrain::fields::{FieldMap, FieldParams};
 
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
 pub struct TerrainMaterial {
@@ -66,6 +67,20 @@ pub struct TerrainMaterial {
     /// `metres_per_cell == 0.0` selects the legacy (Azgaar) shader slope path.
     #[uniform(24)]
     pub metric_params: MetricParams,
+
+    /// The cells of the fields, two texels for each: see `fields.wgsl`.
+    #[texture(25, sample_type = "float", filterable = false)]
+    pub fields: Option<Handle<Image>>,
+
+    #[uniform(26)]
+    pub field_params: FieldParams,
+}
+
+impl TerrainMaterial {
+    pub fn show_fields(&mut self, map: Option<&FieldMap>, images: &mut Assets<Image>) {
+        self.field_params = map.map(|map| map.params).unwrap_or_default();
+        self.fields = map.map(|map| images.add(map.image()));
+    }
 }
 
 #[derive(Clone, Copy, Default, ShaderType)]
@@ -212,6 +227,8 @@ impl Default for TerrainMaterial {
             heightmap_params: HeightmapParams::default(),
             debug_params: DebugParams::default(),
             metric_params: MetricParams::default(),
+            fields: None,
+            field_params: FieldParams::default(),
         }
     }
 }

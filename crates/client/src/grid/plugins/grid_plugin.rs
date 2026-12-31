@@ -24,7 +24,6 @@ impl Plugin for GridPlugin {
                     systems::cleanup_completed_indicators,
                     systems::update_road_preview,
                     systems::draw_road_preview,
-                    systems::draw_fields,
                     systems::draw_brush,
                     systems::draw_unit_indicators,
                 )

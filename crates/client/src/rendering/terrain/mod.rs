@@ -1,5 +1,6 @@
 pub mod components;
 pub mod debug;
+pub mod fields;
 pub mod materials;
 mod plugin;
 pub mod systems;

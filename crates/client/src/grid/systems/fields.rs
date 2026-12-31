@@ -1,4 +1,5 @@
-//! The fields as coloured cells, until the ground itself is drawn as they are.
+//! The cells of the gesture that paints fields, coloured. The fields themselves are drawn by the
+//! shader of the ground.
 
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
@@ -9,16 +10,10 @@ use shared::farming::{Plant, Reach};
 use shared::grid::{GridCell, GridConfig};
 
 use crate::grid::resources::{Verdict, Verdicts};
-use crate::state::resources::{GameDataCache, WorldCache};
 use crate::states::AppState;
 
-/// Over the ground and the rivers, under everything that stands on it.
-const FIELDS_Z: f32 = -400.0;
-/// Over all of it, under the outline of the chosen cells.
+/// Over everything that stands on the ground, under the outline of the chosen cells.
 const BRUSH_Z: f32 = 0.15;
-
-#[derive(Component)]
-pub struct FieldLayer;
 
 #[derive(Component)]
 pub struct BrushLayer;
@@ -41,27 +36,6 @@ pub fn verdict_color(verdict: Verdict) -> Color {
     }
 }
 
-pub fn draw_fields(
-    mut commands: Commands,
-    mut world: ResMut<WorldCache>,
-    game: Res<GameDataCache>,
-    grid: Res<GridConfig>,
-    old: Query<Entity, With<FieldLayer>>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<ColorMaterial>>,
-) {
-    if !world.fields_changed() {
-        return;
-    }
-    world.fields_are_drawn();
-    let cells = world.fields().map(|field| {
-        let plant = field.crop.and_then(|id| game.farming.plant(id));
-        (field.cell, plant.map_or(Color::srgb_u8(0x7f, 0x63, 0x50), plant_color).with_alpha(0.6))
-    });
-    let layer = Layer::new(&grid, cells.collect(), FIELDS_Z);
-    replace(&mut commands, &old, layer, FieldLayer, &mut meshes, &mut materials);
-}
-
 pub fn draw_brush(
     mut commands: Commands,
     verdicts: Res<Verdicts>,
@@ -74,25 +48,13 @@ pub fn draw_brush(
         return;
     }
     let cells = verdicts.0.iter().map(|&(cell, verdict)| (cell, verdict_color(verdict).with_alpha(0.55)));
-    let layer = Layer::new(&grid, cells.collect(), BRUSH_Z);
-    replace(&mut commands, &old, layer, BrushLayer, &mut meshes, &mut materials);
-}
-
-fn replace(
-    commands: &mut Commands,
-    old: &Query<Entity, impl bevy::ecs::query::QueryFilter>,
-    layer: Option<Layer>,
-    mark: impl Component,
-    meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<ColorMaterial>,
-) {
-    for entity in old {
+    for entity in &old {
         commands.entity(entity).despawn();
     }
-    if let Some(Layer { mesh, at }) = layer {
+    if let Some(Layer { mesh, at }) = Layer::new(&grid, cells.collect()) {
         let material = ColorMaterial { alpha_mode: AlphaMode2d::Blend, ..default() };
         commands.spawn((
-            mark,
+            BrushLayer,
             Mesh2d(meshes.add(mesh)),
             MeshMaterial2d(materials.add(material)),
             Transform::from_translation(at),
@@ -108,7 +70,7 @@ struct Layer {
 
 impl Layer {
     /// Hexagons in one mesh, around the first of them: far from the origin, positions are coarse.
-    fn new(grid: &GridConfig, cells: Vec<(GridCell, Color)>, z: f32) -> Option<Self> {
+    fn new(grid: &GridConfig, cells: Vec<(GridCell, Color)>) -> Option<Self> {
         let center = |cell: &GridCell| grid.layout.hex_to_world_pos(cell.to_hex());
         let origin = center(&cells.first()?.0);
         let middle = grid.layout.hex_to_world_pos(Hex::ZERO);
@@ -125,6 +87,6 @@ impl Layer {
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
             .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
             .with_inserted_indices(Indices::U32(indices));
-        Some(Self { mesh, at: origin.extend(z) })
+        Some(Self { mesh, at: origin.extend(BRUSH_Z) })
     }
 }

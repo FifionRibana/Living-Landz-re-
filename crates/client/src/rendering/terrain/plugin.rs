@@ -9,6 +9,7 @@ use crate::rendering::terrain::materials::TerrainMaterial;
 use crate::states::AppState;
 
 use super::debug;
+use super::fields;
 use super::ymir_cliffs;
 use super::ymir_rivers;
 pub use super::systems;
@@ -48,6 +49,8 @@ impl Plugin for TerrainPlugin {
                 )
                     .run_if(in_state(AppState::InGame)),
             );
+
+        app.add_systems(Update, fields::paint_fields.after(systems::spawn_terrain).run_if(in_state(AppState::InGame)));
 
         // Separate registration: the tuple above is at Bevy's 20-system limit.
         app.add_systems(
