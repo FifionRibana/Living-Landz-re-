@@ -148,9 +148,13 @@ impl ActionProcessor {
         Ok(changed)
     }
 
+    pub(crate) fn climate_of(&self, field: &Field) -> Climate {
+        Climate::now(self.world.chunk_mean(&field.chunk), self.dev_config.speed_factor() as f64)
+    }
+
     /// Lets the time gone by since a field was last computed act on it.
-    fn bring_up_to_date(&self, field: &mut Field) {
-        let climate = Climate::now(self.world.chunk_mean(&field.chunk), self.dev_config.speed_factor() as f64);
+    pub(crate) fn bring_up_to_date(&self, field: &mut Field) {
+        let climate = self.climate_of(field);
         let plant = field.crop.and_then(|id| self.game_state.farming.plant(id));
         let now = now();
         field.pass(plant, &climate, ((now - field.computed_at) / 86_400.0).max(0.0));
@@ -231,7 +235,7 @@ fn now() -> f64 {
 }
 
 /// Whether some of these cells are the land of someone else, or worked by their farms.
-async fn of_another(db: &mut PgConnection, lord: u64, cells: &[GridCell]) -> Result<bool, sqlx::Error> {
+pub(crate) async fn of_another(db: &mut PgConnection, lord: u64, cells: &[GridCell]) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(
         "WITH painted AS (SELECT * FROM unnest($1::int[], $2::int[]) AS c (q, r)),
               held AS (SELECT q, r FROM painted
@@ -251,7 +255,7 @@ async fn of_another(db: &mut PgConnection, lord: u64, cells: &[GridCell]) -> Res
 }
 
 /// The finished farms that belong to no other lord.
-async fn farms(db: &mut PgConnection, lord: u64) -> Result<Vec<(u64, GridCell)>, sqlx::Error> {
+pub(crate) async fn farms(db: &mut PgConnection, lord: u64) -> Result<Vec<(u64, GridCell)>, sqlx::Error> {
     let farms: Vec<(i64, i32, i32)> = sqlx::query_as(
         "SELECT b.id, b.cell_q, b.cell_r FROM buildings.buildings_base b
          WHERE b.building_type_id = $1 AND b.is_built AND NOT EXISTS (

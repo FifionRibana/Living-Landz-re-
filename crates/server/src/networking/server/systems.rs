@@ -20,7 +20,7 @@ use shared::protocol::{
         OrganizationAtCellMsg, PlayerOrganizationDataMsg, PopulationChangedMsg,
         RequestInventoryMsg,
         RequestOrganizationAtCellMsg,
-        RoadChunkSdfUpdateMsg, BuildingUpdateMsg, StreetsUpdateMsg, FieldsUpdateMsg, PaintFieldsMsg,
+        RoadChunkSdfUpdateMsg, BuildingUpdateMsg, StreetsUpdateMsg, FieldsUpdateMsg, PaintFieldsMsg, SetRotationMsg, TendFieldsMsg,
         TerritoryBorderCellsMsg, TerritoryBorderSdfUpdateMsg,
         TerritoryContourUpdateMsg, UnitPositionUpdatedMsg, UnitProfessionChangedMsg,
         UnitSlotUpdatedMsg, UnitWorkStatusUpdateMsg,
@@ -117,6 +117,7 @@ impl Plugin for NetworkGamePlugin {
                     receive_equip_item_messages,
                     receive_set_upkeep_messages,
                     receive_paint_fields_messages,
+                    receive_farm_messages,
                 ),
             );
     }
@@ -259,6 +260,7 @@ pub fn poll_bridge_events(
                 completion_time,
                 action_name,
                 unit_ids,
+                field,
             } => {
                 let Some(srv) = srv else {
                     continue;
@@ -274,6 +276,7 @@ pub fn poll_bridge_events(
                     completion_time,
                     action_name,
                     unit_ids,
+                    field,
                 };
                 if let Err(e) = msg_sender.send::<_, ReliableGameChannel>(&msg, srv, &target) {
                     tracing::error!(
@@ -1294,6 +1297,26 @@ fn receive_equip_item_messages(
         let player_id = remote_id.0.to_bits();
         for asked in receiver.receive() {
             bridge.send_action(super::bridge::ActionRequest::EquipItem { player_id, asked });
+        }
+    }
+}
+
+fn receive_farm_messages(
+    mut tending: Query<(&mut MessageReceiver<TendFieldsMsg>, &RemoteId)>,
+    mut rotations: Query<(&mut MessageReceiver<SetRotationMsg>, &RemoteId)>,
+    bridge: Res<NetworkBridge>,
+) {
+    use super::bridge::ActionRequest;
+    for (mut receiver, remote_id) in tending.iter_mut() {
+        let player_id = remote_id.0.to_bits();
+        for asked in receiver.receive() {
+            bridge.send_action(ActionRequest::TendFields { player_id, asked });
+        }
+    }
+    for (mut receiver, remote_id) in rotations.iter_mut() {
+        let player_id = remote_id.0.to_bits();
+        for asked in receiver.receive() {
+            bridge.send_action(ActionRequest::SetRotation { player_id, asked });
         }
     }
 }

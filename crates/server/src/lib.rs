@@ -7,6 +7,7 @@ pub mod database;
 pub mod dev;
 pub mod exploration;
 pub mod farming;
+pub mod tending;
 pub mod game_data;
 pub mod http;
 pub mod networking;

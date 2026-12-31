@@ -37,7 +37,7 @@ use shared::protocol::messages::{
     LoginSuccessMsg, LordCreateErrorMsg, LordCreatedMsg, LordDataMsg, MoveUnitToSlotMsg,
     OrganizationAtCellMsg, OrganizationLiquidatedMsg, PlayerOrganizationDataMsg,
     PopulationChangedMsg, RequestInventoryMsg, RequestOrganizationAtCellMsg,
-    RoadChunkSdfUpdateMsg, BuildingUpdateMsg, StreetsUpdateMsg, FieldsUpdateMsg, PaintFieldsMsg, TerrainChunkDataMsg, TerritoryBorderSdfUpdateMsg,
+    RoadChunkSdfUpdateMsg, BuildingUpdateMsg, StreetsUpdateMsg, FieldsUpdateMsg, PaintFieldsMsg, SetRotationMsg, TendFieldsMsg, TerrainChunkDataMsg, TerritoryBorderSdfUpdateMsg,
     TerritoryContourUpdateMsg, UnitPositionUpdatedMsg, UnitProfessionChangedMsg,
     UnitSlotUpdatedMsg, UnitWorkStatusUpdateMsg,
 };
@@ -145,6 +145,12 @@ pub struct SendEquipItem(pub EquipItemMsg);
 pub struct SendPaintFields(pub PaintFieldsMsg);
 
 #[derive(Message, Clone)]
+pub struct SendTendFields(pub TendFieldsMsg);
+
+#[derive(Message, Clone)]
+pub struct SendSetRotation(pub SetRotationMsg);
+
+#[derive(Message, Clone)]
 pub struct SendSetUpkeep(pub shared::UpkeepRule);
 
 #[derive(Message, Clone)]
@@ -238,6 +244,8 @@ impl Plugin for GameClientPlugin {
             .add_message::<SendEquipItem>()
             .add_message::<SendSetUpkeep>()
             .add_message::<SendPaintFields>()
+            .add_message::<SendTendFields>()
+            .add_message::<SendSetRotation>()
             .add_message::<SendMoveUnitToSlot>()
             .add_message::<SendAssignUnitToSlot>()
             .add_message::<SendDebugCreateOrganization>()
@@ -269,7 +277,7 @@ impl Plugin for GameClientPlugin {
                     send_debug_delete_organization,
                     send_debug_spawn_unit,
                     send_destroy_building,
-                    (send_liquidate_organization, send_debug_time, send_stop_work, send_equip_item, send_set_upkeep, send_paint_fields),
+                    (send_liquidate_organization, send_debug_time, send_stop_work, send_equip_item, send_set_upkeep, send_paint_fields, send_farm_orders),
                     receive_lord_created,
                     receive_lord_create_error,
                 ),
@@ -495,6 +503,7 @@ fn receive_action_status(
                     completion_time: msg.completion_time,
                     action_name: msg.action_name.clone(),
                     unit_ids: msg.unit_ids.clone(),
+                    field: msg.field,
                 });
 
                 // A work repeats by itself: only its end is worth a word, and the server says why.
@@ -1858,6 +1867,24 @@ fn send_equip_item(
     for event in events.read() {
         if let Some(mut sender) = senders.iter_mut().next() {
             sender.send::<ReliableGameChannel>(event.0);
+        }
+    }
+}
+
+fn send_farm_orders(
+    mut tending: MessageReader<SendTendFields>,
+    mut rotations: MessageReader<SendSetRotation>,
+    mut tend: Query<&mut MessageSender<TendFieldsMsg>>,
+    mut rotate: Query<&mut MessageSender<SetRotationMsg>>,
+) {
+    for event in tending.read() {
+        if let Some(mut sender) = tend.iter_mut().next() {
+            sender.send::<ReliableGameChannel>(event.0.clone());
+        }
+    }
+    for event in rotations.read() {
+        if let Some(mut sender) = rotate.iter_mut().next() {
+            sender.send::<ReliableGameChannel>(event.0.clone());
         }
     }
 }

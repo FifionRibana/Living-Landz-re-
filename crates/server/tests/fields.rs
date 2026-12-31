@@ -3,8 +3,12 @@
 mod common;
 
 use common::on_new_database;
-use server::database::tables::{BuildingsTable, hold_field, load_fields, save_field};
+use server::database::tables::{
+    BuildingsTable, Goods, Place, fields_at_work, fields_of, fields_to_see, hold_field, inventory, load_fields,
+    save_field, stock, stores, take, transfer,
+};
 use shared::farming::{Climate, Field, FieldState, ORDINARY_WATER, Plant};
+use shared::goods::Pile;
 use shared::grid::GridCell;
 use shared::{BuildingBaseData, BuildingData, BuildingTypeEnum, GameState, TerrainChunkId};
 
@@ -36,6 +40,30 @@ fn field(q: i32, crop: Option<i16>) -> Field {
         age_days: 0.0,
         rotation: vec![1, 0],
         computed_at: 1_800_000_000.5,
+    }
+}
+
+/// The types and the categories of the buildings come from game-seed.
+const NO_TYPES: &str = "
+    ALTER TABLE buildings.buildings_base DROP CONSTRAINT IF EXISTS buildings_base_category_id_fkey,
+        DROP CONSTRAINT IF EXISTS buildings_base_building_type_id_fkey;";
+
+fn farm(cell: GridCell) -> BuildingData {
+    BuildingData {
+        base_data: BuildingBaseData {
+            id: 12,
+            category: BuildingTypeEnum::Ferme.category(),
+            building_type_id: BuildingTypeEnum::Ferme.to_id(),
+            chunk: TerrainChunkId { x: 3, y: -1 },
+            cell,
+            place: None,
+            tiers: [None; 3],
+            worked: false,
+            created_at: 0,
+            quality: 50.0,
+            condition: 100.0,
+            lost: 0,
+        },
     }
 }
 
@@ -77,28 +105,11 @@ async fn a_field_is_read_as_it_was_written_and_grows() {
 async fn a_cell_carries_a_field_or_a_building() {
     on_new_database("land", TYPES, |pool| async move {
         sqlx::raw_sql(CROPS).execute(&pool).await.unwrap();
-        // The types and the categories come from game-seed.
-        sqlx::raw_sql("ALTER TABLE buildings.buildings_base DROP CONSTRAINT IF EXISTS buildings_base_category_id_fkey,
-            DROP CONSTRAINT IF EXISTS buildings_base_building_type_id_fkey").execute(&pool).await.unwrap();
+        sqlx::raw_sql(NO_TYPES).execute(&pool).await.unwrap();
         let mut db = pool.acquire().await.unwrap();
         let mut wheat = field(4, Some(1));
         save_field(&mut db, &wheat).await.unwrap();
-        let farm = BuildingData {
-            base_data: BuildingBaseData {
-                id: 12,
-                category: BuildingTypeEnum::Ferme.category(),
-                building_type_id: BuildingTypeEnum::Ferme.to_id(),
-                chunk: wheat.chunk,
-                cell: wheat.cell,
-                place: None,
-                tiers: [None; 3],
-                worked: false,
-                created_at: 0,
-                quality: 50.0,
-                condition: 100.0,
-                lost: 0,
-            },
-        };
+        let farm = farm(wheat.cell);
         let refused = BuildingsTable::insert(&mut db, &farm, true).await.unwrap_err();
         assert!(refused.contains("champ"), "{refused}");
         // Given back to the grass, it keeps its soil and lets anything be built.
@@ -106,6 +117,60 @@ async fn a_cell_carries_a_field_or_a_building() {
         save_field(&mut db, &wheat).await.unwrap();
         BuildingsTable::insert(&mut db, &farm, true).await.unwrap();
         assert_eq!(hold_field(&mut db, wheat.cell).await.unwrap().unwrap().fertility, 70.1);
+    })
+    .await;
+}
+
+/// A domain of one cell, where the farm stands, led by someone.
+const DOMAIN: &str = "
+    INSERT INTO units.professions (id, name) VALUES (0, 'Unknown') ON CONFLICT DO NOTHING;
+    INSERT INTO units.units
+        (id, first_name, last_name, current_cell_q, current_cell_r, current_chunk_x, current_chunk_y, born_at)
+    VALUES (7, 'Aude', 'A', 0, 0, 0, 0, now());
+    INSERT INTO organizations.organization_types (id, name, category, requires_territory)
+    VALUES (1, 'Hamlet', 'Territorial', false);
+    INSERT INTO organizations.organizations (id, name, organization_type_id, leader_unit_id) VALUES (3, 'A', 1, 7);
+    INSERT INTO organizations.territory_cells (organization_id, cell_q, cell_r) VALUES (3, 0, -2);";
+
+#[tokio::test]
+async fn a_harvest_waits_at_its_farm_and_the_lord_uses_it() {
+    on_new_database("farm_goods", TYPES, |pool| async move {
+        for script in [CROPS, NO_TYPES, DOMAIN] {
+            sqlx::raw_sql(script).execute(&pool).await.unwrap();
+        }
+        let mut db = pool.acquire().await.unwrap();
+        let home = GridCell { q: 0, r: -2 };
+        BuildingsTable::insert(&mut db, &farm(home), true).await.unwrap();
+        let (lord, barn) = (Place::Person(7), Place::Building(12));
+        let places = stores(&mut db, 7).await.unwrap();
+        assert_eq!(places, [lord, barn]);
+        for (place, quantity, quality) in [(lord, 10, 80.0), (barn, 100, 40.0)] {
+            let goods = Goods::New { item: 4, pile: Pile::fresh(quantity, quality), made: None };
+            transfer(&mut db, goods, Some(place)).await.unwrap();
+        }
+        let stored: Vec<_> = inventory(&mut db, 7).await.unwrap().iter().map(|pile| pile.stored).collect();
+        assert_eq!(stored, [None, Some(home)]);
+        // The lord's first, then the farm's; all of it, or nothing.
+        assert_eq!(take(&mut db, &places, 4, 111, 0.0).await.unwrap(), None);
+        assert_eq!(take(&mut db, &places, 4, 20, 0.0).await.unwrap(), Some(60.0));
+        assert_eq!(stock(&mut db, &[lord], 0.0).await.unwrap().get(&4), None);
+        assert_eq!(stock(&mut db, &[barn], 0.0).await.unwrap()[&4], 90);
+        // The farm goes, its wheat stays theirs, and its fields look for another one.
+        let field = Field { farm: Some(12), ..field(0, Some(1)) };
+        let field = Field { cell: GridCell { q: 0, r: -3 }, ..field };
+        save_field(&mut db, &field).await.unwrap();
+        assert_eq!(fields_of(&mut db, home).await.unwrap(), [field.clone()]);
+        assert!(fields_to_see(&mut db, 3).await.unwrap().is_empty());
+        let resting = Field { crop: None, ..field.clone() };
+        save_field(&mut db, &resting).await.unwrap();
+        assert_eq!(fields_to_see(&mut db, 3).await.unwrap(), [field.cell]);
+        assert!(fields_at_work(&mut db, &[]).await.unwrap().is_empty());
+        drop(db);
+        BuildingsTable::new(pool.clone()).delete_building(12).await.unwrap();
+        let mut db = pool.acquire().await.unwrap();
+        assert_eq!(stores(&mut db, 7).await.unwrap(), [lord]);
+        assert_eq!(stock(&mut db, &[lord], 0.0).await.unwrap()[&4], 90);
+        assert_eq!(hold_field(&mut db, field.cell).await.unwrap().unwrap().farm, None);
     })
     .await;
 }

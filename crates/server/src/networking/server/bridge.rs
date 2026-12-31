@@ -5,7 +5,7 @@ use shared::{
     TerrainChunkId,
 };
 use shared::protocol::InventoryItemData;
-use shared::protocol::messages::{EquipItemMsg, PaintFieldsMsg};
+use shared::protocol::messages::{EquipItemMsg, PaintFieldsMsg, SetRotationMsg, TendFieldsMsg};
 use shared::protocol::people::{ForecastMsg, PeopleMsg, RequestForecastMsg};
 
 // ─── tokio → Bevy events (existing + new) ───────────────────────────
@@ -37,6 +37,7 @@ pub enum BridgeEvent {
         completion_time: u64,
         action_name: Option<String>,
         unit_ids: Vec<u64>,
+        field: Option<GridCell>,
     },
     /// Send an ActionErrorMsg to a specific player via lightyear.
     SendActionError { player_id: u64, reason: String },
@@ -346,6 +347,14 @@ pub enum ActionRequest {
     },
     DebugSpeed {
         factor: u64,
+    },
+    TendFields {
+        player_id: u64,
+        asked: TendFieldsMsg,
+    },
+    SetRotation {
+        player_id: u64,
+        asked: SetRotationMsg,
     },
     PaintFields {
         player_id: u64,

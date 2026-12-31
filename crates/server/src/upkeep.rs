@@ -173,7 +173,7 @@ impl ActionProcessor {
     ) -> Result<bool, String> {
         let skill = match order {
             Order::Craft { recipe, .. } => self.recipe(recipe)?.required_skill_id,
-            Order::Harvest(_) => None,
+            Order::Harvest(_) | Order::Tend => None,
             // A pupil is no craftsman yet.
             Order::Train(_) => return Ok(false),
         };
@@ -198,6 +198,20 @@ impl ActionProcessor {
             .filter(|(_, trade)| trade.main.is_some_and(|main| crafts.contains(&main)))
             .map(|(&id, _)| id)
             .collect();
+        for (id, post) in self.idle(domain, player_id, &trades).await? {
+            self.feel(&[id]).await?;
+            self.repair_something(post, &[id], None, None).await?;
+        }
+        Ok(())
+    }
+
+    /// The people of a domain with one of these trades who have nothing to do, and where they are.
+    pub(crate) async fn idle(
+        &self,
+        domain: u64,
+        player_id: u64,
+        trades: &[i16],
+    ) -> Result<Vec<(u64, Post)>, String> {
         let idle: Vec<(i64, i32, i32, i32, i32)> = sqlx::query_as(
             "SELECT u.id, u.current_chunk_x, u.current_chunk_y, u.current_cell_q, u.current_cell_r
              FROM organizations.members m JOIN units.units u ON u.id = m.unit_id
@@ -205,7 +219,7 @@ impl ActionProcessor {
                AND u.current_cell_q IS NOT NULL AND u.profession_id = ANY($2) ORDER BY u.id",
         )
         .bind(domain as i64)
-        .bind(&trades)
+        .bind(trades)
         .fetch_all(&self.db_tables.pool)
         .await
         .map_err(failed)?;
@@ -214,16 +228,12 @@ impl ActionProcessor {
             let actions = self.active_actions.read().await;
             actions.values().flat_map(|a| a.unit_ids.iter().copied()).collect()
         };
-        for (id, x, y, q, r) in idle {
-            let id = id as u64;
-            if busy.contains(&id) {
-                continue;
-            }
-            self.feel(&[id]).await?;
+        let idle = idle.into_iter().filter(|one| !busy.contains(&(one.0 as u64)));
+        let at = |(id, x, y, q, r)| {
             let (chunk_id, cell) = (TerrainChunkId { x, y }, GridCell { q, r });
-            self.repair_something(Post { player_id, chunk_id, cell }, &[id], None, None).await?;
-        }
-        Ok(())
+            (id as u64, Post { player_id, chunk_id, cell })
+        };
+        Ok(idle.map(at).collect())
     }
 
     /// The skills that repair something.
@@ -515,7 +525,7 @@ impl ActionProcessor {
             && let Some(action_type) = ActionTypeEnum::from_id(kind)
         {
             self.db_tables.units.set_units_working_on(tied, id as u64).await?;
-            let info = ActionInfo { action_id: id as u64, action_type, forced, name: None, ..info.clone() };
+            let info = ActionInfo { action_id: id as u64, action_type, forced, name: None, field: None, ..info.clone() };
             return self.next_round(&info, post, tied, false).await;
         }
         if !self.repair_something(post, tied, None, None).await? {

@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
-use shared::EquipmentSlotEnum;
+use shared::{BuildingTypeEnum, EquipmentSlotEnum};
 use shared::goods::{Pile, mean, pick, wear};
 use shared::grid::GridCell;
 use shared::protocol::InventoryItemData;
@@ -101,6 +101,69 @@ pub async fn hold(db: &mut PgConnection, places: &[Place]) -> Result<(), sqlx::E
     .bind(names)
     .execute(db)
     .await?;
+    Ok(())
+}
+
+/// Where the goods of a lord are: on them, then in the farms of their domain, for a harvest stays
+/// at its farm. Whoever changes them holds the lord first, and is then alone at the farms too.
+pub async fn stores(db: &mut PgConnection, lord: u64) -> Result<Vec<Place>, sqlx::Error> {
+    let farms: Vec<i64> = sqlx::query_scalar(
+        "SELECT b.id FROM organizations.organizations o
+         JOIN organizations.territory_cells t ON t.organization_id = o.id
+         JOIN buildings.buildings_base b ON b.cell_q = t.cell_q AND b.cell_r = t.cell_r
+         WHERE o.leader_unit_id = $1 AND o.organization_type_id BETWEEN 1 AND 19
+           AND b.is_built AND b.building_type_id = $2 ORDER BY b.id",
+    )
+    .bind(lord as i64)
+    .bind(i32::from(BuildingTypeEnum::Ferme.to_id()))
+    .fetch_all(db)
+    .await?;
+    let farms = farms.into_iter().map(|id| Place::Building(id as u64));
+    Ok([Place::Person(lord)].into_iter().chain(farms).collect())
+}
+
+/// Use up so many of an item, from the first of these places that have some. Gives their mean
+/// quality, or nothing, and then nothing has changed, when there are not enough of them.
+pub async fn take(
+    db: &mut PgConnection,
+    stores: &[Place],
+    item: i32,
+    quantity: i32,
+    least: f64,
+) -> Result<Option<f64>, sqlx::Error> {
+    if stock(db, stores, least).await?.get(&item).copied().unwrap_or(0) < i64::from(quantity) {
+        return Ok(None);
+    }
+    let (mut left, mut taken) = (quantity, Vec::new());
+    for &from in stores {
+        let there = stock(db, &[from], least).await?.get(&item).copied().unwrap_or(0);
+        let quantity = there.min(i64::from(left)) as i32;
+        if quantity > 0
+            && let Some(quality) =
+                transfer(db, Goods::Some { from, item, quantity, least }, None).await?
+        {
+            left -= quantity;
+            taken.push((quantity, quality));
+        }
+    }
+    Ok(Some(mean(taken)))
+}
+
+/// A building goes: what was in it goes to the lord of the land, or stays on the ground.
+pub async fn clear_out(db: &mut PgConnection, building: u64) -> Result<(), sqlx::Error> {
+    let there: Option<(i32, i32, Option<i64>)> = sqlx::query_as(
+        "SELECT b.cell_q, b.cell_r, o.leader_unit_id FROM buildings.buildings_base b
+         LEFT JOIN organizations.territory_cells t ON t.cell_q = b.cell_q AND t.cell_r = b.cell_r
+         LEFT JOIN organizations.organizations o ON o.id = t.organization_id
+         WHERE b.id = $1",
+    )
+    .bind(building as i64)
+    .fetch_optional(&mut *db)
+    .await?;
+    let Some((q, r, lord)) = there else { return Ok(()) };
+    let to = lord.map_or(Place::Cell(GridCell { q, r }), |lord| Place::Person(lord as u64));
+    hold(db, &[to]).await?;
+    transfer(db, Goods::All { from: Place::Building(building) }, Some(to)).await?;
     Ok(())
 }
 
@@ -435,16 +498,22 @@ pub async fn remake(
     Ok(())
 }
 
-/// How many of each item are at a place, of this quality at least.
+/// The conditions of several places, at least one of them.
+fn at_one_of(places: &[Place]) -> String {
+    let each: Vec<String> = places.iter().map(|place| format!("({})", place.condition())).collect();
+    format!("({})", each.join(" OR "))
+}
+
+/// How many of each item are at these places, of this quality at least.
 pub async fn stock(
     db: &mut PgConnection,
-    place: Place,
+    places: &[Place],
     least: f64,
 ) -> Result<HashMap<i32, i64>, sqlx::Error> {
     let counts: Vec<(i32, i64)> = sqlx::query_as(&format!(
         "SELECT x.item_id, sum(x.quantity) FROM resources.item_instances x
          WHERE {} AND x.quality >= $1 GROUP BY 1",
-        place.condition(),
+        at_one_of(places),
     ))
     .bind(least)
     .fetch_all(db)
@@ -452,16 +521,16 @@ pub async fn stock(
     Ok(counts.into_iter().collect())
 }
 
-/// How many of each item at a place are less fresh than that.
+/// How many of each item at these places are less fresh than that.
 pub async fn stale(
     db: &mut PgConnection,
-    place: Place,
+    places: &[Place],
     below: f64,
 ) -> Result<HashMap<i32, i64>, sqlx::Error> {
     let counts: Vec<(i32, i64)> = sqlx::query_as(&format!(
         "SELECT x.item_id, sum(x.quantity) FROM resources.item_instances x
          WHERE {} AND x.freshness < $1 GROUP BY 1",
-        place.condition(),
+        at_one_of(places),
     ))
     .bind(below)
     .fetch_all(db)
@@ -469,8 +538,25 @@ pub async fn stale(
     Ok(counts.into_iter().collect())
 }
 
-/// The mean quality of what `transfer` would take, as far as there is some: nothing changes.
+/// The quality of what `take` would use, as far as there is some: nothing changes.
 pub async fn quality_ahead(
+    db: &mut PgConnection,
+    stores: &[Place],
+    item: i32,
+    quantity: i32,
+    least: f64,
+) -> Result<Vec<(i32, f64)>, sqlx::Error> {
+    let mut ahead: Vec<(i32, f64)> = Vec::new();
+    for from in stores {
+        let left = quantity - ahead.iter().map(|part| part.0).sum::<i32>();
+        if left > 0 {
+            ahead.extend(quality_at(db, *from, item, left, least).await?);
+        }
+    }
+    Ok(ahead)
+}
+
+async fn quality_at(
     db: &mut PgConnection,
     from: Place,
     item: i32,
@@ -512,24 +598,29 @@ struct Object {
     masterwork: bool,
     wearer: Option<i64>,
     slot: Option<i16>,
+    stored_q: Option<i32>,
+    stored_r: Option<i32>,
 }
 
-/// What someone has, pile by pile, for their player. What a lord lends is there too.
+/// What someone has, pile by pile, for their player. What a lord lends is there too, and what is
+/// in their farms.
 pub async fn inventory(
     db: &mut PgConnection,
     unit: u64,
 ) -> Result<Vec<InventoryItemData>, sqlx::Error> {
-    let rows: Vec<Object> = sqlx::query_as(
+    let places = stores(db, unit).await?;
+    let rows: Vec<Object> = sqlx::query_as(&format!(
         "SELECT x.id, x.item_id, x.quantity, x.quality, x.freshness,
                 i.weight_kg::float8 AS weight, x.condition, x.condition_max, x.maker_name,
                 x.made_of::text AS made_of, x.masterwork,
                 extract(epoch FROM x.computed_at)::bigint AS made_at, e.unit_id AS wearer,
-                e.equipment_slot_id AS slot
+                e.equipment_slot_id AS slot, b.cell_q AS stored_q, b.cell_r AS stored_r
          FROM resources.item_instances x JOIN resources.items i ON i.id = x.item_id
          LEFT JOIN units.unit_equipment e ON e.item_instance_id = x.id
-         WHERE x.owner_unit_id = $1 ORDER BY x.item_id, x.quality DESC, x.id",
-    )
-    .bind(unit as i64)
+         LEFT JOIN buildings.buildings_base b ON b.id = x.building_id
+         WHERE {} ORDER BY x.item_id, x.quality DESC, x.id",
+        at_one_of(&places),
+    ))
     .fetch_all(db)
     .await?;
     let read = |row: Object| InventoryItemData {
@@ -553,6 +644,7 @@ pub async fn inventory(
         masterwork: row.masterwork,
         worn: row.wearer.zip(row.slot.and_then(EquipmentSlotEnum::from_id))
             .map(|(id, slot)| (id as u64, slot)),
+        stored: row.stored_q.zip(row.stored_r).map(|(q, r)| GridCell { q, r }),
     };
     Ok(rows.into_iter().map(read).collect())
 }

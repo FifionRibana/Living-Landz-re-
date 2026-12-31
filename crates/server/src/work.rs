@@ -16,8 +16,8 @@ use shared::protocol::people::LifeEvent;
 pub use shared::protocol::people::WorkOrder as Order;
 use shared::{
     ActionBaseData, ActionData, ActionSpecificTypeEnum, ActionStatusEnum, ActionTypeEnum,
-    BuildingData, EquipmentSlotEnum,
-    CraftResourceAction, HarvestResourceAction, HarvestYield, Manner, ProfessionEnum, Recipe,
+    BuildingData, BuildingTypeEnum, EquipmentSlotEnum,
+    CraftResourceAction, FarmAction, HarvestResourceAction, HarvestYield, Manner, ProfessionEnum, Recipe,
     SpecificAction, TerrainChunkId, TrainUnitAction,
     trainable_professions,
 };
@@ -25,7 +25,7 @@ use shared::{
 use crate::action_processor::{ActionInfo, ActionProcessor};
 use crate::database::tables::{
     Goods, Made, Part, Place, Worker, equip, feel, hold, load_workers, practise, remember, stock,
-    tools, transfer, wear_out,
+    stores, take, tools, transfer, wear_out,
 };
 use crate::networking::server::bridge::BridgeEvent;
 use crate::units::PortraitGenerator;
@@ -216,6 +216,7 @@ impl ActionProcessor {
                 let yields = self.game_state.harvest_yields_for(resource.to_id());
                 yields.first()?.required_tool_item_id.or_else(|| self.named("tools"))
             }
+            Order::Tend => self.named("tools"),
             Order::Train(_) => None,
         }
     }
@@ -349,6 +350,10 @@ impl ActionProcessor {
             name: Some(plan.name.clone()),
             forced,
             unit_ids: unit_ids.to_vec(),
+            field: match &plan.action {
+                SpecificAction::Farm(task) => Some(task.cell),
+                _ => None,
+            },
         })
     }
 
@@ -416,7 +421,7 @@ impl ActionProcessor {
     }
 
     /// Check an order and count its time. The error is what the player reads.
-    async fn plan_work(
+    pub(crate) async fn plan_work(
         &self,
         post: Post,
         order: Order,
@@ -449,8 +454,8 @@ impl ActionProcessor {
             }
             // What these people leave behind makes room.
             let stays = |a: &ActionInfo| a.unit_ids.iter().any(|id| !unit_ids.contains(id));
-            // An apprentice stands beside the workshop's lines, and takes none. Nor does a repair,
-            // which must not keep the player from ordering something.
+            // An apprentice stands beside the workshop's lines, and takes none. Nor do those in the
+            // fields, nor a repair, which must not keep the player from ordering something.
             let on_a_line = |a: &ActionInfo| {
                 matches!(a.action_type, ActionTypeEnum::CraftResource | ActionTypeEnum::HarvestResource)
             };
@@ -460,7 +465,7 @@ impl ActionProcessor {
                 .filter(|a| a.unit_ids.is_empty() || stays(a))
                 .count();
             if let Some(lines) = lines
-                && !matches!(order, Order::Train(_))
+                && !matches!(order, Order::Train(_) | Order::Tend)
                 && taken >= lines
             {
                 return Err(format!(
@@ -478,6 +483,27 @@ impl ActionProcessor {
         let Post { player_id, chunk_id, cell } = post;
 
         match order {
+            Order::Tend => {
+                if building != Some(BuildingTypeEnum::Ferme) {
+                    return Err("Les champs se travaillent depuis une ferme".into());
+                }
+                let chore = self.next_chore(cell, unit_ids).await?;
+                let chore = chore.ok_or("Les champs de cette ferme n'ont besoin de rien pour l'instant")?;
+                let skill = self.farming_skill()?;
+                if let Some(kind) = tool {
+                    self.choose_tools(lord, kind, skill, &mut workers).await?;
+                }
+                Ok(Plan {
+                    name: chore.name,
+                    hours: chore.hours / speed_of(&workers, skill) / ease,
+                    action: SpecificAction::Farm(FarmAction { cell: chore.cell, task: chore.task }),
+                    action_type: ActionTypeEnum::Farm,
+                    specific_type: ActionSpecificTypeEnum::Farm,
+                    lesson: None,
+                    workers,
+                    lord,
+                })
+            }
             Order::Craft { recipe, quantity, pace, least } => {
                 let recipe = self.recipe(recipe)?;
                 if recipe.required_building_type_id.is_some_and(|needed| {
@@ -605,7 +631,8 @@ impl ActionProcessor {
             return Ok(());
         }
         let mut db = self.db_tables.pool.acquire().await.map_err(failed)?;
-        let stock = stock(&mut db, Place::Person(lord), least).await.map_err(failed)?;
+        let places = stores(&mut db, lord).await.map_err(failed)?;
+        let stock = stock(&mut db, &places, least).await.map_err(failed)?;
         let missing: Vec<String> = recipe
             .ingredients
             .iter()
@@ -644,6 +671,7 @@ impl ActionProcessor {
         let lords = Place::Person(lord);
         hold(&mut tx, &[lords]).await.map_err(failed)?;
         // Before the status changes: until now, they were at work.
+        let places = stores(&mut tx, lord).await.map_err(failed)?;
         let speed = self.dev_config.speed_factor();
         feel(&mut tx, &info.unit_ids, speed).await.map_err(failed)?;
         let hours: f64 = sqlx::query_scalar(
@@ -659,7 +687,12 @@ impl ActionProcessor {
         let kind = self.tool_for(order);
         let mut master = None;
         let mut masterpieces = Vec::new();
+        let mut field = None;
         let skill = match order {
+            Order::Tend => {
+                field = self.finish_chore(&mut tx, info, &places, &workers, standing.as_ref(), workshop).await?;
+                self.farming_skill()?
+            }
             Order::Craft { recipe, quantity, pace, least } => {
                 let recipe = self.recipe(recipe)?;
                 let skill = self.skill(recipe.required_skill_id)?;
@@ -670,8 +703,7 @@ impl ActionProcessor {
                     for ingredient in &recipe.ingredients {
                         let item = ingredient.item_id;
                         let needed = ingredient.quantity * quantity as i32;
-                        let goods = Goods::Some { from: lords, item, quantity: needed, least };
-                        let quality = transfer(&mut tx, goods, None)
+                        let quality = take(&mut tx, &places, item, needed, least)
                             .await
                             .map_err(failed)?
                             .ok_or_else(|| {
@@ -780,6 +812,7 @@ impl ActionProcessor {
         for (_, name, item, quality) in masterpieces {
             self.tell_masterpiece(info.player_id, &name, item, quality);
         }
+        self.show_fields(field.into_iter().collect());
         self.show_stock(info.player_id, lord).await;
         Ok(())
     }
@@ -803,6 +836,10 @@ impl ActionProcessor {
         };
         let next = match info.action_type {
             ActionTypeEnum::Repair => self.after_repair(info, post, &tied).await,
+            // Farmers wait for the fields to need them, and nobody has to know.
+            ActionTypeEnum::Farm if matches!(self.next_chore(post.cell, &tied).await, Ok(None)) => {
+                return self.free(info.player_id, &tied).await;
+            }
             _ => self.next_round(info, post, &tied, true).await,
         };
         if let Err(reason) = next {
@@ -860,6 +897,7 @@ impl ActionProcessor {
             ActionTypeEnum::HarvestResource => {
                 actions.load_harvest_data(id).await?.map(|(_, resource)| Order::Harvest(resource))
             }
+            ActionTypeEnum::Farm => Some(Order::Tend),
             _ => actions.load_train_unit_data(id).await?.map(|(_, trade)| Order::Train(trade)),
         };
         order.ok_or_else(|| "Cet ordre n'existe plus".into())
@@ -938,6 +976,7 @@ impl ActionProcessor {
                 if info.forced { format!("{name}, sans repos") } else { name.clone() }
             }),
             unit_ids: info.unit_ids.clone(),
+            field: info.field,
         });
     }
 

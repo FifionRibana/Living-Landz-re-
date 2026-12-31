@@ -13,7 +13,9 @@ pub struct TrackedAction {
     pub start_time: u64,
     pub completion_time: u64,
     pub action_name: Option<String>,
-    pub unit_ids: Vec<u64>, 
+    pub unit_ids: Vec<u64>,
+    /// The field they are on, for a farm's work.
+    pub field: Option<GridCell>,
 }
 
 impl TrackedAction {

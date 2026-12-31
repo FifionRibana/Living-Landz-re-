@@ -8,7 +8,7 @@ use shared::{BuildingTypeEnum, ItemDefinition};
 use sqlx::PgConnection;
 
 use crate::action_processor::ActionProcessor;
-use crate::database::tables::{Goods, Perishable, Place, spoil, transfer};
+use crate::database::tables::{Goods, Perishable, Place, hold, spoil, stores, transfer};
 
 const MANURE: &str = "manure";
 
@@ -76,7 +76,7 @@ impl ActionProcessor {
         Ok(Some(Keeping { buildings, mean, today: day_of_year(), speed }))
     }
 
-    /// Bring the freshness of what a lord has up to date. True when some of it has rotted. To be
+    /// Bring the freshness of what a lord has, in their farms too, up to date. True when some of it has rotted. To be
     /// called in a transaction.
     pub(crate) async fn keep_goods(
         &self,
@@ -84,7 +84,11 @@ impl ActionProcessor {
         lord: u64,
         keeping: &Keeping,
     ) -> Result<bool, sqlx::Error> {
-        let rotten = spoil(db, Place::Person(lord), |goods| keeping.left(goods)).await?;
+        hold(db, &[Place::Person(lord)]).await?;
+        let mut rotten = 0;
+        for place in stores(db, lord).await? {
+            rotten += spoil(db, place, |goods| keeping.left(goods)).await?;
+        }
         let made = manure(rotten, rand::random());
         let mut items = self.game_state.item_definitions.iter();
         if made > 0 && let Some(item) = items.find(|item| item.slug == MANURE) {

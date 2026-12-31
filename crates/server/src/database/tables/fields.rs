@@ -37,6 +37,49 @@ pub async fn load_fields(db: &mut PgConnection, chunk: TerrainChunkId) -> Result
     rows.into_iter().map(read).collect()
 }
 
+/// The fields of the farm on a cell.
+pub async fn fields_of(db: &mut PgConnection, farm: GridCell) -> Result<Vec<Field>, sqlx::Error> {
+    let fields = format!(
+        "SELECT {COLUMNS} FROM farming.fields WHERE farm_id = (
+             SELECT id FROM buildings.buildings_base WHERE cell_q = $1 AND cell_r = $2)
+         ORDER BY cell_q, cell_r"
+    );
+    let rows = sqlx::query(&fields).bind(farm.q).bind(farm.r).fetch_all(db).await?;
+    rows.into_iter().map(read).collect()
+}
+
+/// The fields where others than these people are at work.
+pub async fn fields_at_work(db: &mut PgConnection, people: &[u64]) -> Result<Vec<GridCell>, sqlx::Error> {
+    let cells: Vec<(i32, i32)> = sqlx::query_as(
+        "SELECT f.cell_q, f.cell_r FROM actions.farm_actions f
+         JOIN actions.scheduled_actions a ON a.id = f.action_id
+         WHERE a.status_id IN (1, 2) AND EXISTS (
+             SELECT FROM units.units u WHERE u.working_on_action_id = a.id AND u.id <> ALL ($1))",
+    )
+    .bind(people.iter().map(|&id| id as i64).collect::<Vec<_>>())
+    .fetch_all(db)
+    .await?;
+    Ok(cells.into_iter().map(|(q, r)| GridCell { q, r }).collect())
+}
+
+/// What a farm has to see to besides its works: the fields at rest of a domain, and those whose
+/// farm is gone.
+pub async fn fields_to_see(db: &mut PgConnection, domain: u64) -> Result<Vec<GridCell>, sqlx::Error> {
+    let cells: Vec<(i32, i32)> = sqlx::query_as(
+        "SELECT f.cell_q, f.cell_r FROM farming.fields f
+         LEFT JOIN buildings.buildings_base b ON b.id = f.farm_id
+         JOIN organizations.territory_cells t
+           ON (t.cell_q, t.cell_r) = (coalesce(b.cell_q, f.cell_q), coalesce(b.cell_r, f.cell_r))
+         WHERE t.organization_id = $1
+           AND ((f.crop_id IS NULL AND f.rotation <> '{}') OR (f.crop_id IS NOT NULL AND b.id IS NULL))
+         ORDER BY 1, 2",
+    )
+    .bind(domain as i64)
+    .fetch_all(db)
+    .await?;
+    Ok(cells.into_iter().map(|(q, r)| GridCell { q, r }).collect())
+}
+
 /// The field on a cell. Nobody else changes it until the end of the transaction.
 pub async fn hold_field(db: &mut PgConnection, cell: GridCell) -> Result<Option<Field>, sqlx::Error> {
     let field =

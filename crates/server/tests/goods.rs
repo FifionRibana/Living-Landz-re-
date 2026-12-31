@@ -36,7 +36,7 @@ const APPLE: i32 = 1;
 const HAMMER: i32 = 2;
 
 async fn count(db: &mut PgConnection, place: Place, item: i32) -> i64 {
-    stock(db, place, 0.0).await.unwrap().get(&item).copied().unwrap_or(0)
+    stock(db, &[place], 0.0).await.unwrap().get(&item).copied().unwrap_or(0)
 }
 
 /// How many piles, at all places.
@@ -227,7 +227,7 @@ async fn an_order_may_ask_for_good_materials() {
     on_new_database("least", BEFORE, |pool| async move {
         let mut db = pool.acquire().await.unwrap();
         for (least, count) in [(0.0, 181), (55.0, 180), (75.0, 0)] {
-            let there = stock(&mut db, AUDE, least).await.unwrap();
+            let there = stock(&mut db, &[AUDE], least).await.unwrap();
             assert_eq!(there.get(&APPLE).copied().unwrap_or(0), count);
         }
         let asked = Goods::Some { from: AUDE, item: APPLE, quantity: 180, least: 55.0 };
@@ -260,16 +260,16 @@ async fn food_goes_bad_with_time() {
             let has = fresh(inventory(&mut db, 7).await.unwrap());
             assert_eq!(has, [(1, 180, 70), (1, 1, 70), (2, 1, 100), (2, 1, 100)]);
         }
-        assert!(stale(&mut db, AUDE, 50.0).await.unwrap().is_empty());
+        assert!(stale(&mut db, &[AUDE], 50.0).await.unwrap().is_empty());
         // New ones make a pile of their own.
         let new = Goods::New { item: APPLE, pile: Pile::fresh(10, 64.0), made: None };
         transfer(&mut db, new, Some(AUDE)).await.unwrap();
         later(2).await;
         spoil(&mut db, AUDE, left).await.unwrap();
-        assert_eq!(stale(&mut db, AUDE, 50.0).await.unwrap(), [(APPLE, 181)].into());
+        assert_eq!(stale(&mut db, &[AUDE], 50.0).await.unwrap(), [(APPLE, 181)].into());
         let some = Goods::Some { from: AUDE, item: APPLE, quantity: 100, least: 0.0 };
         transfer(&mut db, some, None).await.unwrap();
-        assert_eq!(stale(&mut db, AUDE, 50.0).await.unwrap(), [(APPLE, 81)].into());
+        assert_eq!(stale(&mut db, &[AUDE], 50.0).await.unwrap(), [(APPLE, 81)].into());
         later(3).await;
         assert_eq!(spoil(&mut db, AUDE, left).await.unwrap(), 81);
         let has = fresh(inventory(&mut db, 7).await.unwrap());

@@ -250,6 +250,13 @@ pub enum RepairTarget {
     Building(u64),
 }
 
+/// A task on a field. The farm chooses it.
+#[derive(Clone, Copy, Debug, Encode, Decode)]
+pub struct FarmAction {
+    pub cell: GridCell,
+    pub task: crate::farming::Task,
+}
+
 // ============ ENUM UNIFIÉ ============
 #[derive(Clone, Debug, Encode, Decode)]
 pub enum SpecificAction {
@@ -262,6 +269,7 @@ pub enum SpecificAction {
     CraftResource(CraftResourceAction),
     TrainUnit(TrainUnitAction),
     Repair(RepairAction),
+    Farm(FarmAction),
 }
 
 impl SpecificAction {
@@ -275,6 +283,7 @@ impl SpecificAction {
             Self::CraftResource(_) => 6,
             Self::TrainUnit(_) => 7,
             Self::Repair(_) => 8,
+            Self::Farm(_) => 9,
             Self::Unknown() => 0,
         }
     }
@@ -289,6 +298,7 @@ impl SpecificAction {
             Self::CraftResource(a) => a.action_type(),
             Self::TrainUnit(a) => a.action_type(),
             Self::Repair(_) => ActionTypeEnum::Repair,
+            Self::Farm(_) => ActionTypeEnum::Farm,
             Self::Unknown() => ActionTypeEnum::Unknown,
         }
     }
@@ -302,8 +312,8 @@ impl SpecificAction {
             Self::HarvestResource(a) => a.duration_ms(context),
             Self::CraftResource(a) => a.duration_ms(context),
             Self::TrainUnit(a) => a.duration_ms(context),
-            // Counted by the server, from what is missing.
-            Self::Repair(_) | Self::Unknown() => 5_000,
+            // Counted by the server.
+            Self::Repair(_) | Self::Farm(_) | Self::Unknown() => 5_000,
         }
     }
 }

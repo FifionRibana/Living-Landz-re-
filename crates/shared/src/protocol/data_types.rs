@@ -188,4 +188,6 @@ pub struct InventoryItemData {
     pub days_left: Option<f32>,
     /// Who has it on them, and where.
     pub worn: Option<(u64, EquipmentSlotEnum)>,
+    /// The farm it is in; nothing when the lord has it.
+    pub stored: Option<GridCell>,
 }
