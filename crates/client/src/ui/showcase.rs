@@ -12,6 +12,7 @@ use bevy::window::WindowResolution;
 
 use shared::grid::GridCell;
 use shared::atlas::BuildingAtlas;
+use shared::kit::BUILDINGS;
 use shared::{BuildingCategoryEnum, BuildingTypeEnum, OrganizationType, ProfessionEnum};
 
 use super::fabric::FabricPlugin;
@@ -20,7 +21,7 @@ use super::screens::clock::{Now, Season};
 use super::screens::facts::{Person, Task};
 use super::screens::orders::Order;
 use super::screens::pages::Subject;
-use super::screens::sheet::{CellSheet, Offer, Page};
+use super::screens::sheet::{CellSheet, Offer, Page, Room};
 use super::screens::*;
 use super::systems::panels::auth::{login, register};
 use super::systems::panels::character_creation::{character, resources::CharacterCreationState};
@@ -479,6 +480,9 @@ fn cell_sheet(theme: &Theme) -> CellSheet {
         can_build: true,
         can_found: false,
         built: false,
+        size: None,
+        grows: None,
+        site: None,
         offers: vec![],
         plan: None,
     }
@@ -498,10 +502,12 @@ fn workshop_screen(p: &mut ChildSpawnerCommands, kit: &mut Kit) {
         icon: building(&theme, BuildingTypeEnum::Forge),
         picture: theme.image("ui/backgrounds/building_forge.jpg"),
         levels: Some([3.5, 4.0]),
-        lines: vec![under_way.next(), under_way.next(), None],
+        lines: vec![under_way.next(), under_way.next()],
         gathers: vec![],
         can_build: false,
         built: true,
+        size: Some([2, 3]),
+        grows: Some((BuildingTypeEnum::Forge, 3)),
         ..cell_sheet(&theme)
     }
     .draw(p, kit);
@@ -539,6 +545,12 @@ fn offers(theme: &Theme, categories: &[BuildingCategoryEnum]) -> Vec<Offer> {
             costs: (game.building_costs(kind.to_id().into()).iter())
                 .map(|cost| sample::cost(&game.item_name(cost.item_id, 1), cost.quantity, 24))
                 .collect(),
+            room: BUILDINGS.contains_key(&kind).then_some(match kind.to_id() % 7 {
+                0 => Room::Size(0),
+                1 => Room::None,
+                2..4 => Room::Size(2),
+                _ => Room::Size(3),
+            }),
         })
         .collect()
 }

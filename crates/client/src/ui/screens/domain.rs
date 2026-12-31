@@ -121,8 +121,8 @@ fn buildings(facts: &Facts, sort: usize) -> Vec<Building> {
         .filter_map(|building| {
             let base = &building.base_data;
             let kind = facts.building(&base.cell)?;
-            let busy = tasks.iter().filter(|task| task.cell == base.cell).count();
-            let lines = kind.production_lines() as usize;
+            let busy = tasks.iter().filter(|task| task.cell == base.cell && !task.is_site()).count();
+            let lines = building.production_lines();
             Some(Building {
                 cell: base.cell,
                 name: facts.building_name(kind),
