@@ -1488,7 +1488,13 @@ impl ActionProcessor {
 
     /// Tells a player all that someone of theirs has.
     pub(crate) async fn show_stock(&self, player_id: u64, unit_id: u64) {
-        let read = async { inventory(&mut *self.db_tables.pool.acquire().await?, unit_id).await };
+        let read = async {
+            let mut tx = self.db_tables.pool.begin().await?;
+            self.keep_goods(&mut tx, unit_id).await?;
+            let items = inventory(&mut tx, unit_id).await?;
+            tx.commit().await?;
+            Ok::<_, sqlx::Error>(items)
+        };
         self.bridge_sender.send(match read.await {
             Ok(items) => BridgeEvent::SendInventoryData { player_id, unit_id, items },
             Err(e) => {

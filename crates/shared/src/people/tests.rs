@@ -259,6 +259,24 @@ fn hamlet(goods: &[(&str, i64)]) -> Domain {
 }
 
 #[test]
+fn stale_food_goes_first_and_feeds_half_as_much() {
+    let catalogue = catalogue();
+    let (bread, milk) = (item("bread"), item("milk"));
+    let mut stores = Stores {
+        items: [(bread, 10), (milk, 4)].into(),
+        stale: [(bread, 4), (milk, 4)].into(),
+        ..Default::default()
+    };
+    // Six fresh and four stale, at half a part; the milk feeds half as much, but quenches as much.
+    same(stores.parts(&catalogue, Need::Food), 3.0 + 1.0 + 0.6);
+    same(stores.parts(&catalogue, Need::Drink), 2.0);
+    stores.items.remove(&milk);
+    // Four at a quarter, then two at a half.
+    assert_eq!(stores.take(&catalogue, Need::Food, 2.0), (2.0, 1));
+    assert_eq!((stores.used[&bread], stores.stale[&bread]), (6, 0));
+}
+
+#[test]
 fn people_eat_a_part_a_day_as_varied_as_they_can() {
     let catalogue = catalogue();
     let mut domain = hamlet(&[("bread", 100), ("fish", 100), ("apple", 5), ("beer", 10)]);

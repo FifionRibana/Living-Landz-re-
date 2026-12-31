@@ -21,6 +21,8 @@ const PILES: &str = include_str!("../../../../migrations/20261231_goods_piles.sq
 
 const OBJECTS: &str = include_str!("../../../../migrations/20261231_objects_at_work.sql");
 
+const FRESHNESS: &str = include_str!("../../../../migrations/20261231_freshness.sql");
+
 const REPAIRS: &str = include_str!("../../../../migrations/20261231_repair_and_upkeep.sql");
 
 /// Runs a test on a new database, filled by `before` as it was before the piles, and drops it
@@ -65,7 +67,7 @@ async fn fill(pool: &PgPool, before: &'static str) {
     let mut db = pool.acquire().await.unwrap();
     db.execute(schema.join("\n").as_str()).await.unwrap();
     db.execute("RESET ALL").await.unwrap();
-    for script in [SEED_TABLES].into_iter().chain(MIGRATIONS).chain([before, PILES, OBJECTS, REPAIRS]) {
+    for script in [SEED_TABLES].into_iter().chain(MIGRATIONS).chain([before, PILES, OBJECTS, REPAIRS, FRESHNESS]) {
         db.execute(script).await.unwrap();
     }
 }

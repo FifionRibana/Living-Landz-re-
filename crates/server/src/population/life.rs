@@ -135,6 +135,8 @@ impl PopulationSystem {
         lived.live(catalogue, hours, rand::random::<f64>);
 
         close_stores(&mut tx, catalogue, domain, lord, &lived.stores).await?;
+        // After the meals: what was eaten meanwhile did not rot.
+        let rotten = self.action_processor.keep_goods(&mut tx, lord).await?;
         save_people(&mut tx, &catalogue.needs, domain, &ids, &lived, soothed).await?;
         let left = lived.notables.iter().filter(|one| one.gone).count() as i32;
         sqlx::query(
@@ -214,7 +216,7 @@ impl PopulationSystem {
             let missing = missing(&lived.crowd.satisfaction);
             news.warnings.push(format!("Des habitants songent à partir. Ce qui manque : {missing}"));
         }
-        news.stock_changed = !lived.stores.used.is_empty();
+        news.stock_changed = rotten || !lived.stores.used.is_empty();
         tracing::debug!("Domain {domain} lived {hours} h, happiness {:.0}", lived.crowd.happiness);
         Ok(Some(news))
     }

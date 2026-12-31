@@ -16,6 +16,7 @@ mod exploration;
 mod game_data;
 mod http;
 mod networking;
+mod keeping;
 mod outlook;
 mod population;
 mod road;

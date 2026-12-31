@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use serde::{Deserialize, Serialize};
 
 use super::Catalogue;
+use crate::goods::WEAR;
 use super::settings::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -147,10 +148,17 @@ pub fn leaving(unhappy_days: f64, there: i32, days: f64) -> f64 {
     }
 }
 
+/// What an item that is no longer fresh is still worth: only food is worth less.
+fn stale_value(need: Need) -> f64 {
+    if need == Need::Food { WEAR.freshness.stale_food_value } else { 1.0 }
+}
+
 /// What a domain has to live on. Items are whole; what is left of one that was started is kept.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Stores {
     pub items: BTreeMap<i32, i64>,
+    /// How many of them are no longer fresh: they are used first, and feed less.
+    pub stale: HashMap<i32, i64>,
     /// Parts left of started items, by need and group.
     pub started: BTreeMap<(Need, String), f64>,
     /// Items used since the beginning.
@@ -161,7 +169,9 @@ impl Stores {
     /// All the parts there are for a need.
     pub fn parts(&self, catalogue: &Catalogue, need: Need) -> f64 {
         let whole = catalogue.goods.iter().filter(|good| good.need == need).map(|good| {
-            good.parts * self.items.get(&good.item).copied().unwrap_or(0) as f64
+            let count = |items: Option<&i64>| items.copied().unwrap_or(0) as f64;
+            let (all, stale) = (count(self.items.get(&good.item)), count(self.stale.get(&good.item)));
+            good.parts * (all - stale * (1.0 - stale_value(need)))
         });
         let started = self.started.iter().filter(|((of, _), _)| *of == need);
         whole.sum::<f64>() + started.map(|(_, parts)| parts).sum::<f64>()
@@ -190,7 +200,13 @@ impl Stores {
                     let Some((_, good)) = next else { break };
                     *self.items.entry(good.item).or_default() -= 1;
                     *self.used.entry(good.item).or_default() += 1;
-                    *started += good.parts;
+                    *started += match self.stale.get_mut(&good.item) {
+                        Some(stale) if *stale > 0 => {
+                            *stale -= 1;
+                            good.parts * stale_value(need)
+                        }
+                        _ => good.parts,
+                    };
                 }
                 let taken = started.min(share);
                 *started -= taken;

@@ -1,12 +1,11 @@
-//! What a domain lives on. There is no warehouse yet: all harvests and crafts go to the lord, so
-//! people eat, drink and heat from the lord's belongings. The day a warehouse exists, only this
-//! file changes.
+//! What a domain lives on. All harvests and crafts go to the lord, so people eat, drink and
+//! heat from the lord's belongings. The best building of the domain keeps them: see `keeping.rs`.
 
-use shared::goods::draw;
+use shared::goods::{WEAR, draw};
 use shared::people::{Catalogue, Need, Stores, settings};
 use sqlx::PgConnection;
 
-use crate::database::tables::{Goods, Place, stock, transfer};
+use crate::database::tables::{Goods, Place, stale, stock, transfer};
 
 pub async fn open_stores(
     db: &mut PgConnection,
@@ -17,6 +16,7 @@ pub async fn open_stores(
     let useful: Vec<i32> = catalogue.goods.iter().map(|good| good.item).collect();
     let mut items = stock(&mut *db, Place::Person(lord), 0.0).await?;
     items.retain(|item, _| useful.contains(item));
+    let stale = stale(&mut *db, Place::Person(lord), WEAR.freshness.stale_below).await?;
     let started: Vec<(String, String, f64)> = sqlx::query_as(
         "SELECT n.slug, g.food_group, g.parts FROM organizations.started_goods g
          JOIN units.needs n ON n.id = g.need_id WHERE g.organization_id = $1",
@@ -26,6 +26,7 @@ pub async fn open_stores(
     .await?;
     Ok(Stores {
         items: items.into_iter().collect(),
+        stale,
         started: started
             .into_iter()
             .filter_map(|(need, group, parts)| Some(((Need::from_slug(&need)?, group), parts)))

@@ -31,7 +31,7 @@ const BUILDERS: [&str; 2] = ["carpentry", "masonry"];
 /// A workshop where nobody worked for so many days is empty.
 const IDLE_DAYS: f64 = 7.0;
 /// Where the map tells no temperature, the mean of the year in °C.
-const MILD: f64 = 10.0;
+pub(crate) const MILD: f64 = 10.0;
 
 /// The domain that a player leads.
 struct Domain {
@@ -546,7 +546,7 @@ impl ActionProcessor {
 }
 
 /// From the clock, in the order of the seasons.
-fn day_of_year() -> f64 {
+pub(crate) fn day_of_year() -> f64 {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap();
     (now.as_secs_f64() / 86_400.0) % 365.2425
 }

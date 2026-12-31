@@ -103,6 +103,8 @@ class ItemDef:
     # How it wears out, and what decides how fast. None: it does not wear out.
     wear_class: str | None = None
     wear_material: str | None = None
+    # The group that some places keep better. None: like most goods.
+    keeps_as: str | None = None
     is_equipable: bool = False
     equipment_slot_id: int | None = None
     is_craftable: bool = False
@@ -396,6 +398,7 @@ def _parse_items(
             base_decay_rate_per_day=item.get("base_decay_rate_per_day", 0.0),
             wear_class=item.get("wear_class"),
             wear_material=item.get("wear_material"),
+            keeps_as=item.get("keeps_as"),
             is_equipable=item.get("is_equipable", False),
             equipment_slot_id=equipment_slot_id,
             is_craftable=item.get("is_craftable", False),

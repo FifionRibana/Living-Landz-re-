@@ -1,5 +1,6 @@
 //! The goods, by piles: `resources.item_instances`. Only `transfer` writes there, so nothing is
-//! made or lost on the way, and `wear_out`, `mend` and `remake` for the state of an object.
+//! made or lost on the way, `spoil` for the freshness, and `wear_out`, `mend` and `remake` for the
+//! state of an object.
 
 use std::collections::HashMap;
 
@@ -263,6 +264,71 @@ async fn put(
     Ok(())
 }
 
+/// Goods that go bad, as far as that goes.
+#[derive(Debug, Clone, FromRow)]
+pub struct Perishable {
+    id: i64,
+    quantity: i32,
+    pub freshness: f64,
+    /// The part of its freshness it loses in a day.
+    pub per_day: f64,
+    pub keeps_as: Option<String>,
+    /// Since the freshness was right.
+    pub days: f64,
+}
+
+/// Under this change of freshness, a pile is left as it is until it has changed more: rounding
+/// it again and again would add up.
+const LEAST_CHANGE: f64 = 0.01;
+
+/// The time gone by takes its share of the freshness of the goods of a place, which `left` tells.
+/// What is rotten goes away: gives how many items did. To be called in a transaction.
+pub async fn spoil(
+    db: &mut PgConnection,
+    place: Place,
+    left: impl Fn(&Perishable) -> f64,
+) -> Result<i32, sqlx::Error> {
+    hold(db, &[place]).await?;
+    let piles: Vec<Perishable> = sqlx::query_as(&format!(
+        "SELECT x.id, x.quantity, x.freshness::float8 AS freshness,
+                i.base_decay_rate_per_day::float8 AS per_day, i.keeps_as,
+                greatest(0, extract(epoch FROM now() - x.computed_at) / 86400)::float8 AS days
+         FROM resources.item_instances x JOIN resources.items i ON i.id = x.item_id
+         WHERE {} AND i.is_perishable AND i.base_decay_rate_per_day > 0",
+        place.condition(),
+    ))
+    .fetch_all(&mut *db)
+    .await?;
+    let (mut ids, mut fresh, mut rotten, mut count) = (vec![], vec![], vec![], 0);
+    for pile in &piles {
+        let left = left(pile);
+        if left <= 0.0 {
+            rotten.push(pile.id);
+            count += pile.quantity;
+        } else if pile.freshness - left >= LEAST_CHANGE {
+            ids.push(pile.id);
+            fresh.push(left as f32);
+        }
+    }
+    if !ids.is_empty() {
+        sqlx::query(
+            "UPDATE resources.item_instances x SET freshness = n.freshness, computed_at = now()
+             FROM unnest($1::bigint[], $2::real[]) AS n (id, freshness) WHERE x.id = n.id",
+        )
+        .bind(&ids)
+        .bind(&fresh)
+        .execute(&mut *db)
+        .await?;
+    }
+    if !rotten.is_empty() {
+        sqlx::query("DELETE FROM resources.item_instances WHERE id = ANY($1)")
+            .bind(&rotten)
+            .execute(db)
+            .await?;
+    }
+    Ok(count)
+}
+
 /// Use objects: each loses condition for so much use, in the unit of its class. To be called in a
 /// transaction that holds the goods they are among.
 pub async fn wear_out(db: &mut PgConnection, used: &[(u64, f64)]) -> Result<(), sqlx::Error> {
@@ -381,6 +447,23 @@ pub async fn stock(
         place.condition(),
     ))
     .bind(least)
+    .fetch_all(db)
+    .await?;
+    Ok(counts.into_iter().collect())
+}
+
+/// How many of each item at a place are less fresh than that.
+pub async fn stale(
+    db: &mut PgConnection,
+    place: Place,
+    below: f64,
+) -> Result<HashMap<i32, i64>, sqlx::Error> {
+    let counts: Vec<(i32, i64)> = sqlx::query_as(&format!(
+        "SELECT x.item_id, sum(x.quantity) FROM resources.item_instances x
+         WHERE {} AND x.freshness < $1 GROUP BY 1",
+        place.condition(),
+    ))
+    .bind(below)
     .fetch_all(db)
     .await?;
     Ok(counts.into_iter().collect())

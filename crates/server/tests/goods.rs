@@ -4,12 +4,12 @@ mod common;
 
 use common::on_new_database;
 use server::database::tables::{
-    BuildingsTable, Goods, Life, Made, Outside, Part, Place, equip, inventory, mend, remake, stock,
-    tools, transfer, wear_out, worn_objects,
+    BuildingsTable, Goods, Life, Made, Outside, Part, Perishable, Place, equip, inventory, mend, remake, spoil,
+    stale, stock, tools, transfer, wear_out, worn_objects,
 };
 use server::population::take_parts;
 use shared::EquipmentSlotEnum::MainHand;
-use shared::goods::Pile;
+use shared::goods::{Pile, keep};
 use shared::grid::GridCell;
 use sqlx::{PgConnection, PgPool};
 
@@ -233,6 +233,47 @@ async fn an_order_may_ask_for_good_materials() {
         let asked = Goods::Some { from: AUDE, item: APPLE, quantity: 180, least: 55.0 };
         assert_eq!(transfer(&mut db, asked, None).await.unwrap(), Some(64.0));
         assert_eq!(count(&mut db, AUDE, APPLE).await, 1);
+    })
+    .await;
+}
+
+/// The time gone by counts once, whenever one looks; the oldest goes first, and rots away.
+#[tokio::test]
+async fn food_goes_bad_with_time() {
+    on_new_database("fresh", BEFORE, |pool| async move {
+        let mut db = pool.acquire().await.unwrap();
+        let later = |days: i32| {
+            let sql = format!(
+                "UPDATE resources.item_instances SET computed_at = computed_at - interval '{days} days'"
+            );
+            let pool = pool.clone();
+            async move { sqlx::query(&sql).execute(&pool).await.unwrap() }
+        };
+        let left = |goods: &Perishable| keep(goods.freshness, goods.per_day, 1.0, goods.days);
+        let fresh = |all: Vec<shared::protocol::InventoryItemData>| -> Vec<(i32, i32, i32)> {
+            all.iter().map(|one| (one.item_id, one.quantity, one.freshness.round() as i32)).collect()
+        };
+        // 15 a day. The hammers do not go bad.
+        later(2).await;
+        for _ in 0..3 {
+            assert_eq!(spoil(&mut db, AUDE, left).await.unwrap(), 0);
+            let has = fresh(inventory(&mut db, 7).await.unwrap());
+            assert_eq!(has, [(1, 180, 70), (1, 1, 70), (2, 1, 100), (2, 1, 100)]);
+        }
+        assert!(stale(&mut db, AUDE, 50.0).await.unwrap().is_empty());
+        // New ones make a pile of their own.
+        let new = Goods::New { item: APPLE, pile: Pile::fresh(10, 64.0), made: None };
+        transfer(&mut db, new, Some(AUDE)).await.unwrap();
+        later(2).await;
+        spoil(&mut db, AUDE, left).await.unwrap();
+        assert_eq!(stale(&mut db, AUDE, 50.0).await.unwrap(), [(APPLE, 181)].into());
+        let some = Goods::Some { from: AUDE, item: APPLE, quantity: 100, least: 0.0 };
+        transfer(&mut db, some, None).await.unwrap();
+        assert_eq!(stale(&mut db, AUDE, 50.0).await.unwrap(), [(APPLE, 81)].into());
+        later(3).await;
+        assert_eq!(spoil(&mut db, AUDE, left).await.unwrap(), 81);
+        let has = fresh(inventory(&mut db, 7).await.unwrap());
+        assert_eq!(has, [(1, 10, 25), (2, 1, 100), (2, 1, 100)]);
     })
     .await;
 }

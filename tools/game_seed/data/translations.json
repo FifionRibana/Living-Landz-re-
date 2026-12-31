@@ -48,7 +48,8 @@
     "furniture":     {"name": {"fr": "Meubles",          "en": "Furniture"}},
     "barrel":        {"name": {"fr": "Tonneau",          "en": "Barrel"}},
     "horseshoes":    {"name": {"fr": "Fers à cheval",    "en": "Horseshoes"}},
-    "tools":         {"name": {"fr": "Outils",           "en": "Tools"}}
+    "tools":         {"name": {"fr": "Outils",           "en": "Tools"}},
+    "manure":        {"name": {"fr": "Fumier",           "en": "Manure"}}
   },
 
   "recipe": {
