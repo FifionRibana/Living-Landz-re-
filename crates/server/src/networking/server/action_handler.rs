@@ -7,6 +7,7 @@ use crate::dev::DevConfig;
 use crate::units::PortraitGenerator;
 use crate::work::{Order, Post};
 use crate::world;
+use crate::world::placement::{can_lay_street, place_anyhow};
 use crate::world::resources::WorldGlobalState;
 use shared::grid::GridCell;
 use shared::protocol::ColorData;
@@ -96,6 +97,7 @@ pub fn start_action_rpc_handler(
                         &db_tables,
                         &action_processor,
                         &dev_config,
+                        &grid_config,
                     )
                     .await;
                 }
@@ -218,6 +220,7 @@ pub fn start_action_rpc_handler(
                         &db_tables,
                         &grid_config,
                         &dev_config,
+                        &world_global_state,
                     )
                     .await;
                 }
@@ -657,6 +660,7 @@ async fn handle_build_road(
     db_tables: &DatabaseTables,
     action_processor: &ActionProcessor,
     dev_config: &DevConfig,
+    grid_config: &shared::grid::GridConfig,
 ) {
     use shared::{
         ActionBaseData, ActionContext, ActionData, ActionSpecificTypeEnum, BuildRoadAction,
@@ -671,6 +675,16 @@ async fn handle_build_road(
         end_cell.q,
         end_cell.r
     );
+
+    let free = match crate::road::street_path(start_cell, end_cell) {
+        Ok(path) => can_lay_street(db_tables, &grid_config.layout, &path).await,
+        Err(reason) => Err(reason),
+    };
+    if let Err(reason) = free {
+        let reason = format!("La rue n'est pas tracée. {reason}");
+        bridge_sender.send(BridgeEvent::SendActionError { player_id, reason });
+        return;
+    }
 
     let specific_data = SpecificAction::BuildRoad(BuildRoadAction {
         player_id,
@@ -1217,6 +1231,7 @@ async fn handle_found_hamlet(
     db_tables: &Arc<DatabaseTables>,
     grid_config: &Arc<shared::grid::GridConfig>,
     dev_config: &DevConfig,
+    world: &Arc<WorldGlobalState>,
 ) {
     tracing::info!("Player {} requesting to found a hamlet", player_id);
 
@@ -1279,6 +1294,7 @@ async fn handle_found_hamlet(
     let bridge_sender = bridge_sender.clone();
     let db_tables = db_tables.clone();
     let grid_config = grid_config.clone();
+    let world = world.clone();
     tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(duration_ms)).await;
         finish_hamlet(
@@ -1289,6 +1305,7 @@ async fn handle_found_hamlet(
             &bridge_sender,
             &db_tables,
             &grid_config,
+            &world,
         )
         .await;
     });
@@ -1339,6 +1356,7 @@ async fn finish_hamlet(
     bridge_sender: &BridgeSender,
     db_tables: &DatabaseTables,
     grid_config: &shared::grid::GridConfig,
+    world: &WorldGlobalState,
 ) {
     let _one_at_a_time = FOUNDING.lock().await;
     // Things may have changed during the wait.
@@ -1400,11 +1418,11 @@ async fn finish_hamlet(
 
     let camp_data = shared::BuildingData {
         base_data: shared::BuildingBaseData {
-            place: None,
             id: camp_id as u64,
             category: shared::BuildingCategoryEnum::Residential,
             building_type_id: camp_type.to_id(),
             cell,
+            place: place_anyhow(db_tables, world, &grid_config.layout, camp_type, cell).await,
             chunk,
             quality: 1.0,
             durability: 1.0,

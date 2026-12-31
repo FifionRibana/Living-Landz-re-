@@ -179,3 +179,18 @@ mod tests {
         assert!(distance < 10.0); // Distance raisonnable
     }
 }
+
+/// The cells a street goes through between two others.
+pub fn street_path(start: GridCell, end: GridCell) -> Result<Vec<GridCell>, String> {
+    use shared::grid::pathfinding::{NeighborType, PathfindingOptions, find_path};
+
+    if start == end {
+        return Ok(vec![start]);
+    }
+    if start.neighbors().contains(&end) || start.indirect_neighbors().contains(&end) {
+        return Ok(vec![start, end]);
+    }
+    let options = PathfindingOptions { neighbor_type: NeighborType::Both, ..Default::default() };
+    find_path(start, end, options)
+        .ok_or_else(|| format!("Aucun chemin de ({},{}) à ({},{})", start.q, start.r, end.q, end.r))
+}

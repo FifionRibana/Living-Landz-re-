@@ -9,11 +9,13 @@ use std::{
 };
 use tokio::sync::RwLock;
 
-use crate::road::RoadSegment;
+use crate::road::{RoadSegment, street_path};
 use crate::database::client::DatabaseTables;
 use crate::database::tables::{BuildingsTable, consume_items};
 use crate::dev::DevConfig;
 use crate::networking::server::bridge::{BridgeEvent, BridgeSender};
+use crate::world::placement::{can_lay_street, choose_place};
+use crate::world::resources::WorldGlobalState;
 use shared::GameState;
 
 /// Convertit une cellule hexagonale en position monde (en pixels)
@@ -64,6 +66,7 @@ pub struct ActionProcessor {
     pub(crate) active_actions: Arc<RwLock<HashMap<u64, ActionInfo>>>,
     pub(crate) bridge_sender: Arc<BridgeSender>,
     map_name: String,
+    world: Arc<WorldGlobalState>,
 }
 
 impl ActionProcessor {
@@ -74,6 +77,7 @@ impl ActionProcessor {
         dev_config: Arc<DevConfig>,
         bridge_sender: Arc<BridgeSender>,
         map_name: String,
+        world: Arc<WorldGlobalState>,
     ) -> Self {
         Self {
             db_tables,
@@ -83,6 +87,7 @@ impl ActionProcessor {
             active_actions: Arc::new(RwLock::new(HashMap::new())),
             bridge_sender,
             map_name,
+            world,
         }
     }
 
@@ -170,26 +175,25 @@ impl ActionProcessor {
                     continue;
                 }
 
-                if action_info.action_type == ActionTypeEnum::BuildBuilding
-                    && let Err(reason) = self.start_site(action_id, action_info).await
-                {
-                    tracing::error!("Site {action_id} not started: {reason}");
+                let (started, refusal) = match action_info.action_type {
+                    ActionTypeEnum::BuildBuilding => {
+                        (self.start_site(action_id, action_info).await, "Le chantier ne peut pas commencer")
+                    }
+                    ActionTypeEnum::BuildRoad => {
+                        (self.create_road_for_action(action_id, action_info).await, "La rue n'est pas tracée")
+                    }
+                    _ => (Ok(()), ""),
+                };
+                if let Err(reason) = started {
+                    tracing::error!("Action {action_id} not started: {reason}");
                     self.bridge_sender.send(BridgeEvent::SendActionError {
                         player_id: action_info.player_id,
-                        reason: format!("Le chantier ne peut pas commencer. {reason}"),
+                        reason: format!("{refusal}. {reason}"),
                     });
                     // Nothing of it is on the map.
                     action_info.status = ActionStatusEnum::Pending;
                     not_started.push(action_id);
                     continue;
-                }
-
-                // Si c'est une action BuildRoad, créer le segment de route
-                if action_info.action_type == ActionTypeEnum::BuildRoad
-                    && let Err(e) = self.create_road_for_action(action_id, action_info).await
-                {
-                    tracing::error!("Failed to create road for action {}: {}", action_id, e);
-                    // Continue quand même
                 }
 
                 // Envoyer notification au joueur via lightyear bridge
@@ -506,6 +510,7 @@ impl ActionProcessor {
             false => self.game_state.building_costs(id.into()),
         };
         let lord = self.find_lord_unit_id(info.player_id).await?.ok_or("Aucun seigneur trouvé")?;
+        let place = choose_place(&self.db_tables, &self.world, &self.grid_config.layout, kind, info.cell).await?;
 
         let mut tx = self.db_tables.pool.begin().await.map_err(|e| e.to_string())?;
         for cost in costs {
@@ -516,12 +521,12 @@ impl ActionProcessor {
         }
         let site = shared::BuildingData {
             base_data: shared::BuildingBaseData {
-                place: None,
                 id: action_id,
                 category: kind.category(),
                 building_type_id: kind.to_id(),
                 chunk: info.chunk_id,
                 cell: info.cell,
+                place,
                 created_at: info.start_time,
                 quality: 1.0,
                 durability: 1.0,
@@ -551,8 +556,6 @@ impl ActionProcessor {
         action_id: u64,
         action_info: &ActionInfo,
     ) -> Result<(), String> {
-        use crate::road::RoadSegment;
-        use shared::grid::pathfinding::{NeighborType, PathfindingOptions, find_path};
 
         // Charger les cellules start et end depuis la DB
         let (start_cell, end_cell) = self
@@ -572,49 +575,9 @@ impl ActionProcessor {
             action_id
         );
 
-        // Calculer le chemin entre start_cell et end_cell
-        let cell_path = if start_cell == end_cell {
-            // Cas spécial: un seul point
-            vec![start_cell]
-        } else {
-            // Vérifier si les cellules sont voisines (direct ou indirect)
-            let is_direct_neighbor = start_cell.neighbors().contains(&end_cell);
-            let is_indirect_neighbor = start_cell.indirect_neighbors().contains(&end_cell);
-
-            if is_direct_neighbor || is_indirect_neighbor {
-                // Voisins: créer une route directe
-                vec![start_cell, end_cell]
-            } else {
-                // Pas voisins: utiliser le pathfinding
-                tracing::info!(
-                    "Cells are not neighbors, using pathfinding from ({},{}) to ({},{})",
-                    start_cell.q,
-                    start_cell.r,
-                    end_cell.q,
-                    end_cell.r
-                );
-
-                match find_path(
-                    start_cell,
-                    end_cell,
-                    PathfindingOptions {
-                        neighbor_type: NeighborType::Both,
-                        ..Default::default()
-                    },
-                ) {
-                    Some(path) => {
-                        tracing::info!("Found path with {} cells", path.len());
-                        path
-                    }
-                    None => {
-                        return Err(format!(
-                            "No path found from ({},{}) to ({},{})",
-                            start_cell.q, start_cell.r, end_cell.q, end_cell.r
-                        ));
-                    }
-                }
-            }
-        };
+        let cell_path = street_path(start_cell, end_cell)?;
+        // Something may have been built since the player asked.
+        can_lay_street(&self.db_tables, &self.grid_config.layout, &cell_path).await?;
 
         // Convertir le cell_path en positions monde
         let cell_positions: Vec<Vec2> = cell_path.iter().map(cell_to_world_pos).collect();

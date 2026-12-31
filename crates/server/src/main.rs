@@ -194,6 +194,8 @@ fn main() {
         // ── Territory contours (regenerate if missing after --clear) ──
         world::systems::ensure_territory_contours(&db_tables).await;
 
+        world::placement::place_old_buildings(&db_tables, &world_global_state, &grid_config).await;
+
         let world_global_state_arc = Arc::new(world_global_state);
 
         // ── Shared state ──
@@ -222,6 +224,7 @@ fn main() {
             dev_config_arc.clone(),
             bridge_sender_arc.clone(),
             map_name.clone(),
+            world_global_state_arc.clone(),
         ));
 
         if let Err(e) = action_processor.load_active_actions().await {

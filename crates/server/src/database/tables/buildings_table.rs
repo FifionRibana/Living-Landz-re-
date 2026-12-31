@@ -1,10 +1,14 @@
 use bevy::prelude::*;
 
+use shared::land::Place;
 use shared::{
     BuildingBaseData, BuildingCategoryEnum, BuildingData, BuildingTypeEnum, TerrainChunkId,
     grid::GridCell,
 };
+use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, PgPool, Row};
+
+use crate::world::placement::is_near;
 
 #[derive(Resource, Clone)]
 pub struct BuildingsTable {
@@ -53,10 +57,43 @@ impl BuildingsTable {
         .bind(f64::from(base.durability))
         .bind(f64::from(base.damage))
         .bind(built)
-        .execute(db)
+        .execute(&mut *db)
         .await
         .map_err(|e| format!("Failed to create building: {e}"))?;
+        match &base.place {
+            Some(place) => Self::insert_place(db, base.id, base.cell, place).await,
+            None => Ok(()),
+        }
+    }
+
+    pub async fn insert_place(db: &mut PgConnection, id: u64, cell: GridCell, place: &Place) -> Result<(), String> {
+        sqlx::query(
+            "INSERT INTO buildings.building_cells (building_id, cell_q, cell_r, x, y, angle, side, largest)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+        )
+        .bind(id as i64)
+        .bind(cell.q)
+        .bind(cell.r)
+        .bind(place.x)
+        .bind(place.y)
+        .bind(place.angle)
+        .bind(i16::from(place.side))
+        .bind(i16::from(place.largest))
+        .execute(db)
+        .await
+        .map_err(|e| format!("Failed to place building: {e}"))?;
         Ok(())
+    }
+
+    /// The columns of `building_cells`, empty for a dwelling.
+    pub fn read_place(row: &PgRow) -> Option<Place> {
+        Some(Place {
+            x: row.get::<Option<f32>, _>("x")?,
+            y: row.get("y"),
+            angle: row.get("angle"),
+            side: row.get::<i16, _>("side") as i8,
+            largest: row.get::<i16, _>("largest") as u8,
+        })
     }
 
     /// Marque un bâtiment comme construit
@@ -94,6 +131,7 @@ impl BuildingsTable {
         Ok(())
     }
 
+    /// The buildings of a chunk, and those just past its edge for which its houses make way.
     pub async fn load_chunk_buildings(
         &self,
         chunk_id: &TerrainChunkId,
@@ -104,10 +142,16 @@ impl BuildingsTable {
             r#"
             SELECT
                 b.id, b.building_type_id, b.category_id,
-                b.cell_q, b.cell_r,
-                b.quality, b.durability, b.damage, b.created_at
+                b.cell_q, b.cell_r, b.chunk_x, b.chunk_y,
+                b.quality, b.durability, b.damage, b.created_at,
+                c.x, c.y, c.angle, c.side, c.largest
             FROM buildings.buildings_base b
-            WHERE chunk_x = $1 AND chunk_y = $2 AND is_built = true
+            LEFT JOIN buildings.building_cells c ON c.building_id = b.id
+            WHERE b.is_built AND (
+                (b.chunk_x = $1 AND b.chunk_y = $2)
+                OR (c.building_id IS NOT NULL
+                    AND b.chunk_x BETWEEN $1 - 1 AND $1 + 1 AND b.chunk_y BETWEEN $2 - 1 AND $2 + 1)
+            )
         "#,
         )
         .bind(chunk_id.x)
@@ -117,6 +161,11 @@ impl BuildingsTable {
 
         for r in base_buildings_rows {
             let id = r.get::<i64, &str>("id");
+            let cell = GridCell { q: r.get("cell_q"), r: r.get("cell_r") };
+            let chunk = TerrainChunkId { x: r.get("chunk_x"), y: r.get("chunk_y") };
+            if chunk != *chunk_id && !is_near(&cell, chunk_id) {
+                continue;
+            }
             let category_id: i16 = r.try_get("category_id").unwrap_or(0);
             let category =
                 BuildingCategoryEnum::from_id(category_id).unwrap_or(BuildingCategoryEnum::Unknown);
@@ -127,15 +176,12 @@ impl BuildingsTable {
             }
 
             let base_data = BuildingBaseData {
-                place: None,
                 id: id as u64,
                 category,
                 building_type_id: building_type_id as i16,
-                cell: GridCell {
-                    q: r.get("cell_q"),
-                    r: r.get("cell_r"),
-                },
-                chunk: *chunk_id,
+                cell,
+                place: Self::read_place(&r),
+                chunk,
                 quality: r.get::<f64, &str>("quality") as f32,
                 durability: r.get::<f64, &str>("durability") as f32,
                 damage: r.get::<f64, &str>("damage") as f32,
