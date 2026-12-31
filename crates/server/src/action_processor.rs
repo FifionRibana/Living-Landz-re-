@@ -11,7 +11,7 @@ use tokio::sync::{Mutex, RwLock};
 
 use crate::road::{RoadSegment, street_path};
 use crate::database::client::DatabaseTables;
-use crate::database::tables::{BuildingsTable, consume_items};
+use crate::database::tables::{BuildingsTable, consume_items, create_items};
 use crate::dev::DevConfig;
 use crate::networking::server::bridge::{BridgeEvent, BridgeSender};
 use crate::world::placement::{can_grow, can_lay_street, choose_place, show_building};
@@ -570,16 +570,8 @@ impl ActionProcessor {
         }
         tx.commit().await.map_err(|e| e.to_string())?;
 
-        for cost in costs {
-            let left = self.db_tables.resources.count_item_for_unit(lord, cost.item_id).await;
-            self.bridge_sender.send(BridgeEvent::SendInventoryUpdate {
-                player_id: info.player_id,
-                unit_id: lord,
-                item_id: cost.item_id,
-                quantity_delta: -cost.quantity,
-                new_total: left.unwrap_or(0),
-            });
-        }
+        let moved: Vec<_> = costs.iter().map(|cost| (cost.item_id, -cost.quantity)).collect();
+        self.show_stock(info.player_id, lord, &moved).await;
         show_building(&self.db_tables, &self.bridge_sender, info.cell).await;
         tracing::info!("Site {action_id} started: {kind:?} on ({},{})", info.cell.q, info.cell.r);
         Ok(())
@@ -1462,6 +1454,51 @@ impl ActionProcessor {
         }
     }
 
+    /// The site goes, and the lord gets back the materials it has not used yet.
+    async fn stop_site(&self, info: &ActionInfo) -> Result<(), String> {
+        let failed = |e: sqlx::Error| format!("Erreur DB: {e}");
+        let kind = self.db_tables.actions.get_build_building_type(info.action_id).await?;
+        let costs = match kind {
+            Some(kind) if !self.dev_config.skip_resource_check() => self.game_state.building_costs(kind.into()),
+            _ => &[],
+        };
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let times = [info.start_time, info.completion_time];
+        let back = costs.iter().map(|cost| (cost.item_id, shared::left_over(cost.quantity, times, now)));
+        let back: Vec<_> = back.filter(|(_, quantity)| *quantity > 0).collect();
+        let lord = self.find_lord_unit_id(info.player_id).await?;
+
+        let mut tx = self.db_tables.pool.begin().await.map_err(failed)?;
+        BuildingsTable::drop_site(&mut tx, info.action_id).await.map_err(failed)?;
+        if let Some(lord) = lord {
+            for (item, quantity) in &back {
+                // The quality of what the site took is not kept.
+                let quality = shared::people::settings::ORDINARY_QUALITY / 100.0;
+                create_items(&mut tx, lord, *item, *quantity, quality).await.map_err(failed)?;
+            }
+        }
+        tx.commit().await.map_err(failed)?;
+
+        if let Some(lord) = lord {
+            self.show_stock(info.player_id, lord, &back).await;
+        }
+        Ok(())
+    }
+
+    /// Tells a player what their lord has now of each item, and how many more or fewer.
+    pub(crate) async fn show_stock(&self, player_id: u64, lord: u64, moved: &[(i32, i32)]) {
+        for (item_id, quantity_delta) in moved.iter().copied() {
+            let count = self.db_tables.resources.count_item_for_unit(lord, item_id).await;
+            self.bridge_sender.send(BridgeEvent::SendInventoryUpdate {
+                player_id,
+                unit_id: lord,
+                item_id,
+                quantity_delta,
+                new_total: count.unwrap_or(0),
+            });
+        }
+    }
+
     /// Gère l'échec d'une action (supprime le bâtiment si nécessaire)
     pub async fn fail_action(&self, action_id: u64) -> Result<(), String> {
         let mut active_actions = self.active_actions.write().await;
@@ -1478,7 +1515,7 @@ impl ActionProcessor {
 
             // A site that was under way: a new building goes, a growing one keeps its size.
             if action_info.action_type == ActionTypeEnum::BuildBuilding && started {
-                if let Err(e) = self.db_tables.buildings.drop_site(action_id).await {
+                if let Err(e) = self.stop_site(action_info).await {
                     tracing::error!(
                         "Failed to delete building {} after action failure: {}",
                         action_id,

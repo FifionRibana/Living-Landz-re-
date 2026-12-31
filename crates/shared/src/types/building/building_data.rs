@@ -52,6 +52,14 @@ impl Tier {
     }
 }
 
+/// What a site stopped now gives back out of a `quantity` of a material: it uses them little by
+/// little from its start to its end, in seconds. One that is begun is lost.
+pub fn left_over(quantity: i32, [start, end]: [u64; 2], now: u64) -> i32 {
+    let length = end.saturating_sub(start).max(1);
+    let left = end.saturating_sub(now).min(length);
+    (quantity.max(0) as u64 * left / length) as i32
+}
+
 /// The pieces of a size that stand, and what they are made with.
 #[derive(Debug, Copy, Clone, PartialEq)]
 pub struct Stage {
@@ -179,6 +187,13 @@ mod tests {
         assert_eq!(worked(&forge), [true, false]);
         forge.base_data.tiers = [site, None, None];
         assert_eq!(worked(&forge), [false]);
+    }
+
+    #[test]
+    fn a_stopped_site_gives_back_what_it_has_not_used() {
+        let left = |now| left_over(10, [1000, 2000], now);
+        assert_eq!([900, 1000, 1001, 1500, 1550, 1999, 2000, 3000].map(left), [10, 10, 9, 5, 4, 0, 0, 0]);
+        assert_eq!(left_over(10, [1000, 1000], 1000), 0);
     }
 
     #[test]

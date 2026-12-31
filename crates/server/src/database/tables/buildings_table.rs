@@ -153,14 +153,17 @@ impl BuildingsTable {
     }
 
     /// The site of an action stops: nothing of it is left.
-    pub async fn drop_site(&self, action_id: u64) -> Result<(), String> {
+    pub async fn drop_site(db: &mut PgConnection, action_id: u64) -> Result<(), sqlx::Error> {
         sqlx::query("DELETE FROM buildings.building_tiers WHERE action_id = $1")
             .bind(action_id as i64)
-            .execute(&self.pool)
-            .await
-            .map_err(|e| format!("Failed to drop site: {e}"))?;
+            .execute(&mut *db)
+            .await?;
         // A building has the number of the action that built its first size.
-        self.delete_building(action_id).await
+        sqlx::query("DELETE FROM buildings.buildings_base WHERE id = $1")
+            .bind(action_id as i64)
+            .execute(db)
+            .await?;
+        Ok(())
     }
 
     /// The action that builds something on a cell, if any.

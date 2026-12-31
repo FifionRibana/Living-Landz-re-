@@ -622,16 +622,7 @@ impl ActionProcessor {
                 reason: format!("{name} signe son premier objet d'exception : {item}, qualité {quality:.0}"),
             });
         }
-        for (item_id, quantity_delta) in moved {
-            let count = self.db_tables.resources.count_item_for_unit(lord, item_id).await;
-            self.bridge_sender.send(BridgeEvent::SendInventoryUpdate {
-                player_id: info.player_id,
-                unit_id: lord,
-                item_id,
-                quantity_delta,
-                new_total: count.unwrap_or(quantity_delta),
-            });
-        }
+        self.show_stock(info.player_id, lord, &moved).await;
         Ok(())
     }
 
