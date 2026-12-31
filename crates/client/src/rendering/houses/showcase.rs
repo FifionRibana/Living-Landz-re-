@@ -12,7 +12,7 @@ use bevy::window::WindowResolution;
 use shared::constants::METRES_PER_UNIT;
 
 use super::atlas::{self, HouseAtlas};
-use super::fold::{Fold, shadows};
+use super::fold::{Fold, House, shadows};
 use super::material::{HouseMaterial, ShadowMaterial};
 use super::samples::{SCALE, twelve_houses};
 
@@ -110,7 +110,7 @@ fn houses(
         Transform::from_translation(origin().extend(0.0)),
     ));
     commands.spawn((
-        Mesh2d(meshes.add(shadows(&twelve_houses()))),
+        Mesh2d(meshes.add(shadows(twelve_houses().iter().map(House::shadow)))),
         MeshMaterial2d(shadow_materials.add(ShadowMaterial::default())),
         Transform::from_translation(origin().extend(-300.0)),
     ));

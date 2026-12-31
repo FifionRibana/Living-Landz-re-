@@ -9,8 +9,9 @@ use hexx::{Hex, HexLayout};
 use shared::StreetData;
 use shared::constants::METRES_PER_UNIT;
 use shared::ground::{chance, to_ground, to_world};
+use shared::kit::{Front, Ridge, Roof, Wall};
 
-use super::fold::{Front, House, Ridge, Roof, Wall};
+use super::fold::House;
 
 /// By level, from 1 to 12: people in a cell, as in `BuildingTypeEnum::housing_capacity`.
 const PEOPLE: [f32; 13] = [0., 10., 17., 28., 45., 70., 105., 150., 210., 285., 370., 460., 555.];

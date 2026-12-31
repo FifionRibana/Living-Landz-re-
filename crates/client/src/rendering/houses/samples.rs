@@ -2,7 +2,9 @@
 
 use bevy::prelude::*;
 
-use super::fold::{Front::*, House, Ridge::*, Roof::*, Wall::*};
+use shared::kit::{Front::*, Ridge::*, Roof::*, Wall::*};
+
+use super::fold::House;
 
 /// Pixels per metre in the capture.
 pub const SCALE: f32 = 11.0;

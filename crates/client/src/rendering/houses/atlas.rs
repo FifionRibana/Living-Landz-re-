@@ -42,6 +42,10 @@ fn cell(name: &str) -> &'static Cell {
     PIECES.cells.get(name).unwrap_or_else(|| panic!("no piece {name} in the house atlas"))
 }
 
+pub fn has(name: &str) -> bool {
+    PIECES.cells.contains_key(name)
+}
+
 /// Width and height of a piece, in metres.
 pub fn size(name: &str) -> (f32, f32) {
     let cell = cell(name);
@@ -66,7 +70,11 @@ pub struct HouseAtlasLevels([Handle<Image>; 5]);
 #[derive(Resource)]
 pub struct HouseAtlas(pub Handle<Image>);
 
+/// Stops here when a building needs a piece that is not in the atlas.
 pub fn load(mut commands: Commands, assets: Res<AssetServer>) {
+    if let Err(e) = super::pieces::check() {
+        panic!("assets/data/batiments.json: {e}");
+    }
     commands.insert_resource(HouseAtlasLevels(
         LEVELS.map(|n| assets.load(format!("sprites/houses/atlas_{n}.png"))),
     ));

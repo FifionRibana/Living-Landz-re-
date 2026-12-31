@@ -5,6 +5,7 @@ mod atlas;
 mod fold;
 mod layout;
 mod material;
+mod pieces;
 #[cfg(any(test, feature = "showcase"))]
 mod samples;
 #[cfg(feature = "showcase")]
@@ -185,7 +186,7 @@ pub fn build_chunks(
                 commands.entity(entity).despawn();
             }
         }
-        let shadow = shadows(&houses);
+        let shadow = shadows(houses.iter().map(House::shadow));
         commands
             .spawn((
                 Name::new(format!("Houses_{}_{}", id.x, id.y)),

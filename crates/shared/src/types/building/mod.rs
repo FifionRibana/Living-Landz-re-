@@ -2,6 +2,7 @@ mod building_data;
 mod trees;
 
 mod enums;
+pub mod kit;
 mod lookups;
 mod slot_config;
 mod slot_layout;
