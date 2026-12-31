@@ -127,6 +127,7 @@ impl BuildingsTable {
             }
 
             let base_data = BuildingBaseData {
+                place: None,
                 id: id as u64,
                 category,
                 building_type_id: building_type_id as i16,

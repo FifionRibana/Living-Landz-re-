@@ -1400,6 +1400,7 @@ async fn finish_hamlet(
 
     let camp_data = shared::BuildingData {
         base_data: shared::BuildingBaseData {
+            place: None,
             id: camp_id as u64,
             category: shared::BuildingCategoryEnum::Residential,
             building_type_id: camp_type.to_id(),

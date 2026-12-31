@@ -120,8 +120,8 @@ fn cut(name: &str, from: Vec2, to: Vec2) -> [[f32; 2]; 4] {
 
 /// Every piece of the file has its pictures in the atlas.
 pub fn check() -> Result<(), String> {
-    for (kind, sizes) in BUILDINGS.iter() {
-        for (i, pieces) in sizes.iter().enumerate() {
+    for (kind, building) in BUILDINGS.iter() {
+        for (i, pieces) in building.sizes.iter().enumerate() {
             for (j, piece) in pieces.iter().enumerate() {
                 let object = (piece.kind == PieceKind::Object).then(|| format!("objet/{}", piece.what));
                 let sign = piece.sign.as_ref().map(|sign| format!("enseigne/{sign}"));

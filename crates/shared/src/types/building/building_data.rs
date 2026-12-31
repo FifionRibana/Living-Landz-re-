@@ -1,4 +1,5 @@
 use crate::{BuildingCategoryEnum, BuildingTypeEnum, TerrainChunkId, grid::GridCell};
+use super::land::Place;
 use bincode::{Decode, Encode};
 
 #[derive(Debug, Copy, Clone, Encode, Decode)]
@@ -9,6 +10,8 @@ pub struct BuildingBaseData {
     pub building_type_id: i16,
     pub chunk: TerrainChunkId,
     pub cell: GridCell,
+    /// Nothing for a dwelling: its houses find their places by themselves.
+    pub place: Option<Place>,
 
     pub created_at: u64,
 

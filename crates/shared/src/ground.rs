@@ -2,7 +2,8 @@
 
 use bevy::prelude::*;
 
-use crate::constants::METRES_PER_UNIT;
+use crate::constants::{CHUNK_SIZE, METRES_PER_UNIT};
+use crate::{TerrainChunkId, TerrainChunkSdfData};
 
 /// From an offset in world units to metres on the ground, and back.
 pub fn to_ground(world: Vec2) -> Vec2 {
@@ -12,6 +13,18 @@ pub fn to_ground(world: Vec2) -> Vec2 {
 
 pub fn to_world(ground: Vec2) -> Vec2 {
     Vec2::new(ground.x - ground.y, -(ground.x + ground.y) / 2.0) / METRES_PER_UNIT
+}
+
+/// Whether a point of a chunk, or just past it, is in the sea or in a lake, or at the very
+/// edge: 7 units, half the step of the grid. `shores` are the distances sent with the chunk.
+pub fn in_water(shores: &[TerrainChunkSdfData], chunk: &TerrainChunkId, pos: Vec2) -> bool {
+    let origin = Vec2::new(chunk.x as f32, chunk.y as f32) * CHUNK_SIZE;
+    let uv = ((pos - origin) / CHUNK_SIZE).clamp(Vec2::ZERO, Vec2::ONE);
+    shores.iter().any(|sdf| {
+        let points = sdf.resolution as usize;
+        let p = (uv * (points - 1) as f32).round();
+        sdf.values[p.y as usize * points + p.x as usize] < 140
+    })
 }
 
 /// A number from 0 to 1, the same on every machine: the sequence of a library generator

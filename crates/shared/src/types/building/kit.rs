@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
+use bevy::math::Vec2;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -356,6 +357,16 @@ fn single() -> u32 {
 }
 
 impl Piece {
+    /// The ground it takes: along the street, then away from it.
+    pub fn footprint(&self) -> Vec2 {
+        match self.kind {
+            PieceKind::Round => Vec2::splat(2.0 * self.radius),
+            PieceKind::Object => Vec2::new(1.6, 0.6),
+            _ if self.face % 2 == 1 => Vec2::new(self.depth, self.width),
+            _ => Vec2::new(self.width, self.depth),
+        }
+    }
+
     fn check(&self) -> Result<(), String> {
         let missing = |key: &str| Err(format!("a piece of this kind needs \"{key}\""));
         match self.kind {
@@ -375,20 +386,49 @@ impl Piece {
     }
 }
 
-/// For each size, the pieces it adds to the one before.
-pub type Sizes = [Vec<Piece>; 3];
-
-/// Read at the first use. The game does not start with a file that has a mistake.
-pub static BUILDINGS: LazyLock<HashMap<BuildingTypeEnum, Sizes>> =
-    LazyLock::new(|| read(FILE).unwrap_or_else(|e| panic!("assets/data/batiments.json: {e}")));
-
-/// The pieces of a building of size 1 to 3, in the order they are built. None for a dwelling
-/// or a work drawn from cell to cell.
-pub fn pieces(kind: BuildingTypeEnum, size: usize) -> impl Iterator<Item = &'static Piece> {
-    BUILDINGS.get(&kind).into_iter().flat_map(move |sizes| sizes.iter().take(size)).flatten()
+/// Where a building belongs.
+#[derive(Clone, Copy, PartialEq, Debug, Deserialize)]
+pub enum Manner {
+    /// Among the houses.
+    #[serde(rename = "maison")]
+    House,
+    #[serde(rename = "terrain")]
+    Yard,
+    /// Away from the dwellings.
+    #[serde(rename = "ecart")]
+    Apart,
+    #[serde(rename = "public")]
+    Public,
+    /// At the edge of the water.
+    #[serde(rename = "eau")]
+    Water,
+    #[serde(rename = "defense")]
+    Defense,
 }
 
-fn read(file: &str) -> Result<HashMap<BuildingTypeEnum, Sizes>, String> {
+#[derive(Debug)]
+pub struct Building {
+    pub manner: Manner,
+    /// For each size, the pieces it adds to the one before.
+    pub sizes: [Vec<Piece>; 3],
+    /// Its main body, alone on the street: all there is when the cell has no room for more.
+    alone: Piece,
+}
+
+/// Read at the first use. The game does not start with a file that has a mistake.
+pub static BUILDINGS: LazyLock<HashMap<BuildingTypeEnum, Building>> =
+    LazyLock::new(|| read(FILE).unwrap_or_else(|e| panic!("assets/data/batiments.json: {e}")));
+
+/// The pieces of a building of size 1 to 3, in the order they are built; its main body only for
+/// 0. None for a dwelling or a work drawn from cell to cell.
+pub fn pieces(kind: BuildingTypeEnum, size: usize) -> impl Iterator<Item = &'static Piece> {
+    let building = BUILDINGS.get(&kind);
+    let alone = building.filter(|_| size == 0).map(|b| &b.alone);
+    let sizes = building.into_iter().flat_map(move |b| b.sizes.iter().take(size)).flatten();
+    alone.into_iter().chain(sizes)
+}
+
+fn read(file: &str) -> Result<HashMap<BuildingTypeEnum, Building>, String> {
     #[derive(Deserialize)]
     struct File {
         batiments: HashMap<String, Entry>,
@@ -396,6 +436,7 @@ fn read(file: &str) -> Result<HashMap<BuildingTypeEnum, Sizes>, String> {
     #[derive(Deserialize)]
     struct Entry {
         id: i16,
+        facon: Manner,
         tailles: [Vec<Value>; 3],
     }
     let file: File = serde_json::from_str(file).map_err(|e| e.to_string())?;
@@ -403,7 +444,7 @@ fn read(file: &str) -> Result<HashMap<BuildingTypeEnum, Sizes>, String> {
     for (name, entry) in file.batiments {
         let kind = BuildingTypeEnum::from_id(entry.id)
             .ok_or_else(|| format!("{name}: no building has the number {}", entry.id))?;
-        let mut sizes = Sizes::default();
+        let mut sizes: [Vec<Piece>; 3] = Default::default();
         for (i, values) in entry.tailles.into_iter().enumerate() {
             for (j, value) in values.into_iter().enumerate() {
                 let at = |e: String| format!("{name}, size {}, piece {}: {e}", i + 1, j + 1);
@@ -412,7 +453,10 @@ fn read(file: &str) -> Result<HashMap<BuildingTypeEnum, Sizes>, String> {
                 sizes[i].push(piece);
             }
         }
-        if buildings.insert(kind, sizes).is_some() {
+        let body = sizes[0].iter().find(|p| !matches!(p.kind, PieceKind::Ground | PieceKind::Fence));
+        let mut alone = body.ok_or_else(|| format!("{name}, size 1: nothing stands there"))?.clone();
+        (alone.x, alone.y) = (0.0, alone.footprint().y / 2.0);
+        if buildings.insert(kind, Building { manner: entry.facon, sizes, alone }).is_some() {
             return Err(format!("{name}: the number {} is there twice", entry.id));
         }
     }
@@ -449,7 +493,7 @@ mod tests {
     #[test]
     fn a_mistake_is_named() {
         let error = |id: i16, piece: &str| {
-            let file = format!(r#"{{"batiments": {{"forge": {{"id": {id}, "tailles": [[], [{piece}], []]}}}}}}"#);
+            let file = format!(r#"{{"batiments": {{"forge": {{"id": {id}, "facon": "terrain", "tailles": [[], [{piece}], []]}}}}}}"#);
             read(&file).unwrap_err()
         };
         for (id, piece, words) in [

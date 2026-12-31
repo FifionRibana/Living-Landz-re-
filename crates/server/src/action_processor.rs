@@ -516,6 +516,7 @@ impl ActionProcessor {
         }
         let site = shared::BuildingData {
             base_data: shared::BuildingBaseData {
+                place: None,
                 id: action_id,
                 category: kind.category(),
                 building_type_id: kind.to_id(),
