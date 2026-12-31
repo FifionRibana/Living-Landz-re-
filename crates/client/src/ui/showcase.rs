@@ -11,7 +11,9 @@ use bevy::render::view::window::screenshot::{Screenshot, ScreenshotCaptured, sav
 use bevy::window::WindowResolution;
 
 use shared::grid::GridCell;
-use shared::{BuildingTypeEnum, OrganizationType, ProfessionEnum};
+use shared::atlas::BuildingAtlas;
+use shared::kit::BUILDINGS;
+use shared::{BuildingCategoryEnum, BuildingTypeEnum, OrganizationType, ProfessionEnum};
 
 use super::fabric::FabricPlugin;
 use super::sample;
@@ -19,7 +21,7 @@ use super::screens::clock::{Now, Season};
 use super::screens::facts::{Person, Task};
 use super::screens::orders::Order;
 use super::screens::pages::Subject;
-use super::screens::sheet::{CellSheet, Offer, Page};
+use super::screens::sheet::{CellSheet, Offer, Page, Room};
 use super::screens::*;
 use super::systems::panels::auth::{login, register};
 use super::systems::panels::character_creation::{character, resources::CharacterCreationState};
@@ -35,7 +37,7 @@ use crate::states::{GameView, Overlay};
 type Draw = fn(&mut ChildSpawnerCommands, &mut Kit);
 
 /// File name, close to the capture's, fabric tint, content.
-const SCREENS: [(&str, f32, Draw); 48] = [
+const SCREENS: [(&str, f32, Draw); 49] = [
     ("00_connexion", 0.0, login),
     ("00_compte", 0.0, register),
     ("00_personnage", 0.0, |p, kit| {
@@ -49,6 +51,7 @@ const SCREENS: [(&str, f32, Draw); 48] = [
     ("02_bandeau_reduit", 0.3, reduced_screen),
     ("04_fiche_case", 0.3, cell_screen),
     ("05_fiche_atelier", 0.3, workshop_screen),
+    ("05_fiche_moulin", 0.3, mill_screen),
     ("05_avant_un_ordre", 0.3, before_work_screen),
     ("05_ordre_fatigue", 0.3, |p, kit| {
         question_screen(p, kit, false)
@@ -359,6 +362,7 @@ fn tasks(theme: &Theme) -> Vec<Task> {
         .map(|(i, (_, _, place, name, end, done))| Task {
             token: None,
             work: Some(i as u64),
+            site: None,
             name: (*name).into(),
             icon: "production",
             done: *done,
@@ -396,8 +400,11 @@ fn header(kit: &Kit, view: GameView, side: Overlay) -> header::Header {
     }
 }
 
-fn building(theme: &Theme, name: &str) -> Option<Handle<Image>> {
-    Some(theme.image(&format!("sprites/buildings/{name}_01.png")))
+fn building(theme: &Theme, kind: BuildingTypeEnum) -> Option<Handle<Image>> {
+    let mut atlas = BuildingAtlas::default();
+    atlas.load();
+    let name = atlas.get_variations(kind)?.first()?;
+    Some(theme.image(&format!("sprites/buildings/{name}.png")))
 }
 
 fn row_of_people(theme: &Theme, chosen: Option<u64>) -> map::People {
@@ -415,7 +422,7 @@ fn row_of_people(theme: &Theme, chosen: Option<u64>) -> map::People {
         .collect();
     let around = faces.split_off(1);
     map::People {
-        building: building(theme, "forge"),
+        building: building(theme, BuildingTypeEnum::Forge),
         here: faces,
         around,
         by_free: false,
@@ -458,6 +465,7 @@ fn cell_sheet(theme: &Theme) -> CellSheet {
         trees: Some("Chêne, hêtre et charme".into()),
         icon: None,
         picture: theme.image("ui/backgrounds/terrain_TropicalDeciduousForest.jpg"),
+        thumbnail: false,
         shore: Key::Inland,
         levels: None,
         lines: vec![],
@@ -473,6 +481,9 @@ fn cell_sheet(theme: &Theme) -> CellSheet {
         can_build: true,
         can_found: false,
         built: false,
+        size: None,
+        grows: None,
+        site: None,
         offers: vec![],
         plan: None,
     }
@@ -489,13 +500,15 @@ fn workshop_screen(p: &mut ChildSpawnerCommands, kit: &mut Kit) {
     let mut under_way = tasks(&theme).into_iter();
     CellSheet {
         title: "Forge".into(),
-        icon: building(&theme, "forge"),
+        icon: building(&theme, BuildingTypeEnum::Forge),
         picture: theme.image("ui/backgrounds/building_forge.jpg"),
         levels: Some([3.5, 4.0]),
-        lines: vec![under_way.next(), under_way.next(), None],
+        lines: vec![under_way.next(), under_way.next()],
         gathers: vec![],
         can_build: false,
         built: true,
+        size: Some([2, 3]),
+        grows: Some((BuildingTypeEnum::Forge, 3)),
         ..cell_sheet(&theme)
     }
     .draw(p, kit);
@@ -507,7 +520,7 @@ fn before_work_screen(p: &mut ChildSpawnerCommands, kit: &mut Kit) {
     let (page, offer, plan) = sample::plan(&everyone(&theme));
     CellSheet {
         title: "Forge".into(),
-        icon: building(&theme, "forge"),
+        icon: building(&theme, BuildingTypeEnum::Forge),
         picture: theme.image("ui/backgrounds/building_forge.jpg"),
         page,
         offers: vec![offer],
@@ -518,23 +531,46 @@ fn before_work_screen(p: &mut ChildSpawnerCommands, kit: &mut Kit) {
     .draw(p, kit);
 }
 
-fn offers(theme: &Theme) -> Vec<Offer> {
-    [
-        (BuildingTypeEnum::Campement, "base_camp"),
-        (BuildingTypeEnum::Forge, "forge"),
-        (BuildingTypeEnum::Fonderie, "smelter"),
-        (BuildingTypeEnum::AtelierCharpentier, "carpenter_workshop"),
-    ]
-    .into_iter()
-    .map(|(kind, image)| Offer {
-        order: Order::Build(kind),
-        name: text::building(kind).into(),
-        image: building(theme, image),
-        time: None,
-        about: Subject::Building(kind),
-        costs: vec![sample::cost("Bois", 20, 24), sample::cost("Pierre", 10, 4)],
-    })
-    .collect()
+/// The menu, as the seed of the server fills it.
+fn offers(theme: &Theme, categories: &[BuildingCategoryEnum]) -> Vec<Offer> {
+    let game = sample::game();
+    let kinds = game.buildable(categories);
+    kinds
+        .map(|kind| Offer {
+            order: Order::Build(kind),
+            name: Subject::Building(kind).name(&game),
+            image: building(theme, kind),
+            time: (game.building_type(kind))
+                .map(|kind| clock::duration(kind.construction_duration_seconds)),
+            about: Subject::Building(kind),
+            costs: (game.building_costs(kind.to_id().into()).iter())
+                .map(|cost| sample::cost(&game.item_name(cost.item_id, 1), cost.quantity, 24))
+                .collect(),
+            room: BUILDINGS.contains_key(&kind).then_some(match kind.to_id() % 7 {
+                0 => Room::Size(0),
+                1 => Room::None(shared::land::NoRoom::Streets),
+                2..4 => Room::Size(2),
+                _ => Room::Size(3),
+            }),
+        })
+        .collect()
+}
+
+/// A building without a picture of its own: the thumbnail from the kit.
+fn mill_screen(p: &mut ChildSpawnerCommands, kit: &mut Kit) {
+    let theme = kit.theme.clone();
+    map_with(p, kit, Overlay::None, None);
+    let image = building(&theme, BuildingTypeEnum::Moulin);
+    CellSheet {
+        title: "Moulin".into(),
+        about: Subject::Building(BuildingTypeEnum::Moulin),
+        icon: image.clone(),
+        picture: image.unwrap_or_default(),
+        thumbnail: true,
+        built: true,
+        ..cell_sheet(&theme)
+    }
+    .draw(p, kit);
 }
 
 fn choice_screen(p: &mut ChildSpawnerCommands, kit: &mut Kit) {
@@ -542,7 +578,7 @@ fn choice_screen(p: &mut ChildSpawnerCommands, kit: &mut Kit) {
     map_with(p, kit, Overlay::None, None);
     CellSheet {
         page: Page::Buildings(0),
-        offers: offers(&theme),
+        offers: offers(&theme, &[]),
         ..cell_sheet(&theme)
     }
     .draw(p, kit);
@@ -595,7 +631,7 @@ fn works(p: &mut ChildSpawnerCommands, kit: &mut Kit, tab: usize) {
         tab,
         street: Some((3, 160)),
         home: 0,
-        homes: offers(&theme),
+        homes: offers(&theme, sheet::HOMES),
         free: true,
         sites: 1,
     }
@@ -649,18 +685,14 @@ fn people(p: &mut ChildSpawnerCommands, kit: &mut Kit, tab: usize, detail: usize
 fn domain(p: &mut ChildSpawnerCommands, kit: &mut Kit, tab: usize) {
     let theme = kit.theme.clone();
     header(kit, GameView::Domain, Overlay::None).draw(p, kit);
+    let game = sample::game();
     let buildings = [
-        (
-            BuildingTypeEnum::AtelierCharpentier,
-            "carpenter_workshop",
-            4.0,
-            (1, 2),
-        ),
-        (BuildingTypeEnum::Cuisine, "kitchen", 3.5, (1, 2)),
-        (BuildingTypeEnum::Ecurie, "stable", 3.5, (1, 2)),
-        (BuildingTypeEnum::Ferme, "farm", 4.0, (1, 2)),
-        (BuildingTypeEnum::Forge, "forge", 3.5, (2, 2)),
-        (BuildingTypeEnum::PlaceMarche, "marketplace", 3.5, (6, 8)),
+        (BuildingTypeEnum::AtelierCharpentier, 4.0, (1, 2)),
+        (BuildingTypeEnum::Cuisine, 3.5, (1, 2)),
+        (BuildingTypeEnum::Ecurie, 3.5, (1, 2)),
+        (BuildingTypeEnum::Moulin, 4.0, (1, 2)),
+        (BuildingTypeEnum::Forge, 3.5, (2, 2)),
+        (BuildingTypeEnum::PlaceMarche, 3.5, (6, 8)),
     ];
     domain::DomainScreen {
         tab,
@@ -678,10 +710,10 @@ fn domain(p: &mut ChildSpawnerCommands, kit: &mut Kit, tab: usize) {
         free: 1,
         buildings: buildings
             .into_iter()
-            .map(|(kind, image, quality, lines)| domain::Building {
+            .map(|(kind, quality, lines)| domain::Building {
                 cell: cell_at(0),
-                name: text::building(kind),
-                image: building(&theme, image),
+                name: Subject::Building(kind).name(&game),
+                image: building(&theme, kind),
                 quality,
                 state: 4.0,
                 lines,
@@ -758,7 +790,7 @@ fn book_screen(p: &mut ChildSpawnerCommands, kit: &mut Kit, subject: Subject) {
             .collect(),
         page: Some(pages::page(&game, &home, subject)),
         image: matches!(subject, Subject::Building(_))
-            .then(|| building(&kit.theme, "forge"))
+            .then(|| building(&kit.theme, BuildingTypeEnum::Forge))
             .flatten(),
         searching: false,
     }

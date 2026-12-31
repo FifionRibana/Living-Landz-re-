@@ -5,7 +5,7 @@
 use bevy::{prelude::*, sprite_render::Material2dPlugin};
 
 use crate::rendering::debug_voronoi;
-use crate::rendering::terrain::materials::{BuildingMaterial, TerrainMaterial};
+use crate::rendering::terrain::materials::TerrainMaterial;
 use crate::states::AppState;
 
 use super::debug;
@@ -18,7 +18,6 @@ pub struct TerrainPlugin;
 impl Plugin for TerrainPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(Material2dPlugin::<TerrainMaterial>::default())
-            .add_plugins(Material2dPlugin::<BuildingMaterial>::default())
             .init_resource::<debug::ChunkDebugEnabled>()
             .init_resource::<debug_voronoi::OrgVoronoiDebug>()
             .init_resource::<debug_voronoi::MistVoronoiDebug>()
@@ -33,7 +32,6 @@ impl Plugin for TerrainPlugin {
                     systems::initialize_terrain,
                     systems::create_terrain_global_textures,
                     systems::spawn_terrain,
-                    systems::spawn_building,
                     debug::toggle_chunk_debug,
                     debug::sync_debug_uniforms,
                     debug::draw_shore_type_gizmos,

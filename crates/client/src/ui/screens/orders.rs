@@ -35,7 +35,7 @@ pub enum Order {
     Dissolve,
     /// Debug: how many times faster the actions to come run.
     Speed(u64),
-    /// Stop a work, which would repeat.
+    /// Stop a work, which would repeat, or the site of a building.
     Stop(u64),
     /// Debug: end an action now.
     Finish(u64),
@@ -121,6 +121,9 @@ pub(super) fn send(
             }
             Order::Stop(action) => {
                 orders.stops.write(SendStopWork(action));
+                if matches!(nav.page, Page::StopSite(_)) {
+                    nav.page = Page::Overview;
+                }
                 continue;
             }
             Order::Finish(action) => {

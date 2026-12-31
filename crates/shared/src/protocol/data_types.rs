@@ -71,6 +71,7 @@ pub struct TerritoryContourChunkData {
 pub struct GameDataPayload {
     pub items: Vec<ItemDefinitionNet>,
     pub recipes: Vec<RecipeNet>,
+    pub building_types: Vec<BuildingTypeNet>,
     pub construction_costs: Vec<ConstructionCostNet>,
     pub harvest_yields: Vec<HarvestYieldNet>,
     pub tree_species: Vec<crate::TreeSpecies>,
@@ -115,6 +116,15 @@ pub struct RecipeNet {
 pub struct RecipeIngredientNet {
     pub item_id: i32,
     pub quantity: i32,
+}
+
+#[derive(Debug, Clone, Encode, Decode, Serialize, Deserialize)]
+pub struct BuildingTypeNet {
+    pub id: i16,
+    pub category_id: i16,
+    pub construction_duration_seconds: i32,
+    /// The server accepts to build it.
+    pub buildable: bool,
 }
 
 #[derive(Debug, Clone, Encode, Decode, Serialize, Deserialize)]

@@ -9,8 +9,10 @@ use hexx::{Hex, HexLayout};
 use shared::StreetData;
 use shared::constants::METRES_PER_UNIT;
 use shared::ground::{chance, to_ground, to_world};
+use shared::kit::{Front, Ridge, Roof, Wall};
+use shared::land::Rect;
 
-use super::fold::{Front, House, Ridge, Roof, Wall};
+use super::fold::House;
 
 /// By level, from 1 to 12: people in a cell, as in `BuildingTypeEnum::housing_capacity`.
 const PEOPLE: [f32; 13] = [0., 10., 17., 28., 45., 70., 105., 150., 210., 285., 370., 460., 555.];
@@ -20,49 +22,6 @@ const FLOORS: [u32; 13] = [0, 1, 1, 1, 2, 2, 2, 2, 3, 3, 4, 4, 5];
 const MOST_FLOORS: u32 = 5;
 /// Plots tried in each cell.
 const TRIES: i64 = 40;
-
-/// A rectangle on the ground.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Rect {
-    pub center: Vec2,
-    pub axis: Vec2,
-    pub half: Vec2,
-}
-
-impl Rect {
-    fn shifted(self, by: Vec2) -> Rect {
-        Rect { center: self.center + by, ..self }
-    }
-
-    pub fn corners(&self, margin: f32) -> [Vec2; 4] {
-        let (u, v) = (self.axis * (self.half.x + margin), self.axis.perp() * (self.half.y + margin));
-        [self.center - u - v, self.center + u - v, self.center + u + v, self.center - u + v]
-    }
-
-    pub fn contains(&self, p: Vec2, margin: f32) -> bool {
-        let p = p - self.center;
-        p.dot(self.axis).abs() < self.half.x + margin
-            && p.dot(self.axis.perp()).abs() < self.half.y + margin
-    }
-
-    /// Whether two rectangles overlap by more than `slack` on each side.
-    pub fn touches(&self, other: &Rect, slack: f32) -> bool {
-        let reach = self.half.length() + other.half.length();
-        if self.center.distance_squared(other.center) > reach * reach {
-            return false;
-        }
-        let (a, b) = (self.corners(-slack), other.corners(-slack));
-        let span = |points: &[Vec2; 4], axis: Vec2| {
-            points.iter().map(|p| p.dot(axis)).fold((f32::MAX, f32::MIN), |(low, high), d| {
-                (low.min(d), high.max(d))
-            })
-        };
-        [self.axis, self.axis.perp(), other.axis, other.axis.perp()].iter().all(|axis| {
-            let (a, b) = (span(&a, *axis), span(&b, *axis));
-            a.1 > b.0 && b.1 > a.0
-        })
-    }
-}
 
 /// A place for one house.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -208,8 +167,8 @@ fn yard_plots(layout: &HexLayout, cell: Hex, strips: &[Rect]) -> impl Iterator<I
 
 /// The plots of a cell that hinder nothing. A plot gives way to ANY plot that comes before
 /// it, even one that was itself refused for another plot: otherwise the answer would depend
-/// on cells further and further away.
-fn free_plots(layout: &HexLayout, streets: &[Street], cell: Hex) -> Vec<Plot> {
+/// on cells further and further away. The lands of the buildings hinder as the streets do.
+fn free_plots(layout: &HexLayout, streets: &[Street], lands: &[(Hex, Rect)], cell: Hex) -> Vec<Plot> {
     // The offsets are small whatever the place on the map, so the numbers stay exact.
     let layout = &HexLayout { origin: Vec2::ZERO, ..layout.clone() };
     let offset = |to: Hex, from: Hex| to_ground(layout.hex_to_world_pos(to - from));
@@ -229,8 +188,10 @@ fn free_plots(layout: &HexLayout, streets: &[Street], cell: Hex) -> Vec<Plot> {
         let by = offset(other, cell);
         all.extend(yard_plots(layout, other, &strips).map(|p| Plot { rect: p.rect.shifted(by), ..p }));
     }
-    let strips = strips(cell, &mut near.iter());
-    all.retain(|p| !strips.iter().any(|strip| p.rect.touches(strip, 0.0)));
+    let mut taken = strips(cell, &mut near.iter());
+    let lands = lands.iter().filter(|(on, _)| on.unsigned_distance_to(cell) <= 1);
+    taken.extend(lands.map(|(on, land)| land.shifted(offset(*on, cell))));
+    all.retain(|p| !taken.iter().any(|strip| p.rect.touches(strip, 0.0)));
     all.iter()
         .filter(|p| p.cell == cell && !all.iter().any(|q| q.key < p.key && p.rect.touches(&q.rect, 0.15)))
         .copied()
@@ -322,16 +283,18 @@ impl Look {
 }
 
 /// The houses of a cell of level 1 to 12. `streets` are at least those that come near it,
+/// and `lands` the ground of the buildings around it, each from the centre of its own cell.
 /// `buildable` gets rectangles from the centre of the cell.
 pub fn houses(
     layout: &HexLayout,
     streets: &[Street],
+    lands: &[(Hex, Rect)],
     cell: Hex,
     level: usize,
     Look { wall, roof, seed }: Look,
     buildable: impl Fn(&Rect) -> bool,
 ) -> Vec<House> {
-    place(free_plots(layout, streets, cell), level, seed, buildable)
+    place(free_plots(layout, streets, lands, cell), level, seed, buildable)
         .into_iter()
         .map(|Placed { plot, rect, floors, level }| {
             let draw = |k| plot.chance(0, k);
@@ -376,6 +339,8 @@ mod tests {
     use super::*;
     use shared::grid::GridCell;
     use shared::constants::{HEX_RATIO, HEX_SIZE};
+    use shared::kit::BUILDINGS;
+    use shared::land::place as place_building;
 
     fn layout() -> HexLayout {
         HexLayout::flat().with_scale(HEX_RATIO * HEX_SIZE)
@@ -418,7 +383,7 @@ mod tests {
     }
 
     fn all(streets: &[Street], cell: Hex, level: usize) -> Vec<Placed> {
-        place(free_plots(&layout(), streets, cell), level, 7, |_| true)
+        place(free_plots(&layout(), streets, &[], cell), level, 7, |_| true)
     }
 
     /// Near the origin, then at the end of a map of 400 km.
@@ -483,6 +448,55 @@ mod tests {
         }
     }
 
+    /// `verifier_village` in the reference.
+    #[test]
+    fn houses_make_way_for_the_buildings() {
+        for middle in MIDDLES {
+            let streets_data = streets(middle);
+            let streets = cut(&streets_data);
+            let offset = |cell: Hex| to_ground(layout().hex_to_world_pos(cell - middle));
+            let mut kinds: Vec<_> = BUILDINGS.keys().copied().collect();
+            kinds.sort_unstable_by_key(|kind| kind.to_id());
+            // A building on one cell out of three.
+            let built = middle.range(5).filter(|c| (c.x - c.y).rem_euclid(3) == 0);
+            let lands: Vec<(Hex, Rect)> = built
+                .zip(kinds.iter().cycle())
+                .filter_map(|(cell, kind)| {
+                    let (place, _) = place_building(&layout(), cell, *kind, &streets_data, |_, _| true)?;
+                    Some((cell, place.kept(*kind)))
+                })
+                .collect();
+            let placed: Vec<Rect> = lands.iter().map(|(cell, land)| land.shifted(offset(*cell))).collect();
+            assert!(placed.len() > 25);
+            for (i, a) in placed.iter().enumerate() {
+                assert!(!placed[..i].iter().any(|b| a.touches(b, 0.0)));
+            }
+            let mut count = [0, 0];
+            let mut in_the_way = 0;
+            // Houses on every cell, also beside a building as in the reference.
+            for cell in middle.range(5) {
+                let houses = |lands: &[(Hex, Rect)]| {
+                    place(free_plots(&layout(), &streets, lands, cell), 12, 7, |_| true)
+                };
+                let near: Vec<_> = lands.iter().filter(|(c, _)| c.unsigned_distance_to(cell) <= 1).copied().collect();
+                let making_way = houses(&lands);
+                count[0] += making_way.len();
+                count[1] += houses(&[]).len();
+                in_the_way += free_plots(&layout(), &streets, &[], cell)
+                    .iter()
+                    .filter(|p| placed.iter().any(|land| p.rect.shifted(offset(cell)).touches(land, 0.01)))
+                    .count();
+                assert!(making_way.iter().map(|h| h.plot).eq(houses(&near).iter().map(|h| h.plot)));
+                for house in making_way {
+                    let house = house.rect.shifted(offset(cell));
+                    assert!(!placed.iter().any(|land| house.touches(land, 0.01)));
+                }
+            }
+            // Many plots are in the way, and most houses find another one.
+            assert!(in_the_way > 50 && count[0] * 3 > count[1] * 2, "{in_the_way} {count:?}");
+        }
+    }
+
     #[test]
     fn houses_stand_along_the_street_and_face_it() {
         let streets = cut(&streets(Hex::ZERO));
@@ -516,7 +530,7 @@ mod tests {
 
     #[test]
     fn a_cell_shows_the_materials_and_the_seed_it_is_given() {
-        let cell = |look| houses(&layout(), &[], Hex::ZERO, 8, look, |_| true);
+        let cell = |look| houses(&layout(), &[], &[], Hex::ZERO, 8, look, |_| true);
         let look = Look { wall: Wall::Basalt, roof: Roof::Shingle, seed: 1 };
         let (first, second) = (cell(look), cell(Look { seed: 2, ..look }));
         assert!(first.iter().all(|h| h.wall == Wall::Basalt && h.roof == Roof::Shingle));
@@ -527,7 +541,7 @@ mod tests {
 
     #[test]
     fn refused_ground_stays_empty() {
-        let houses = houses(&layout(), &[], Hex::ZERO, 12, Look::of(7, 12), |r| r.center.x > 0.0);
+        let houses = houses(&layout(), &[], &[], Hex::ZERO, 12, Look::of(7, 12), |r| r.center.x > 0.0);
         assert!(!houses.is_empty() && houses.iter().all(|h| h.center.x > 0.0));
     }
 }

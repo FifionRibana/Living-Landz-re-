@@ -7,11 +7,15 @@ use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
 };
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 
-use crate::road::RoadSegment;
-use crate::{database::client::DatabaseTables, database::tables::consume_items};
-use crate::{dev::DevConfig, networking::server::bridge::BridgeSender};
+use crate::road::{RoadSegment, street_path};
+use crate::database::client::DatabaseTables;
+use crate::database::tables::{BuildingsTable, consume_items, create_items};
+use crate::dev::DevConfig;
+use crate::networking::server::bridge::{BridgeEvent, BridgeSender};
+use crate::world::placement::{can_grow, can_lay_street, choose_place, show_building};
+use crate::world::resources::WorldGlobalState;
 use shared::GameState;
 
 /// Convertit une cellule hexagonale en position monde (en pixels)
@@ -60,8 +64,11 @@ pub struct ActionProcessor {
     pub(crate) dev_config: Arc<DevConfig>,
     // Cache des actions actives en mémoire pour éviter les requêtes DB constantes
     pub(crate) active_actions: Arc<RwLock<HashMap<u64, ActionInfo>>>,
+    /// The cells where people work, as everyone was last told.
+    worked: Mutex<HashSet<GridCell>>,
     pub(crate) bridge_sender: Arc<BridgeSender>,
     map_name: String,
+    world: Arc<WorldGlobalState>,
 }
 
 impl ActionProcessor {
@@ -72,6 +79,7 @@ impl ActionProcessor {
         dev_config: Arc<DevConfig>,
         bridge_sender: Arc<BridgeSender>,
         map_name: String,
+        world: Arc<WorldGlobalState>,
     ) -> Self {
         Self {
             db_tables,
@@ -79,8 +87,10 @@ impl ActionProcessor {
             grid_config,
             dev_config,
             active_actions: Arc::new(RwLock::new(HashMap::new())),
+            worked: Mutex::default(),
             bridge_sender,
             map_name,
+            world,
         }
     }
 
@@ -134,12 +144,29 @@ impl ActionProcessor {
 
         // Traiter les actions terminées InProgress -> Completed
         self.process_completed_actions(current_time).await;
+
+        self.show_work().await;
+    }
+
+    /// Tells everyone in which buildings people started or stopped working.
+    async fn show_work(&self) {
+        let here: HashSet<GridCell> = {
+            let actions = self.active_actions.read().await;
+            let works = actions.values().filter(|info| info.action_type.is_work() && info.is_active());
+            works.map(|info| info.cell).collect()
+        };
+        let mut told = self.worked.lock().await;
+        for cell in here.symmetric_difference(&told) {
+            show_building(&self.db_tables, &self.bridge_sender, *cell).await;
+        }
+        *told = here;
     }
 
     /// Traite les actions Pending qui doivent passer à InProgress
     async fn process_pending_actions(&self, _current_time: u64) {
         let mut active_actions = self.active_actions.write().await;
         let mut to_start = Vec::new();
+        let mut not_started = Vec::new();
 
         // Trouver les actions Pending qui doivent démarrer
         for (action_id, action_info) in active_actions.iter() {
@@ -167,22 +194,25 @@ impl ActionProcessor {
                     continue;
                 }
 
-                // Si c'est une action BuildBuilding, créer le bâtiment en construction
-                if action_info.action_type == ActionTypeEnum::BuildBuilding
-                    && let Err(e) = self
-                        .create_building_for_action(action_id, action_info)
-                        .await
-                {
-                    tracing::error!("Failed to create building for action {}: {}", action_id, e);
-                    // Continue quand même, l'action peut se terminer mais sans bâtiment
-                }
-
-                // Si c'est une action BuildRoad, créer le segment de route
-                if action_info.action_type == ActionTypeEnum::BuildRoad
-                    && let Err(e) = self.create_road_for_action(action_id, action_info).await
-                {
-                    tracing::error!("Failed to create road for action {}: {}", action_id, e);
-                    // Continue quand même
+                let (started, refusal) = match action_info.action_type {
+                    ActionTypeEnum::BuildBuilding => {
+                        (self.start_site(action_id, action_info).await, "Le chantier ne peut pas commencer")
+                    }
+                    ActionTypeEnum::BuildRoad => {
+                        (self.create_road_for_action(action_id, action_info).await, "La rue n'est pas tracée")
+                    }
+                    _ => (Ok(()), ""),
+                };
+                if let Err(reason) = started {
+                    tracing::error!("Action {action_id} not started: {reason}");
+                    self.bridge_sender.send(BridgeEvent::SendActionError {
+                        player_id: action_info.player_id,
+                        reason: format!("{refusal}. {reason}"),
+                    });
+                    // Nothing of it is on the map.
+                    action_info.status = ActionStatusEnum::Pending;
+                    not_started.push(action_id);
+                    continue;
                 }
 
                 // Envoyer notification au joueur via lightyear bridge
@@ -224,6 +254,13 @@ impl ActionProcessor {
                     action_id,
                     action_info.player_id
                 );
+            }
+        }
+
+        drop(active_actions);
+        for action_id in not_started {
+            if let Err(e) = self.fail_action(action_id).await {
+                tracing::error!("Failed to end action {action_id}: {e}");
             }
         }
     }
@@ -288,95 +325,18 @@ impl ActionProcessor {
                     continue;
                 }
 
-                // Si c'est une action BuildBuilding, consommer les matériaux puis marquer comme construit
+                // The materials were taken when the site started.
                 if action_info.action_type == ActionTypeEnum::BuildBuilding {
-                    // 1. Get building type ID from action
-                    let bt_id = self
-                        .db_tables
-                        .actions
-                        .get_build_building_type(action_id)
-                        .await
-                        .ok()
-                        .flatten();
-
-                    // 2. Consume construction materials
-                    if !self.dev_config.skip_resource_check()
-                        && let Some(bt_id) = bt_id
-                    {
-                        let costs = self.game_state.building_costs(bt_id as i32);
-
-                        if !costs.is_empty() {
-                            match self.find_lord_unit_id(action_info.player_id).await {
-                                Ok(Some(lord_unit_id)) => {
-                                    for cost in costs {
-                                        match self
-                                            .take_materials(
-                                                lord_unit_id,
-                                                cost.item_id,
-                                                cost.quantity,
-                                            )
-                                            .await
-                                        {
-                                            Ok(_) => {
-                                                // Notify client
-                                                let remaining = self
-                                                    .db_tables
-                                                    .resources
-                                                    .count_item_for_unit(lord_unit_id, cost.item_id)
-                                                    .await
-                                                    .unwrap_or(0);
-                                                self.bridge_sender.send(
-                                                    crate::networking::server::bridge::BridgeEvent::SendInventoryUpdate {
-                                                        player_id: action_info.player_id,
-                                                        unit_id: lord_unit_id,
-                                                        item_id: cost.item_id,
-                                                        quantity_delta: -cost.quantity,
-                                                        new_total: remaining,
-                                                    },
-                                                );
-                                            }
-                                            Err(e) => {
-                                                tracing::error!(
-                                                    "Failed to consume building material \
-                                                     item {} for action {}: {}",
-                                                    cost.item_id,
-                                                    action_id,
-                                                    e
-                                                );
-                                            }
-                                        }
-                                    }
-                                    tracing::info!(
-                                        "Consumed construction materials for building \
-                                         type {} (action {})",
-                                        bt_id,
-                                        action_id
-                                    );
-                                }
-                                Ok(None) => {
-                                    tracing::error!(
-                                        "No lord for player {} (build action {})",
-                                        action_info.player_id,
-                                        action_id
-                                    );
-                                }
-                                Err(e) => {
-                                    tracing::error!("Failed to find lord for build: {}", e);
-                                }
-                            }
-                        }
-                    }
-
-                    // 3. Mark building as built
                     if let Err(e) = self
                         .db_tables
                         .buildings
-                        .mark_building_as_built(action_id)
+                        .finish_site(action_id)
                         .await
                     {
                         tracing::error!("Failed to mark building {} as built: {}", action_id, e);
                     } else {
                         tracing::info!("Building {} marked as built", action_id);
+                        show_building(&self.db_tables, &self.bridge_sender, action_info.cell).await;
 
                         // Notify client of updated population capacity
                         self.send_population_update(action_info.player_id).await;
@@ -554,157 +514,66 @@ impl ActionProcessor {
         }
     }
 
-    /// Crée un bâtiment en construction pour une action BuildBuilding
-    async fn create_building_for_action(
-        &self,
-        action_id: u64,
-        action_info: &ActionInfo,
-    ) -> Result<(), String> {
-        use shared::{
-            AgricultureData, AgricultureTypeEnum, AnimalBreedingData, AnimalBreedingTypeEnum,
-            BuildingBaseData, BuildingData, BuildingSpecific, BuildingTypeEnum, CommerceData,
-            CommerceTypeEnum, CultData, CultTypeEnum, EntertainmentData, EntertainmentTypeEnum,
-            ManufacturingWorkshopData, ManufacturingWorkshopTypeEnum,
-        };
-
-        // Récupérer le type de bâtiment depuis la base de données
-        let building_type_id = self
+    /// Starts a building site: takes its materials from the lord and puts the building, not
+    /// finished, on its cell. Where this building already stands, it grows by one size. All of
+    /// it, or nothing.
+    async fn start_site(&self, action_id: u64, info: &ActionInfo) -> Result<(), String> {
+        let id = self
             .db_tables
             .actions
             .get_build_building_type(action_id)
             .await?
-            .ok_or_else(|| format!("No building type found for action {}", action_id))?;
-
-        tracing::info!(
-            "Building type id: {} for action {}",
-            building_type_id,
-            action_id
-        );
-        // Convertir building_type_id en BuildingTypeEnum
-        let building_type = BuildingTypeEnum::from_id(building_type_id)
-            .ok_or_else(|| format!("Invalid building type ID: {}", building_type_id))?;
-
-        tracing::info!(
-            "Building type: {:?} for action {}",
-            building_type,
-            action_id
-        );
-
-        // Déterminer la catégorie et le type spécifique
-        let building_specific_type = building_type.to_specific_type();
-        let category = building_type.category();
-
-        // Créer les données spécifiques selon le type de bâtiment
-        let specific_data = match building_specific_type {
-            shared::BuildingSpecificTypeEnum::ManufacturingWorkshop => {
-                let workshop_type = match building_type {
-                    BuildingTypeEnum::Forge => ManufacturingWorkshopTypeEnum::Forge,
-                    BuildingTypeEnum::Fonderie => ManufacturingWorkshopTypeEnum::Fonderie,
-                    BuildingTypeEnum::AtelierCharpentier => ManufacturingWorkshopTypeEnum::AtelierCharpentier,
-                    BuildingTypeEnum::Verrerie => ManufacturingWorkshopTypeEnum::Verrerie,
-                    _ => ManufacturingWorkshopTypeEnum::Forge,
-                };
-                BuildingSpecific::ManufacturingWorkshop(ManufacturingWorkshopData {
-                    workshop_type,
-                    variant: 0,
-                })
-            }
-            shared::BuildingSpecificTypeEnum::Agriculture => {
-                let agriculture_type = match building_type {
-                    BuildingTypeEnum::Ferme => AgricultureTypeEnum::Ferme,
-                    _ => AgricultureTypeEnum::Ferme,
-                };
-                BuildingSpecific::Agriculture(AgricultureData {
-                    agriculture_type,
-                    variant: 0,
-                })
-            }
-            shared::BuildingSpecificTypeEnum::AnimalBreeding => {
-                let animal_type = match building_type {
-                    BuildingTypeEnum::Etable => AnimalBreedingTypeEnum::Etable,
-                    BuildingTypeEnum::Porcherie => AnimalBreedingTypeEnum::Porcherie,
-                    BuildingTypeEnum::Bergerie => AnimalBreedingTypeEnum::Bergerie,
-                    BuildingTypeEnum::Ecurie => AnimalBreedingTypeEnum::Ecurie,
-                    _ => AnimalBreedingTypeEnum::Etable,
-                };
-                BuildingSpecific::AnimalBreeding(AnimalBreedingData {
-                    animal_type,
-                    variant: 0,
-                })
-            }
-            shared::BuildingSpecificTypeEnum::Entertainment => {
-                let entertainment_type = match building_type {
-                    BuildingTypeEnum::Theatre => EntertainmentTypeEnum::Theatre,
-                    _ => EntertainmentTypeEnum::Theatre,
-                };
-                BuildingSpecific::Entertainment(EntertainmentData {
-                    entertainment_type,
-                    variant: 0,
-                })
-            }
-            shared::BuildingSpecificTypeEnum::Cult => {
-                let cult_type = match building_type {
-                    BuildingTypeEnum::LieuDeCulte => CultTypeEnum::LieuDeCulte,
-                    _ => CultTypeEnum::LieuDeCulte,
-                };
-                BuildingSpecific::Cult(CultData {
-                    cult_type,
-                    variant: 0,
-                })
-            }
-            shared::BuildingSpecificTypeEnum::Commerce => {
-                let commerce_type = match building_type {
-                    BuildingTypeEnum::Cuisine => CommerceTypeEnum::Cuisine,
-                    BuildingTypeEnum::Brasserie => CommerceTypeEnum::Brasserie,
-                    BuildingTypeEnum::Abattoir => CommerceTypeEnum::Abattoir,
-                    BuildingTypeEnum::Glaciere => CommerceTypeEnum::Glaciere,
-                    BuildingTypeEnum::PlaceMarche => CommerceTypeEnum::PlaceMarche,
-                    _ => CommerceTypeEnum::Cuisine,
-                };
-                BuildingSpecific::Commerce(CommerceData {
-                    commerce_type,
-                    variant: 0,
-                })
-            }
-            _ => BuildingSpecific::Unknown(),
+            .ok_or_else(|| format!("No building type found for action {action_id}"))?;
+        let kind = shared::BuildingTypeEnum::from_id(id)
+            .ok_or_else(|| format!("Invalid building type ID: {id}"))?;
+        let costs = match self.dev_config.skip_resource_check() {
+            true => &[],
+            false => self.game_state.building_costs(id.into()),
         };
-
-        // Créer les données de base du bâtiment
-        let building_data = BuildingData {
-            base_data: BuildingBaseData {
-                id: action_id,
-                category,
-                specific_type: building_specific_type,
-                building_type_id: building_type.to_id(),
-                chunk: action_info.chunk_id,
-                cell: action_info.cell,
-                created_at: std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_secs(),
-                quality: 1.0,
-                durability: 1.0,
-                damage: 0.0,
-            },
-            specific_data,
+        let lord = self.find_lord_unit_id(info.player_id).await?.ok_or("Aucun seigneur trouvé")?;
+        let standing = self.db_tables.buildings.load_on(&info.cell).await?;
+        let grows = standing.map(|building| can_grow(&building, kind).map(|size| (building, size))).transpose()?;
+        let place = match grows {
+            Some(_) => None,
+            None => choose_place(&self.db_tables, &self.world, &self.grid_config.layout, kind, info.cell).await?,
         };
+        let tier = shared::Tier::new(kind, Some([info.start_time, info.completion_time]));
 
-        // Créer le bâtiment en construction (is_built = false)
-        self.db_tables
-            .buildings
-            .create_building(&building_data)
-            .await?;
+        let mut tx = self.db_tables.pool.begin().await.map_err(|e| e.to_string())?;
+        for cost in costs {
+            consume_items(&mut tx, lord, cost.item_id, cost.quantity)
+                .await
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| format!("Il manque : {}", self.game_state.item_name(cost.item_id, 1)))?;
+        }
+        if let Some((building, size)) = &grows {
+            let id = building.base_data.id;
+            BuildingsTable::insert_tier(&mut tx, id, *size, &tier, action_id, info.start_time).await?;
+        } else {
+            let site = shared::BuildingData {
+                base_data: shared::BuildingBaseData {
+                    id: action_id,
+                    category: kind.category(),
+                    building_type_id: kind.to_id(),
+                    chunk: info.chunk_id,
+                    cell: info.cell,
+                    place,
+                    tiers: [place.map(|_| tier), None, None],
+                    worked: false,
+                    created_at: info.start_time,
+                    quality: 1.0,
+                    durability: 1.0,
+                    damage: 0.0,
+                },
+            };
+            BuildingsTable::insert(&mut tx, &site, false).await?;
+        }
+        tx.commit().await.map_err(|e| e.to_string())?;
 
-        tracing::info!(
-            "Created building {:?} (in construction) for action {} at chunk ({}, {}) cell ({}, {})",
-            building_type,
-            action_id,
-            action_info.chunk_id.x,
-            action_info.chunk_id.y,
-            action_info.cell.q,
-            action_info.cell.r
-        );
-
+        let moved: Vec<_> = costs.iter().map(|cost| (cost.item_id, -cost.quantity)).collect();
+        self.show_stock(info.player_id, lord, &moved).await;
+        show_building(&self.db_tables, &self.bridge_sender, info.cell).await;
+        tracing::info!("Site {action_id} started: {kind:?} on ({},{})", info.cell.q, info.cell.r);
         Ok(())
     }
 
@@ -714,8 +583,6 @@ impl ActionProcessor {
         action_id: u64,
         action_info: &ActionInfo,
     ) -> Result<(), String> {
-        use crate::road::RoadSegment;
-        use shared::grid::pathfinding::{NeighborType, PathfindingOptions, find_path};
 
         // Charger les cellules start et end depuis la DB
         let (start_cell, end_cell) = self
@@ -735,49 +602,9 @@ impl ActionProcessor {
             action_id
         );
 
-        // Calculer le chemin entre start_cell et end_cell
-        let cell_path = if start_cell == end_cell {
-            // Cas spécial: un seul point
-            vec![start_cell]
-        } else {
-            // Vérifier si les cellules sont voisines (direct ou indirect)
-            let is_direct_neighbor = start_cell.neighbors().contains(&end_cell);
-            let is_indirect_neighbor = start_cell.indirect_neighbors().contains(&end_cell);
-
-            if is_direct_neighbor || is_indirect_neighbor {
-                // Voisins: créer une route directe
-                vec![start_cell, end_cell]
-            } else {
-                // Pas voisins: utiliser le pathfinding
-                tracing::info!(
-                    "Cells are not neighbors, using pathfinding from ({},{}) to ({},{})",
-                    start_cell.q,
-                    start_cell.r,
-                    end_cell.q,
-                    end_cell.r
-                );
-
-                match find_path(
-                    start_cell,
-                    end_cell,
-                    PathfindingOptions {
-                        neighbor_type: NeighborType::Both,
-                        ..Default::default()
-                    },
-                ) {
-                    Some(path) => {
-                        tracing::info!("Found path with {} cells", path.len());
-                        path
-                    }
-                    None => {
-                        return Err(format!(
-                            "No path found from ({},{}) to ({},{})",
-                            start_cell.q, start_cell.r, end_cell.q, end_cell.r
-                        ));
-                    }
-                }
-            }
-        };
+        let cell_path = street_path(start_cell, end_cell)?;
+        // Something may have been built since the player asked.
+        can_lay_street(&self.db_tables, &self.grid_config.layout, &cell_path).await?;
 
         // Convertir le cell_path en positions monde
         let cell_positions: Vec<Vec2> = cell_path.iter().map(cell_to_world_pos).collect();
@@ -1627,24 +1454,73 @@ impl ActionProcessor {
         }
     }
 
+    /// The site goes, and the lord gets back the materials it has not used yet.
+    async fn stop_site(&self, info: &ActionInfo) -> Result<(), String> {
+        let failed = |e: sqlx::Error| format!("Erreur DB: {e}");
+        let kind = self.db_tables.actions.get_build_building_type(info.action_id).await?;
+        let costs = match kind {
+            Some(kind) if !self.dev_config.skip_resource_check() => self.game_state.building_costs(kind.into()),
+            _ => &[],
+        };
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let times = [info.start_time, info.completion_time];
+        let back = costs.iter().map(|cost| (cost.item_id, shared::left_over(cost.quantity, times, now)));
+        let back: Vec<_> = back.filter(|(_, quantity)| *quantity > 0).collect();
+        let lord = self.find_lord_unit_id(info.player_id).await?;
+
+        let mut tx = self.db_tables.pool.begin().await.map_err(failed)?;
+        BuildingsTable::drop_site(&mut tx, info.action_id).await.map_err(failed)?;
+        if let Some(lord) = lord {
+            for (item, quantity) in &back {
+                // The quality of what the site took is not kept.
+                let quality = shared::people::settings::ORDINARY_QUALITY / 100.0;
+                create_items(&mut tx, lord, *item, *quantity, quality).await.map_err(failed)?;
+            }
+        }
+        tx.commit().await.map_err(failed)?;
+
+        if let Some(lord) = lord {
+            self.show_stock(info.player_id, lord, &back).await;
+        }
+        Ok(())
+    }
+
+    /// Tells a player what their lord has now of each item, and how many more or fewer.
+    pub(crate) async fn show_stock(&self, player_id: u64, lord: u64, moved: &[(i32, i32)]) {
+        for (item_id, quantity_delta) in moved.iter().copied() {
+            let count = self.db_tables.resources.count_item_for_unit(lord, item_id).await;
+            self.bridge_sender.send(BridgeEvent::SendInventoryUpdate {
+                player_id,
+                unit_id: lord,
+                item_id,
+                quantity_delta,
+                new_total: count.unwrap_or(0),
+            });
+        }
+    }
+
     /// Gère l'échec d'une action (supprime le bâtiment si nécessaire)
     pub async fn fail_action(&self, action_id: u64) -> Result<(), String> {
+        self.end_action(action_id, ActionStatusEnum::Failed).await
+    }
+
+    /// Ends an action before its time: `Failed`, or `Cancelled` when the player asked for it.
+    pub async fn end_action(&self, action_id: u64, status: ActionStatusEnum) -> Result<(), String> {
         let mut active_actions = self.active_actions.write().await;
 
         if let Some(action_info) = active_actions.get_mut(&action_id) {
-            action_info.status = ActionStatusEnum::Failed;
+            let started = action_info.status != ActionStatusEnum::Pending;
+            action_info.status = status;
 
             // Mettre à jour la DB
             self.db_tables
                 .actions
-                .update_action_status(action_id, ActionStatusEnum::Failed)
+                .update_action_status(action_id, status)
                 .await?;
 
-            // Si c'est une action BuildBuilding qui était InProgress, supprimer le bâtiment
-            if action_info.action_type == ActionTypeEnum::BuildBuilding
-                && action_info.status != ActionStatusEnum::Pending
-            {
-                if let Err(e) = self.db_tables.buildings.delete_building(action_id).await {
+            // A site that was under way: a new building goes, a growing one keeps its size.
+            if action_info.action_type == ActionTypeEnum::BuildBuilding && started {
+                if let Err(e) = self.stop_site(action_info).await {
                     tracing::error!(
                         "Failed to delete building {} after action failure: {}",
                         action_id,
@@ -1652,6 +1528,7 @@ impl ActionProcessor {
                     );
                 } else {
                     tracing::info!("Building {} deleted after action failure", action_id);
+                    show_building(&self.db_tables, &self.bridge_sender, action_info.cell).await;
                 }
             }
 
@@ -1664,7 +1541,7 @@ impl ActionProcessor {
                     action_id,
                     chunk_id: action_info.chunk_id,
                     cell: action_info.cell,
-                    status: ActionStatusEnum::Failed,
+                    status,
                     action_type: action_info.action_type,
                     completion_time: action_info.completion_time,
                     action_name: None,
@@ -1673,7 +1550,7 @@ impl ActionProcessor {
             );
 
             tracing::info!(
-                "Action {} failed for player {}",
+                "Action {} ended for player {}: {status:?}",
                 action_id,
                 action_info.player_id
             );
@@ -1695,16 +1572,6 @@ impl ActionProcessor {
         .map_err(|e| format!("Failed to find lord: {}", e))?;
 
         Ok(row.map(|id| id as u64))
-    }
-
-    /// The materials of a building, all of one kind or none.
-    async fn take_materials(&self, unit_id: u64, item_id: i32, quantity: i32) -> Result<(), String> {
-        let mut tx = self.db_tables.pool.begin().await.map_err(|e| e.to_string())?;
-        consume_items(&mut tx, unit_id, item_id, quantity)
-            .await
-            .map_err(|e| e.to_string())?
-            .ok_or("Not enough items")?;
-        tx.commit().await.map_err(|e| e.to_string())
     }
 
     /// Add an action from a lightyear RPC: insert in DB + add to in-memory cache.

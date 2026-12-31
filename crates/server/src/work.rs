@@ -328,6 +328,8 @@ impl ActionProcessor {
         }
 
         let building = self.db_tables.buildings.get_building_type_at_cell(&post.cell).await?;
+        let standing = self.db_tables.buildings.load_on(&post.cell).await?;
+        let lines = building.and(standing).map(|standing| standing.production_lines());
         {
             let actions = self.active_actions.read().await;
             let concerns = |a: &ActionInfo| a.unit_ids.iter().any(|id| unit_ids.contains(id));
@@ -344,7 +346,7 @@ impl ActionProcessor {
                 .filter(|a| a.cell == post.cell && on_a_line(a) && a.is_active())
                 .filter(|a| a.unit_ids.is_empty() || stays(a))
                 .count();
-            if let Some(lines) = building.map(|kind| kind.production_lines() as usize)
+            if let Some(lines) = lines
                 && !matches!(order, Order::Train(_))
                 && taken >= lines
             {
@@ -620,16 +622,7 @@ impl ActionProcessor {
                 reason: format!("{name} signe son premier objet d'exception : {item}, qualité {quality:.0}"),
             });
         }
-        for (item_id, quantity_delta) in moved {
-            let count = self.db_tables.resources.count_item_for_unit(lord, item_id).await;
-            self.bridge_sender.send(BridgeEvent::SendInventoryUpdate {
-                player_id: info.player_id,
-                unit_id: lord,
-                item_id,
-                quantity_delta,
-                new_total: count.unwrap_or(quantity_delta),
-            });
-        }
+        self.show_stock(info.player_id, lord, &moved).await;
         Ok(())
     }
 
@@ -726,15 +719,17 @@ impl ActionProcessor {
 
     /// The player stops a work.
     pub async fn stop_work(&self, player_id: u64, action_id: u64) {
-        let unit_ids = {
+        let mine = {
             let actions = self.active_actions.read().await;
-            let mine = actions
-                .get(&action_id)
-                .filter(|info| info.player_id == player_id && info.action_type.is_work());
-            mine.map(|info| info.unit_ids.clone())
+            actions.get(&action_id).filter(|info| info.player_id == player_id).cloned()
         };
-        if let Some(unit_ids) = unit_ids {
-            self.leave_work(&unit_ids).await;
+        let Some(info) = mine else { return };
+        if info.action_type.is_work() {
+            self.leave_work(&info.unit_ids).await;
+        } else if info.action_type == ActionTypeEnum::BuildBuilding
+            && let Err(e) = self.end_action(action_id, ActionStatusEnum::Cancelled).await
+        {
+            tracing::error!("Failed to stop site {action_id}: {e}");
         }
     }
 

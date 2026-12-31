@@ -17,6 +17,7 @@ use bevy::sprite_render::Material2dPlugin;
 use hexx::HexLayout;
 use shared::constants::{CHUNK_SIZE, METRES_PER_UNIT};
 use shared::grid::{GridCell, GridConfig};
+use shared::ground::in_water;
 use shared::{Forest, StreetData, TerrainChunkId};
 
 use crate::camera::MainCamera;
@@ -24,7 +25,7 @@ use crate::rendering::cliff::is_steep;
 use crate::rendering::houses::{self, BuiltGround, ShadowMaterial};
 use crate::rendering::river::{RiverBeds, spawn_rivers};
 use crate::rendering::terrain::components::Terrain;
-use crate::rendering::terrain::systems::{biome_at, in_water};
+use crate::rendering::terrain::systems::biome_at;
 use crate::state::resources::{GameDataCache, WorldCache};
 use crate::states::AppState;
 use crate::ui::debug::layer_state::{DebugLayer, DebugLayerVisibility};
@@ -128,7 +129,7 @@ fn build_chunks(
         let streets = cache.streets_for_chunk(id);
         let steep = |p| cache.get_terrain_global().is_some_and(|map| is_steep(map, p));
         let free = |p| {
-            !in_water(terrain, p)
+            !in_water(&terrain.sdf_data, id, p)
                 && !built.contains(p)
                 && !rivers.contains(p)
                 && !streets.iter().any(|street| on_street(street, p))

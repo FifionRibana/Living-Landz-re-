@@ -67,7 +67,7 @@ pub struct Domain {
 #[derive(PartialEq)]
 pub struct Building {
     pub cell: GridCell,
-    pub name: &'static str,
+    pub name: String,
     pub image: Option<Handle<Image>>,
     pub quality: f32,
     pub state: f32,
@@ -121,11 +121,11 @@ fn buildings(facts: &Facts, sort: usize) -> Vec<Building> {
         .filter_map(|building| {
             let base = &building.base_data;
             let kind = facts.building(&base.cell)?;
-            let busy = tasks.iter().filter(|task| task.cell == base.cell).count();
-            let lines = kind.production_lines() as usize;
+            let busy = tasks.iter().filter(|task| task.cell == base.cell && !task.is_site()).count();
+            let lines = building.production_lines();
             Some(Building {
                 cell: base.cell,
-                name: text::building(kind),
+                name: facts.building_name(kind),
                 image: facts.building_image(kind),
                 quality: base.quality * 5.0,
                 state: (base.durability - base.damage) * 5.0,
@@ -145,7 +145,7 @@ fn buildings(facts: &Facts, sort: usize) -> Vec<Building> {
             5 => b.people.cmp(&a.people),
             _ => std::cmp::Ordering::Equal,
         };
-        by.then(a.name.cmp(b.name))
+        by.then(a.name.cmp(&b.name))
             .then((a.cell.q, a.cell.r).cmp(&(b.cell.q, b.cell.r)))
     });
     all
@@ -335,7 +335,7 @@ impl DomainScreen {
                     let widths = COLUMNS.map(|column| column.1);
                     cell(p, widths[0]).with_children(|p| {
                         picture(p, theme, &building.image, "maison");
-                        let name = theme.bold(building.name, 15.0, theme::TEXT);
+                        let name = theme.bold(building.name.clone(), 15.0, theme::TEXT);
                         link(p, name, Go::Cell(building.cell));
                     });
                     cell(p, widths[1]).with_children(|p| {

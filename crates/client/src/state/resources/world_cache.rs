@@ -692,6 +692,11 @@ impl WorldCache {
         self.buildings.get_building(cell)
     }
 
+    /// The building of a cell, unless it is still a site.
+    pub fn building_in_use(&self, cell: &GridCell) -> Option<&BuildingData> {
+        self.get_building(cell).filter(|building| building.in_use().is_some())
+    }
+
     pub fn remove_building(&mut self, cell: &GridCell) -> Option<BuildingData> {
         let removed = self.buildings.remove_building(cell)?;
         self.change_ground(removed.base_data.chunk);

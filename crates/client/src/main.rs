@@ -17,6 +17,8 @@ mod ui;
 fn main() {
     if std::env::args().any(|arg| arg == "--houses") {
         rendering::houses::showcase::run();
+    } else if std::env::args().any(|arg| arg == "--buildings") {
+        rendering::houses::buildings_showcase::run();
     } else if std::env::args().any(|arg| arg == "--trees") {
         rendering::trees::showcase::run();
     } else {

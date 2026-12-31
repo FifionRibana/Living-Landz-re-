@@ -1,12 +1,19 @@
 //! The sheet of a cell or of its building: identity, state, content, then one main action.
 
+use std::collections::HashMap;
+
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
+use hexx::HexLayout;
 use shared::grid::{GridCell, GridConfig};
+use shared::kit::{BUILDINGS, Manner};
+use shared::land::{NoRoom, choose};
 use shared::protocol::people::Outcome;
-use shared::{BiomeTypeEnum, BuildingTypeEnum, ResourceSpecificTypeEnum, ShoreType};
+use shared::{
+    BiomeTypeEnum, BuildingCategoryEnum, BuildingTypeEnum, ResourceSpecificTypeEnum, ShoreType, StreetData,
+};
 
-use super::facts::{Facts, Task};
+use super::facts::{Facts, Task, now};
 use super::frame::line;
 use super::orders::{Order, workers};
 use super::outlook::{Told, told, value};
@@ -15,53 +22,36 @@ use super::person::link;
 use super::{Drawn, Go, Kit, Nav, Region, clock, show};
 use crate::camera::MainCamera;
 use crate::grid::resources::SelectedHexes;
+use crate::networking::client::game_client::world_name;
 use crate::states::{GameView, Overlay};
 use crate::ui::resources::{CellState, UnitSelectionState};
-use crate::ui::systems::{get_building_background_path, get_terrain_background_path};
+use crate::ui::systems::{get_interior_path, get_terrain_background_path};
 use crate::ui::text::{self, Key};
 use crate::ui::theme::{self, Theme};
 use crate::ui::widgets::*;
 
 pub const WIDTH: f32 = 380.0;
 
-/// What the server lets a player build.
-pub const BUILDABLE: [BuildingTypeEnum; 19] = {
-    use BuildingTypeEnum::*;
+/// Those to live in.
+pub const HOMES: &[BuildingCategoryEnum] = &[BuildingCategoryEnum::Residential];
+
+/// Families of the list of buildings: an icon, and their categories, none for all.
+const FAMILIES: [(&str, Key, &[BuildingCategoryEnum]); 7] = {
+    use BuildingCategoryEnum::*;
     [
-        Campement,
-        HuttePalierI,
-        ChaumierePalierI,
-        Ferme,
-        Cuisine,
-        Brasserie,
-        Abattoir,
-        Glaciere,
-        Etable,
-        Porcherie,
-        Bergerie,
-        Ecurie,
-        Forge,
-        Fonderie,
-        Verrerie,
-        AtelierCharpentier,
-        PlaceMarche,
-        LieuDeCulte,
-        Theatre,
+        ("tout", Key::Every, &[]),
+        ("maison", Key::Homes, HOMES),
+        ("pain", Key::Food, &[Food]),
+        ("vache", Key::Animals, &[AnimalBreeding]),
+        (
+            "marteau",
+            Key::Workshops,
+            &[SemiSpecialized, Metal, Earth, Wood, Textile, FineArtisan],
+        ),
+        ("hotel", Key::Services, &[ServiceCombined, ServiceDedicated]),
+        ("tour", Key::Equipment, &[Defense, Infrastructure]),
     ]
 };
-
-/// Those to live in.
-pub const HOMES: std::ops::Range<usize> = 0..3;
-
-/// Families of the list of buildings: an icon, and where they lie in `BUILDABLE`.
-const FAMILIES: [(&str, Key, std::ops::Range<usize>); 6] = [
-    ("tout", Key::Every, 0..19),
-    ("maison", Key::Homes, HOMES),
-    ("pain", Key::Food, 3..8),
-    ("vache", Key::Animals, 8..12),
-    ("marteau", Key::Workshops, 12..16),
-    ("hotel", Key::Services, 16..19),
-];
 
 #[derive(Clone, Copy, PartialEq, Default)]
 pub enum Page {
@@ -74,6 +64,7 @@ pub enum Page {
     /// Who would do a craft or a harvest, and how.
     Work(Order),
     Demolish,
+    StopSite(u64),
 }
 
 #[derive(PartialEq)]
@@ -88,6 +79,8 @@ pub struct CellSheet {
     pub trees: Option<String>,
     pub icon: Option<Handle<Image>>,
     pub picture: Handle<Image>,
+    /// The picture is a thumbnail: seen whole, not cut.
+    pub thumbnail: bool,
     pub shore: Key,
     /// Quality and state of the building, out of 5.
     pub levels: Option<[f32; 2]>,
@@ -103,6 +96,12 @@ pub struct CellSheet {
     pub can_build: bool,
     pub can_found: bool,
     pub built: bool,
+    /// The size of the building, and the largest one its cell allows.
+    pub size: Option<[u8; 2]>,
+    /// It can grow: the building, and its next size.
+    pub grows: Option<(BuildingTypeEnum, u8)>,
+    /// How far a site is, in percent, whoever builds it.
+    pub site: Option<u32>,
     /// Needed by the building or for each recipe.
     pub offers: Vec<Offer>,
     pub plan: Option<Plan>,
@@ -117,6 +116,46 @@ pub struct Offer {
     pub image: Option<Handle<Image>>,
     pub time: Option<String>,
     pub costs: Vec<Cost>,
+    /// The size there is room for on the cell, once the client knows it.
+    pub room: Option<Room>,
+}
+
+/// What a cell leaves to a building.
+#[derive(PartialEq, Clone, Copy)]
+pub enum Room {
+    /// From 1 to 3, or 0 for its main body alone.
+    Size(u8),
+    /// The same, but a quay would have its back on dry land.
+    NoShore(u8),
+    None(NoRoom),
+}
+
+/// The room for each building on the last cell looked at, as the server will find it.
+#[derive(Default)]
+pub(super) struct Rooms {
+    of: Option<(GridCell, Vec<StreetData>)>,
+    found: HashMap<BuildingTypeEnum, Option<Room>>,
+}
+
+impl Rooms {
+    fn get(&mut self, facts: &Facts, layout: &HexLayout, cell: GridCell, kind: BuildingTypeEnum) -> Option<Room> {
+        let chunk = cell.to_chunk_id(layout);
+        let terrain = facts.world.get_terrain(&world_name(), &chunk)?;
+        let streets = facts.world.streets_for_chunk(&chunk);
+        if !self.of.as_ref().is_some_and(|(on, among)| *on == cell && among == streets) {
+            *self = Rooms { of: Some((cell, streets.to_vec())), found: HashMap::new() };
+        }
+        *self.found.entry(kind).or_insert_with(|| {
+            Some(match choose(layout, &cell, kind, streets, &terrain.sdf_data) {
+                Ok(Some((place, good))) => {
+                    let quay = BUILDINGS.get(&kind).is_some_and(|b| b.manner == Manner::Water);
+                    if quay && !good { Room::NoShore(place.largest) } else { Room::Size(place.largest) }
+                }
+                Ok(None) => return None,
+                Err(why) => Room::None(why),
+            })
+        })
+    }
 }
 
 #[derive(PartialEq, Clone)]
@@ -181,6 +220,8 @@ pub(super) fn update(
     inside: Res<CellState>,
     chosen: Res<UnitSelectionState>,
     mut last: Local<Option<GridCell>>,
+    mut rooms: Local<Rooms>,
+    grid: Res<GridConfig>,
 ) {
     let cell = match view.get() {
         GameView::Cell => inside.cell(),
@@ -198,21 +239,23 @@ pub(super) fn update(
         use BiomeTypeEnum::*;
         let on_water = matches!(biome, Ocean | DeepOcean | Lake | River);
         let kind = facts.building(&cell);
-        let building = kind.and(facts.world.get_building(&cell));
+        let standing = facts.world.get_building(&cell);
+        let building = kind.and(standing);
+        let production_lines = building.map_or(0, |building| building.production_lines());
         let (mut lines, mut works) = (vec![], vec![]);
         for task in facts.tasks().into_iter().filter(|task| task.cell == cell) {
-            if kind.is_some_and(|kind| lines.len() < kind.production_lines() as usize) {
+            if lines.len() < production_lines && !task.is_site() {
                 lines.push(Some(task));
             } else {
                 works.push(task);
             }
         }
-        lines.resize(
-            kind.map_or(0, |kind| kind.production_lines() as usize),
-            None,
-        );
+        lines.resize(production_lines, None);
         let people = facts.people();
         let lord = facts.player.lord.as_ref().and_then(|l| facts.person(l.id));
+        let image = kind.and_then(|kind| facts.building_image(kind));
+        let interior = kind.and_then(get_interior_path);
+        let thumbnail = interior.is_none() && image.is_some();
         CellSheet {
             cell,
             inside: *view.get() == GameView::Cell,
@@ -220,11 +263,14 @@ pub(super) fn update(
             title: facts.place(&cell),
             about: kind.map_or(Subject::Land(biome), Subject::Building),
             trees: facts.trees(&cell),
-            icon: kind.and_then(|kind| facts.building_image(kind)),
-            picture: kit.theme.image(&match building {
-                Some(building) => get_building_background_path(building),
-                None => get_terrain_background_path(biome),
-            }),
+            icon: image.clone(),
+            picture: match (interior, &image) {
+                (Some(path), _) => kit.theme.image(&path),
+                (None, Some(image)) => image.clone(),
+                // Most dwellings have no picture.
+                (None, None) => kit.theme.image(&get_terrain_background_path(biome)),
+            },
+            thumbnail,
             shore: match data.map(|data| data.shore_type) {
                 None => Key::Unknown,
                 Some(_) if on_water => Key::OpenWater,
@@ -250,8 +296,11 @@ pub(super) fn update(
             can_build: facts.can_build(&cell),
             can_found: facts.player.organization.is_none()
                 && lord.is_some_and(|lord| lord.cell == cell),
-            built: kind.is_some(),
-            offers: offers(&facts, nav.page, kind),
+            built: standing.is_some(),
+            size: building.and_then(|b| Some([b.size(), b.base_data.place?.largest.max(1)])),
+            grows: building.and_then(|b| Some((kind?, b.next_size()?))),
+            site: standing.and_then(|b| b.site()).map(|site| (site.progress(now()) * 100.0) as u32),
+            offers: offers(&facts, nav.page, kind, |kind| rooms.get(&facts, &grid.layout, cell, kind)),
             plan: plan(&facts, nav.page, cell, &chosen),
         }
     });
@@ -405,16 +454,18 @@ fn gathers(
 pub fn build_offer(facts: &Facts, kind: BuildingTypeEnum) -> Offer {
     Offer {
         order: Order::Build(kind),
-        name: text::building(kind).into(),
+        name: facts.building_name(kind),
         about: Subject::Building(kind),
         image: facts.building_image(kind),
-        time: None,
+        time: (facts.game.building_type(kind))
+            .map(|kind| clock::duration(kind.construction_duration_seconds)),
         costs: facts
             .game
             .building_costs(kind.to_id() as i32)
             .iter()
             .map(|c| cost(facts, c.item_id, c.quantity))
             .collect(),
+        room: None,
     }
 }
 
@@ -427,14 +478,21 @@ fn cost(facts: &Facts, item: i32, need: i32) -> Cost {
     }
 }
 
-fn offers(facts: &Facts, page: Page, kind: Option<BuildingTypeEnum>) -> Vec<Offer> {
-    let build = |kind: &BuildingTypeEnum| build_offer(facts, *kind);
+fn offers(
+    facts: &Facts,
+    page: Page,
+    kind: Option<BuildingTypeEnum>,
+    mut room: impl FnMut(BuildingTypeEnum) -> Option<Room>,
+) -> Vec<Offer> {
+    let mut offer = |kind| Offer { room: room(kind), ..build_offer(facts, kind) };
     match (page, kind) {
-        (Page::Buildings(family), _) => BUILDABLE[FAMILIES[family].2.clone()]
-            .iter()
-            .map(build)
-            .collect(),
-        (Page::Building(kind), _) => vec![build(&kind)],
+        (Page::Buildings(family), _) => {
+            let kinds = facts.game.buildable(FAMILIES[family].2);
+            kinds.map(offer).collect()
+        }
+        // It grows where it stands.
+        (Page::Building(kind), Some(_)) => vec![build_offer(facts, kind)],
+        (Page::Building(kind), None) => vec![offer(kind)],
         (Page::Recipes | Page::Work(Order::Craft(_)), Some(kind)) => facts
             .game
             .recipes_for_building(kind.to_id())
@@ -454,6 +512,7 @@ fn offers(facts: &Facts, page: Page, kind: Option<BuildingTypeEnum>) -> Vec<Offe
                     .iter()
                     .map(|i| cost(facts, i.item_id, i.quantity))
                     .collect(),
+                room: None,
             })
             .collect(),
         _ => vec![],
@@ -501,6 +560,11 @@ impl Region for CellSheet {
                     p.spawn(theme.title(Key::ReallyDemolish, 22.0));
                     p.spawn(theme.text(Key::NoUndo, theme::MUTED));
                     self.answer(p, &theme, Key::Demolish, Order::Demolish, Page::Overview);
+                }
+                Page::StopSite(action) => {
+                    p.spawn(theme.title(Key::ReallyStopSite, 22.0));
+                    p.spawn(theme.text(Key::SiteGivesBack, theme::MUTED));
+                    self.answer(p, &theme, Key::Stop, Order::Stop(action), Page::Overview);
                 }
             }
         });
@@ -577,18 +641,36 @@ impl CellSheet {
                 height: px(88),
                 overflow: Overflow::clip(),
                 align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
                 ..default()
             })
             .with_child((
                 ImageNode::new(self.picture.clone()),
-                Node {
-                    width: percent(100),
-                    flex_shrink: 0.0,
-                    ..default()
+                if self.thumbnail {
+                    Node {
+                        height: percent(100),
+                        ..default()
+                    }
+                } else {
+                    Node {
+                        width: percent(100),
+                        flex_shrink: 0.0,
+                        ..default()
+                    }
                 },
             ));
         }
         self.state(p, theme);
+        if let Some([size, largest]) = self.size {
+            let words = Key::SizeHere.with(size).replacen("{}", &largest.to_string(), 1);
+            p.spawn(theme.text(words, theme::MUTED));
+        }
+        if let Some(done) = self.site.filter(|_| !self.works.iter().any(Task::is_site)) {
+            slot(p, theme, None, |p| {
+                p.spawn(theme.icon("marteau", 22.0, theme::TEXT));
+                p.spawn(theme.bold(Key::BeingBuilt.with(done), 15.0, theme::TEXT));
+            });
+        }
         for (i, line) in self.lines.iter().enumerate() {
             slot(p, theme, Some(i + 1), |p| match line {
                 Some(task) => under_way(p, kit, theme, task),
@@ -705,6 +787,14 @@ impl CellSheet {
                 )
                 .insert(Go::Page(Page::Demolish));
             }
+            if let Some(site) = self.works.iter().find_map(|task| task.site) {
+                button(p, theme, ButtonLook::Quiet, None, Key::StopSite.fr(), 1.0)
+                    .insert(Go::Page(Page::StopSite(site)));
+            }
+            if let Some((kind, _)) = self.grows {
+                button(p, theme, ButtonLook::Quiet, Some("marteau"), Key::Grow.fr(), 1.0)
+                    .insert(Go::Page(Page::Building(kind)));
+            }
         });
         p.spawn(row(0.0)).with_children(|p| {
             if self.can_found {
@@ -820,8 +910,6 @@ impl CellSheet {
 
     fn choose(&self, p: &mut ChildSpawnerCommands, theme: &Theme, family: usize) {
         p.spawn(row(5.0)).with_children(|p| {
-            button(p, theme, ButtonLook::Quiet, Some("retour"), "", 0.0)
-                .insert((Go::Page(Page::Overview), Tooltip(Key::Back.into())));
             for (i, (icon, name, _)) in FAMILIES.iter().enumerate() {
                 let look = if i == family {
                     ButtonLook::Active
@@ -832,7 +920,11 @@ impl CellSheet {
                     .insert((Go::Page(Page::Buildings(i)), Tooltip((*name).into())));
             }
         });
-        p.spawn(theme.bold(FAMILIES[family].1, 15.0, theme::TEXT));
+        p.spawn(row(8.0)).with_children(|p| {
+            button(p, theme, ButtonLook::Quiet, Some("retour"), "", 0.0)
+                .insert((Go::Page(Page::Overview), Tooltip(Key::Back.into())));
+            p.spawn(theme.bold(FAMILIES[family].1, 15.0, theme::TEXT));
+        });
         list(p, "offers", 420, |p| {
             for offer in &self.offers {
                 let Order::Build(kind) = offer.order else {
@@ -854,6 +946,16 @@ impl CellSheet {
                             },
                             children![theme.bold(offer.name.clone(), 15.0, theme::TEXT)],
                         ));
+                        if let Some(room) = offer.room {
+                            let (words, ink) = match room {
+                                Room::Size(0) | Room::NoShore(0) => (Key::BodyOnly.into(), theme::MUTED),
+                                Room::Size(size) => (Key::SmallRoom.with(size), theme::MUTED),
+                                Room::NoShore(size) => (Key::SmallRoom.with(size), theme::BAD),
+                                Room::None(NoRoom::Streets) => (Key::NoRoom.into(), theme::BAD),
+                                Room::None(NoRoom::Water) => (Key::InWater.into(), theme::BAD),
+                            };
+                            p.spawn(theme.text(words, ink));
+                        }
                         if offer.costs.iter().all(|cost| cost.have >= cost.need) {
                             p.spawn(theme.icon("ok", 16.0, theme::GOOD));
                         }
@@ -874,10 +976,29 @@ impl CellSheet {
                 Go::Read(offer.about),
             );
         });
+        if let Some((_, size)) = self.grows {
+            p.spawn(theme.text(Key::GrowTo.with(size), theme::TEXT));
+        }
+        if let Some(room) = offer.room {
+            let words = match room {
+                Room::Size(0) | Room::NoShore(0) => Key::RoomForBody.into(),
+                Room::Size(size) | Room::NoShore(size) => Key::RoomFor.with(size),
+                Room::None(NoRoom::Streets) => Key::NoRoomHere.into(),
+                Room::None(NoRoom::Water) => Key::OnWater.into(),
+            };
+            p.spawn(theme.text(words, if matches!(room, Room::None(_)) { theme::BAD } else { theme::TEXT }));
+            if matches!(room, Room::NoShore(_)) {
+                p.spawn(theme.text(Key::NoShore, theme::BAD));
+            }
+        }
+        if let Some(time) = &offer.time {
+            time_left(p, theme, time);
+        }
         rule(p);
         p.spawn(theme.text(Key::Materials, theme::MUTED));
         costs(p, theme, &offer.costs);
-        self.answer(p, theme, Key::Launch, offer.order, Page::Buildings(0));
+        let back = if self.grows.is_some() { Page::Overview } else { Page::Buildings(0) };
+        self.answer(p, theme, Key::Launch, offer.order, back);
     }
 
     fn answer(
@@ -1207,16 +1328,20 @@ pub(super) fn follow_cell(
 
 #[cfg(test)]
 mod tests {
+    use super::super::facts::FRENCH;
     use super::*;
 
     #[test]
-    fn families_cover_every_building_once() {
-        let mut next = 0;
-        for (_, _, range) in &FAMILIES[1..] {
-            assert_eq!(range.start, next);
-            next = range.end;
+    fn a_building_of_the_menu_is_in_one_family() {
+        let game = crate::ui::sample::game();
+        let every: Vec<_> = game.buildable(&[]).collect();
+        // The 47 of the kit, the hut and the cottage.
+        assert_eq!(every.len(), 49);
+        for kind in every {
+            let families = FAMILIES[1..].iter();
+            let families = families.filter(|family| game.buildable(family.2).any(|k| k == kind));
+            assert_eq!(families.count(), 1, "{kind:?}");
+            assert!(!game.building_type_name(kind.to_id().into(), FRENCH).contains('#'));
         }
-        assert_eq!(next, BUILDABLE.len());
-        assert_eq!(FAMILIES[0].2, 0..next);
     }
 }

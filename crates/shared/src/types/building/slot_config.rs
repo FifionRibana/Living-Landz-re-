@@ -1,5 +1,5 @@
 use super::slot_layout::SlotLayout;
-use crate::{BiomeTypeEnum, BuildingTypeEnum};
+use crate::{BiomeTypeEnum, BuildingSpecificTypeEnum, BuildingTypeEnum};
 use bevy::prelude::Vec2;
 use bincode::{Decode, Encode};
 
@@ -143,8 +143,26 @@ impl SlotConfiguration {
                 exterior_layout: SlotLayout::hex_range(0, 0),  // No exterior
             },
 
-            // Default for all other building types
-            _ => Self::default(),
+            // The others borrow the places of a relative, until they have their own.
+            _ => match building_type.to_specific_type() {
+                BuildingSpecificTypeEnum::ManufacturingWorkshop => Self::for_building_type(BuildingTypeEnum::Forge),
+                BuildingSpecificTypeEnum::Agriculture => Self::for_building_type(BuildingTypeEnum::Ferme),
+                BuildingSpecificTypeEnum::AnimalBreeding => Self::for_building_type(BuildingTypeEnum::Etable),
+                BuildingSpecificTypeEnum::Entertainment => Self::for_building_type(BuildingTypeEnum::Theatre),
+                BuildingSpecificTypeEnum::Cult => Self::for_building_type(BuildingTypeEnum::LieuDeCulte),
+                BuildingSpecificTypeEnum::Commerce => Self::for_building_type(BuildingTypeEnum::Cuisine),
+                BuildingSpecificTypeEnum::Unknown => Self::default(),
+            },
+        }
+    }
+
+    /// The places of a cell. Dwellings, defenses and the like leave those of the land.
+    pub fn of_cell(building: Option<BuildingTypeEnum>, biome: BiomeTypeEnum) -> Self {
+        match building {
+            Some(kind) if kind.to_specific_type() != BuildingSpecificTypeEnum::Unknown => {
+                Self::for_building_type(kind)
+            }
+            _ => Self::for_terrain_type(biome),
         }
     }
 
@@ -218,6 +236,14 @@ impl SlotConfiguration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_workshop_has_room_to_work() {
+        for kind in BuildingTypeEnum::iter() {
+            let places = SlotConfiguration::of_cell(Some(kind), BiomeTypeEnum::Grassland);
+            assert!(places.total_slots() >= 6, "{kind:?}");
+        }
+    }
 
     #[test]
     fn test_building_slot_config() {

@@ -2,14 +2,14 @@
 
 use bevy::prelude::*;
 use serde_json::Value;
-use shared::ProfessionEnum;
+use shared::{BuildingTypeEnum, ProfessionEnum};
 use shared::people::{
     Catalogue, Cause, Explained, Good, Link, Need, NeedRule, Skill, Stat, Stats, Trade, Trait,
     TraitRule, Why, cap,
 };
 use shared::protocol::people::{Kin, LifeEvent, Memory, PersonState, SkillState};
 use shared::protocol::{
-    ConstructionCostNet, GameDataPayload, HarvestYieldNet, ItemDefinitionNet, RecipeIngredientNet,
+    BuildingTypeNet, ConstructionCostNet, GameDataPayload, HarvestYieldNet, ItemDefinitionNet, RecipeIngredientNet,
     RecipeNet, TranslationEntry,
 };
 
@@ -143,6 +143,13 @@ pub fn game() -> GameDataCache {
     });
     let recipes = recipes.collect();
     let costs = rows("building_types");
+    let building_types = costs.iter().map(|row| BuildingTypeNet {
+        id: id(row),
+        category_id: find("building_categories", &row["category"]).expect("a category"),
+        construction_duration_seconds: number(row, "construction_duration_seconds"),
+        buildable: BuildingTypeEnum::from_id(id(row)).is_some_and(|kind| kind.is_buildable()),
+    });
+    let building_types = building_types.collect();
     let construction_costs = costs.iter().flat_map(|row| {
         let costs = counts(row, "construction_costs").into_iter();
         costs.map(|(item_id, quantity)| ConstructionCostNet {
@@ -197,6 +204,7 @@ pub fn game() -> GameDataCache {
     for (kind, table) in [
         ("item", "items"),
         ("recipe", "recipes"),
+        ("building_type", "building_types"),
         ("resource_category", "resource_categories"),
     ] {
         for (slug, words) in names[kind].as_object().into_iter().flatten() {
@@ -221,6 +229,7 @@ pub fn game() -> GameDataCache {
     game.load_from_payload(GameDataPayload {
         items,
         recipes,
+        building_types,
         construction_costs,
         harvest_yields,
         tree_species: vec![],
@@ -532,6 +541,7 @@ pub fn plan(people: &[Person]) -> (Page, Offer, Plan) {
         image: None,
         time: None,
         costs: vec![cost("Fer", 4, 12), cost("Bois", 2, 24)],
+        room: None,
     };
     let plan = Plan {
         name: "Haches × 6".into(),

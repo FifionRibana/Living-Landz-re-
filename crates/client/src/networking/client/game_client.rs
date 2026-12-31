@@ -37,7 +37,7 @@ use shared::protocol::messages::{
     LoginSuccessMsg, LordCreateErrorMsg, LordCreatedMsg, LordDataMsg, MoveUnitToSlotMsg,
     OrganizationAtCellMsg, OrganizationLiquidatedMsg, PlayerOrganizationDataMsg,
     PopulationChangedMsg, RequestInventoryMsg, RequestOrganizationAtCellMsg,
-    RoadChunkSdfUpdateMsg, StreetsUpdateMsg, TerrainChunkDataMsg, TerritoryBorderSdfUpdateMsg,
+    RoadChunkSdfUpdateMsg, BuildingUpdateMsg, StreetsUpdateMsg, TerrainChunkDataMsg, TerritoryBorderSdfUpdateMsg,
     TerritoryContourUpdateMsg, UnitPositionUpdatedMsg, UnitProfessionChangedMsg,
     UnitSlotUpdatedMsg, UnitWorkStatusUpdateMsg,
 };
@@ -279,7 +279,7 @@ impl Plugin for GameClientPlugin {
             (
                 receive_unit_profession_changed,
                 receive_unit_work_status_update,
-                (receive_road_chunk_sdf_update, receive_streets_update),
+                (receive_road_chunk_sdf_update, receive_streets_update, receive_building_update),
                 receive_territory_contour_update,
                 receive_territory_border_sdf_update,
                 receive_hamlet_founded,
@@ -1571,6 +1571,28 @@ fn receive_streets_update(
     }
 }
 
+/// Something was built, grows or was removed, by anyone.
+fn receive_building_update(
+    mut receivers: Query<&mut MessageReceiver<BuildingUpdateMsg>>,
+    mut cache: Option<ResMut<WorldCache>>,
+) {
+    let Some(cache) = &mut cache else { return };
+    for mut receiver in receivers.iter_mut() {
+        for BuildingUpdateMsg { cell, building } in receiver.receive() {
+            let Some(building) = building else {
+                cache.remove_building(&cell);
+                continue;
+            };
+            // The houses of the chunk beside may have to make way.
+            let TerrainChunkId { x, y } = building.base_data.chunk;
+            let mut around = (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| TerrainChunkId { x: x + dx, y: y + dy }));
+            if around.any(|chunk| cache.get_terrain(&world_name(), &chunk).is_some()) {
+                cache.insert_buildings(&[building]);
+            }
+        }
+    }
+}
+
 fn receive_territory_contour_update(
     mut receivers: Query<&mut MessageReceiver<TerritoryContourUpdateMsg>>,
     mut contour_cache: ResMut<crate::rendering::territory::TerritoryContourCache>,
@@ -1776,8 +1798,6 @@ fn receive_building_destroyed(
     mut receivers: Query<&mut MessageReceiver<BuildingDestroyedMsg>>,
     mut world_cache: Option<ResMut<WorldCache>>,
     mut player_info: ResMut<PlayerInfo>,
-    mut commands: Commands,
-    buildings: Query<(Entity, &crate::rendering::terrain::components::Building)>,
 ) {
     for mut receiver in receivers.iter_mut() {
         for msg in receiver.receive() {
@@ -1787,11 +1807,6 @@ fn receive_building_destroyed(
             );
             if let Some(ref mut cache) = world_cache {
                 cache.remove_building(&msg.cell);
-            }
-            for (entity, building) in buildings.iter() {
-                if building.id == msg.building_id as i64 {
-                    commands.entity(entity).despawn();
-                }
             }
             if let Some(ref mut org) = player_info.organization {
                 org.population = msg.new_population;
@@ -1841,7 +1856,6 @@ fn receive_organization_liquidated(
     mut player_info: ResMut<PlayerInfo>,
     mut commands: Commands,
     contour_entities: Query<(Entity, &crate::rendering::territory::TerritoryContourEntity)>,
-    building_entities: Query<(Entity, &crate::rendering::terrain::components::Building)>,
     mut contour_cache: ResMut<crate::rendering::territory::TerritoryContourCache>,
     mut world_cache: Option<ResMut<crate::state::resources::WorldCache>>,
     http_client: Res<HttpBulkClient>,
@@ -1867,7 +1881,7 @@ fn receive_organization_liquidated(
             // Clear contour cache for this org
             contour_cache.remove_organization(msg.organization_id);
 
-            // Clear buildings from WorldCache for affected chunks and despawn sprites
+            // Clear buildings from WorldCache for affected chunks
             if let Some(ref mut cache) = world_cache {
                 let cells_to_remove: Vec<_> = cache
                     .loaded_buildings()
@@ -1876,11 +1890,6 @@ fn receive_organization_liquidated(
                 for cell in &cells_to_remove {
                     cache.remove_building(cell);
                 }
-            }
-
-            // Despawn all building sprites
-            for (entity, _building) in building_entities.iter() {
-                commands.entity(entity).despawn();
             }
 
             // Re-fetch affected chunks to get clean state (buildings gone)

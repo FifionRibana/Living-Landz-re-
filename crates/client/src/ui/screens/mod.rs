@@ -401,7 +401,7 @@ fn follow_clicks(
             Go::Enter(cell) => {
                 inside.enter_view(
                     world.get_cell(cell).cloned(),
-                    world.get_building(cell).cloned(),
+                    world.building_in_use(cell).cloned(),
                 );
                 open(&mut nav, GameView::Cell);
             }

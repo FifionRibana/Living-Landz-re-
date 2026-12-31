@@ -12,18 +12,21 @@ pub fn get_terrain_background_path(biome: BiomeTypeEnum) -> String {
     format!("ui/backgrounds/terrain_{picture}.jpg")
 }
 
+/// The picture painted for the inside of a building, when it has one.
+pub fn get_interior_path(kind: BuildingTypeEnum) -> Option<String> {
+    use BuildingTypeEnum::*;
+    let painted = matches!(
+        kind,
+        Forge | Fonderie | Verrerie | AtelierCharpentier | Ferme | Cuisine | Brasserie | Abattoir
+            | Glaciere | Etable | Porcherie | Bergerie | Ecurie | Theatre | PlaceMarche
+    );
+    painted.then(|| format!("ui/backgrounds/building_{}.jpg", kind.to_name_lowercase()))
+}
+
 /// Get the building background image path
 pub fn get_building_background_path(building: &BuildingData) -> String {
-    use BuildingTypeEnum::*;
-    match building.to_building_type() {
-        // No picture of their own yet
-        None | Some(Campement | HuttePalierI | ChaumierePalierI | LieuDeCulte) => {
-            "ui/backgrounds/building_generic.png".to_string()
-        }
-        Some(building_type) => {
-            format!("ui/backgrounds/building_{}.jpg", building_type.to_name_lowercase())
-        }
-    }
+    let painted = building.to_building_type().and_then(get_interior_path);
+    painted.unwrap_or_else(|| "ui/backgrounds/building_generic.png".to_string())
 }
 
 /// Get the separator image path based on building category
@@ -94,6 +97,25 @@ mod tests {
     fn test_terrain_background_path() {
         let path = get_terrain_background_path(BiomeTypeEnum::Grassland);
         assert_eq!(path, "ui/backgrounds/terrain_Grassland.jpg");
+    }
+
+    #[test]
+    fn every_building_has_its_pictures() {
+        let mut atlas = shared::atlas::BuildingAtlas::default();
+        atlas.load();
+        let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets");
+        for kind in BuildingTypeEnum::iter().filter(|kind| kind.is_buildable()) {
+            if let Some(path) = get_interior_path(kind) {
+                assert!(assets.join(&path).exists(), "{path}");
+            }
+            // The hut is drawn from the kit, without a picture.
+            let pictures = atlas.get_variations(kind).unwrap_or_default();
+            assert!(!pictures.is_empty() || kind == BuildingTypeEnum::HuttePalierI, "{kind:?}");
+            for name in pictures {
+                let path = assets.join(format!("sprites/buildings/{name}.png"));
+                assert!(path.exists(), "{path:?}");
+            }
+        }
     }
 
     #[test]

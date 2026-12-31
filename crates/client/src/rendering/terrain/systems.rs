@@ -1,23 +1,18 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::{asset::RenderAssetUsages, mesh::PrimitiveTopology, prelude::*};
-use hexx::Hex;
-use shared::atlas::BuildingAtlas;
-use shared::constants::{CHUNK_SIZE, HEX_SIZE};
-use shared::grid::GridConfig;
+use shared::constants::CHUNK_SIZE;
 use shared::{
-    BuildingSpecific, BuildingTypeEnum, TerrainChunkData, TerrainChunkId, TerrainChunkSdfData, constants,
+    TerrainChunkData, TerrainChunkId, TerrainChunkSdfData, constants,
 };
 
-use super::components::{Building, Terrain};
+use super::components::Terrain;
 use super::materials::TerrainMaterial;
 use crate::camera::MainCamera;
 use crate::rendering::terrain::materials::{
-    BiomeParams, BuildingMaterial, ChunkInfo, HeightmapParams, MetricParams, RoadParams, ShoreParams,
+    BiomeParams, ChunkInfo, HeightmapParams, MetricParams, RoadParams, ShoreParams,
 };
-use crate::rendering::houses;
-use crate::rendering::river::ART_METRES_PER_UNIT;
 use crate::rendering::water::{WaterMaterial, spawn_chunk_water};
 use crate::state::resources::{ConnectionStatus, WorldCache};
 
@@ -404,95 +399,6 @@ pub fn spawn_terrain(
     }
 }
 
-pub fn spawn_building(
-    mut commands: Commands,
-    world_cache_opt: Option<Res<WorldCache>>,
-    buildings: Query<&Building>,
-    images: Res<Assets<Image>>,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<BuildingMaterial>>,
-    building_atlas: Res<BuildingAtlas>,
-    grid_config: Res<GridConfig>,
-    mut material_of: Local<HashMap<AssetId<Image>, Handle<BuildingMaterial>>>,
-) {
-    let Some(world_cache) = world_cache_opt else {
-        return;
-    };
-
-    let spawned_buildings: HashSet<_> = buildings.iter().map(|b| b.id).collect();
-
-    for building in world_cache.loaded_buildings() {
-        let base = &building.base_data;
-        let id = base.id as i64;
-        if spawned_buildings.contains(&id) {
-            continue;
-        }
-
-        let building_type = match &building.specific_data {
-            BuildingSpecific::ManufacturingWorkshop(data) => Some(data.workshop_type.to_building_type()),
-            BuildingSpecific::Agriculture(data) => Some(data.agriculture_type.to_building_type()),
-            BuildingSpecific::AnimalBreeding(data) => Some(data.animal_type.to_building_type()),
-            BuildingSpecific::Entertainment(data) => Some(data.entertainment_type.to_building_type()),
-            BuildingSpecific::Cult(data) => Some(data.cult_type.to_building_type()),
-            BuildingSpecific::Commerce(data) => Some(data.commerce_type.to_building_type()),
-            // The dwellings are drawn by rendering/houses.
-            _ if houses::level(base.building_type_id).is_some() => continue,
-            // Defense, etc.
-            _ => BuildingTypeEnum::from_id(base.building_type_id),
-        };
-
-        let position = grid_config
-            .layout
-            .hex_to_world_pos(Hex::new(base.cell.q, base.cell.r));
-        let depth = -position.y * 0.0001;
-        let name = Name::new(format!("Building_{id}"));
-
-        let Some(image) = building_type.and_then(|t| building_atlas.get_sprite(t, 0)) else {
-            warn!("No image for building {id} ({building_type:?})");
-            commands.spawn((
-                name,
-                Sprite {
-                    color: Color::srgba(0.6, 0.4, 0.2, 1.0),
-                    custom_size: Some(Vec2::splat(32.0)),
-                    ..default()
-                },
-                Transform::from_translation(position.extend(depth)),
-                Building { id },
-            ));
-            continue;
-        };
-        // Not loaded yet: the next frames will try again.
-        let Some(image_size) = images.get(image).map(|i| i.size_f32()) else {
-            continue;
-        };
-
-        let size = Vec2::new(1.0, image_size.y / image_size.x) * 2.0 * HEX_SIZE;
-        let [a, b, blend] = biome_at(&world_cache, position);
-        // The drawing is centred a little above the middle of the cell, its foot.
-        const ABOVE: f32 = 8.0;
-        let (w, h) = (size.x / 2.0, size.y / 2.0);
-        let corners = [[w, h], [-w, h], [-w, -h], [w, -h]].map(|[x, y]| [x, y, -ABOVE - y]);
-        let quad = Mesh::from(Rectangle::from_size(size))
-            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, corners.to_vec())
-            .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, vec![[a, b, blend, 1.0]; 4]);
-        let material = material_of.entry(image.id()).or_insert_with(|| {
-            materials.add(BuildingMaterial {
-                texture: image.clone(),
-                metres_per_unit: ART_METRES_PER_UNIT,
-                tint: 0.20,
-            })
-        });
-
-        commands.spawn((
-            name,
-            Mesh2d(meshes.add(quad)),
-            MeshMaterial2d(material.clone()),
-            Transform::from_xyz(position.x, position.y + ABOVE, depth),
-            Building { id },
-        ));
-    }
-}
-
 /// Distance to the sea in red, to the lakes in green.
 fn create_shore_texture(
     sea: &TerrainChunkSdfData,
@@ -705,16 +611,4 @@ pub fn biome_at(cache: &WorldCache, pos: Vec2) -> [f32; 3] {
     let y = texel(pos.y, map.world_height, map.biome_height);
     let i = (y * map.biome_width as usize + x) * 4;
     [0, 1, 2].map(|k| map.biome_values.get(i + k).map_or(0.0, |v| *v as f32 / 255.0))
-}
-
-/// Whether a point of the chunk, or just past it, is in the sea or in a lake, or at the
-/// very edge: 7 units, half the step of the grid.
-pub fn in_water(terrain: &TerrainChunkData, pos: Vec2) -> bool {
-    let origin = Vec2::new(terrain.id.x as f32, terrain.id.y as f32) * CHUNK_SIZE;
-    let uv = ((pos - origin) / CHUNK_SIZE).clamp(Vec2::ZERO, Vec2::ONE);
-    terrain.sdf_data.iter().any(|sdf| {
-        let points = sdf.resolution as usize;
-        let p = (uv * (points - 1) as f32).round();
-        sdf.values[p.y as usize * points + p.x as usize] < 140
-    })
 }

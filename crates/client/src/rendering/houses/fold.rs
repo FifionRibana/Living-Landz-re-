@@ -9,119 +9,17 @@ use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use shared::constants::METRES_PER_UNIT;
 use shared::ground::{chance, to_world};
+use shared::kit::{Front, Rgb, Ridge, Roof, Wall};
+use shared::land::Rect;
 
 use super::atlas::{size, uv};
-use super::layout::Rect;
 
 const BAY: f32 = 2.5;
 const GROUND_FLOOR: f32 = 3.0;
 const FLOOR: f32 = 2.7;
 /// How far the roof goes past the walls.
 const EAVE: f32 = 0.45;
-const CHIMNEY: [f32; 3] = rgb(0x8f7a68);
-
-const fn rgb(hex: u32) -> [f32; 3] {
-    [
-        ((hex >> 16) & 255) as f32 / 255.0,
-        ((hex >> 8) & 255) as f32 / 255.0,
-        (hex & 255) as f32 / 255.0,
-    ]
-}
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Wall {
-    Limestone,
-    Sandstone,
-    Basalt,
-    Granite,
-    Brick,
-    Wood,
-    HalfTimber,
-}
-
-impl Wall {
-    fn piece(self) -> &'static str {
-        match self {
-            Self::Limestone => "calcaire",
-            Self::Sandstone => "gres",
-            Self::Basalt => "basalte",
-            Self::Granite => "granite",
-            Self::Brick => "brique",
-            Self::Wood => "bois",
-            Self::HalfTimber => "colombage",
-        }
-    }
-
-    /// For the small faces that have no piece of their own.
-    fn color(self) -> [f32; 3] {
-        match self {
-            Self::Limestone => rgb(0xd9d0ba),
-            Self::Sandstone => rgb(0xbb9c70),
-            Self::Basalt => rgb(0x57585c),
-            Self::Granite => rgb(0xa39a95),
-            Self::Brick => rgb(0x9c5f49),
-            Self::Wood => rgb(0x8d7356),
-            Self::HalfTimber => rgb(0xd0bd98),
-        }
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Roof {
-    Tile,
-    Slate,
-    Thatch,
-    Shingle,
-}
-
-impl Roof {
-    fn piece(self) -> &'static str {
-        match self {
-            Self::Tile => "tuile",
-            Self::Slate => "ardoise",
-            Self::Thatch => "chaume",
-            Self::Shingle => "bardeau",
-        }
-    }
-
-    fn color(self) -> [f32; 3] {
-        match self {
-            Self::Tile => rgb(0x81483a),
-            Self::Slate => rgb(0x4a545d),
-            Self::Thatch => rgb(0x968150),
-            Self::Shingle => rgb(0x5c4434),
-        }
-    }
-
-    fn slope(self) -> f32 {
-        match self {
-            Self::Tile => 0.86,
-            Self::Slate | Self::Thatch => 1.10,
-            Self::Shingle => 1.0,
-        }
-    }
-}
-
-/// What the ground floor shows on the street.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Front {
-    Home,
-    Shop,
-    Workshop,
-    Passage,
-    Shed,
-    Arcade,
-}
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Ridge {
-    /// Along the street.
-    Along,
-    /// Gable on the street.
-    Gable,
-    /// Four slopes.
-    Hipped,
-}
+const CHIMNEY: Rgb = [143.0 / 255.0, 122.0 / 255.0, 104.0 / 255.0];
 
 #[derive(Clone, Copy, Debug)]
 pub struct House {
@@ -156,11 +54,20 @@ impl House {
             half: Vec2::new(self.width, self.depth) / 2.0,
         }
     }
+
+    /// Up to the top of its walls.
+    pub fn walls_height(&self) -> f32 {
+        GROUND_FLOOR + FLOOR * (self.floors - 1) as f32
+    }
+
+    pub fn shadow(&self) -> Shadow {
+        Shadow { foot: self.foot(), height: self.walls_height() + 2.0 }
+    }
 }
 
 /// How the shader matches a face to the ground, in the alpha of its colour.
 #[derive(Clone, Copy)]
-enum Paint {
+pub(super) enum Paint {
     /// Keeps its colours: signs and awnings.
     Own = 0,
     Plain = 1,
@@ -171,12 +78,19 @@ enum Paint {
 /// Triangles of many houses. Positions are in metres on the ground.
 #[derive(Default)]
 pub struct Fold {
+    /// Whether snow lies on the roofs of the buildings. A house has its own word.
+    pub snow: bool,
     positions: Vec<Vec3>,
     uvs: Vec<[f32; 2]>,
     colors: Vec<[f32; 4]>,
     grounds: Vec<[f32; 3]>,
+    /// Only for the sails that turn, see house.wgsl. Nothing otherwise.
+    turning: Vec<[f32; 4]>,
     indices: Vec<u32>,
 }
+
+/// The snow where the atlas has no piece for it.
+pub(super) const SNOW: [f32; 3] = [0.86, 0.88, 0.92];
 
 /// The numbers a house draws, one after the other.
 struct Draws {
@@ -199,29 +113,29 @@ impl Draws {
 }
 
 /// The light comes from the top left: a face turned to the left is bright.
-fn light(n: Vec2, base: f32, swing: f32, low: f32) -> f32 {
+pub(super) fn light(n: Vec2, base: f32, swing: f32, low: f32) -> f32 {
     (base + swing * (n.y - n.x)).clamp(low, 1.08)
 }
 
-fn wall_light(n: Vec2) -> f32 {
+pub(super) fn wall_light(n: Vec2) -> f32 {
     light(n, 0.9, 0.15, 0.7)
 }
 
-fn scaled(color: [f32; 3], k: f32) -> [f32; 3] {
+pub(super) fn scaled(color: [f32; 3], k: f32) -> [f32; 3] {
     color.map(|c| c * k)
 }
 
 /// Whether a vertical face turned to `n` is seen.
-fn seen(n: Vec2) -> bool {
+pub(super) fn seen(n: Vec2) -> bool {
     n.x + n.y > 0.02
 }
 
 /// Along a face turned to `n`, from its left to its right on the screen.
-fn along(n: Vec2) -> Vec2 {
+pub(super) fn along(n: Vec2) -> Vec2 {
     Vec2::new(n.y, -n.x)
 }
 
-fn side(n: Vec2) -> &'static str {
+pub(super) fn side(n: Vec2) -> &'static str {
     if n.y >= n.x { "g" } else { "d" }
 }
 
@@ -231,7 +145,7 @@ impl Fold {
     }
 
     /// A flat convex face.
-    fn face(&mut self, points: &[Vec3], uvs: &[[f32; 2]], shades: &[[f32; 3]], paint: Paint) {
+    pub(super) fn face(&mut self, points: &[Vec3], uvs: &[[f32; 2]], shades: &[[f32; 3]], paint: Paint) {
         let first = self.positions.len() as u32;
         self.positions.extend_from_slice(points);
         self.uvs.extend_from_slice(uvs);
@@ -244,8 +158,23 @@ impl Fold {
         }
     }
 
+    /// A face that turns around a hub, along `t` and up. `from_hub`: its corners, in metres.
+    pub(super) fn turning_face(&mut self, hub: Vec3, t: Vec2, from_hub: &[Vec2], uvs: &[[f32; 2]]) {
+        let points: Vec<Vec3> = from_hub.iter().map(|p| hub + (t * p.x).extend(p.y)).collect();
+        self.face(&points, uvs, &vec![[1.0; 3]; points.len()], Paint::Wall);
+        let along = to_world(t) * METRES_PER_UNIT;
+        self.turning.extend(from_hub.iter().map(|p| {
+            let p = *p / METRES_PER_UNIT;
+            [p.x, p.y, along.x, along.y]
+        }));
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.indices.is_empty()
+    }
+
     /// A face of one colour, from the white piece of the atlas.
-    fn plain(&mut self, points: &[Vec3], color: [f32; 3]) {
+    pub(super) fn plain(&mut self, points: &[Vec3], color: [f32; 3]) {
         let n = points.len();
         self.face(points, &vec![uv("uni", 1.0, 1.0); n], &vec![color; n], Paint::Plain);
     }
@@ -267,7 +196,7 @@ impl Fold {
         let u = Vec2::from_angle(house.angle);
         let v = u.perp();
         let tint = draws.within(0.95, 1.05);
-        let walls_height = GROUND_FLOOR + FLOOR * (house.floors - 1) as f32;
+        let walls_height = house.walls_height();
         let hipped = house.ridge == Ridge::Hipped;
         let ridge_on_street =
             house.ridge == Ridge::Along || (hipped && house.width >= house.depth);
@@ -317,7 +246,45 @@ impl Fold {
             let foot = house.center + a * draws.within(-0.3, 0.3) * room;
             self.chimney(foot, u, v, walls_height + shape.rise);
         }
-        self.grounds.resize(self.positions.len(), house.ground);
+        self.stand_on(house.ground);
+    }
+
+    pub fn new(snow: bool) -> Self {
+        Fold { snow, ..default() }
+    }
+
+    /// The ground under all that was folded since the last call.
+    pub(super) fn stand_on(&mut self, ground: [f32; 3]) {
+        self.grounds.resize(self.positions.len(), ground);
+    }
+
+    /// Position in metres, place in the atlas in pixels, colour: their means over the
+    /// vertices, whose weight goes from 1 to 7 so that their order counts.
+    #[cfg(test)]
+    pub(super) fn weighted_means(&self) -> [f32; 8] {
+        let (mut sums, mut weights) = ([0.0_f64; 8], 0.0);
+        for (i, p) in self.positions.iter().enumerate() {
+            let weight = (1 + i % 7) as f64;
+            let [u, v] = self.uvs[i].map(|x| x * 2048.0);
+            let [r, g, b, _] = self.colors[i];
+            let color = Color::linear_rgb(r, g, b).to_srgba();
+            let values = [p.x, p.y, p.z, u, v, color.red, color.green, color.blue];
+            for (sum, value) in sums.iter_mut().zip(values) {
+                *sum += weight * value as f64;
+            }
+            weights += weight;
+        }
+        sums.map(|sum| (sum / f64::max(weights, 1.0)) as f32)
+    }
+
+    /// Water in place of the last face.
+    pub(super) fn repaint_last(&mut self, name: &str) {
+        let (first, (wide, high)) = (self.positions.len() - 4, size(name));
+        let corners = [(0.0, 0.0), (wide, 0.0), (wide, high), (0.0, high)];
+        for (i, (a, b)) in corners.into_iter().enumerate() {
+            self.uvs[first + i] = uv(name, a, b);
+            self.colors[first + i][..3].fill(1.0);
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -494,7 +461,7 @@ impl Fold {
         );
         if !pointed {
             let z = top - 0.28 * rise / half;
-            let color = if house.snow { [0.86, 0.88, 0.92] } else { scaled(edge, 1.25 * shade) };
+            let color = if house.snow { SNOW } else { scaled(edge, 1.25 * shade) };
             self.plain(
                 &[
                     at(-high, back + 0.28, z),
@@ -592,25 +559,35 @@ impl Fold {
                 [ground.x, ground.y + height, -height]
             })
             .collect();
-        Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
+        let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uvs)
             .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.colors)
             // Not a normal: a flat map has no use for one, and the ground needs a place.
             .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.grounds)
-            .with_inserted_indices(Indices::U32(self.indices))
+            .with_inserted_indices(Indices::U32(self.indices));
+        if self.turning.is_empty() {
+            return mesh;
+        }
+        mesh.with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, self.turning)
     }
 }
 
-/// The shadows of houses: each covers its foot and the same foot moved to the right of the
+/// What casts a shadow: its foot, in metres, and its height.
+#[derive(Clone, Copy, Debug)]
+pub struct Shadow {
+    pub foot: Rect,
+    pub height: f32,
+}
+
+/// Each shadow covers its foot and the same foot moved to the right of the
 /// screen, with all there is between them. Flat, in world units.
-pub fn shadows(houses: &[House]) -> Mesh {
+pub fn shadows(all: impl IntoIterator<Item = Shadow>) -> Mesh {
     let mut positions: Vec<[f32; 3]> = Vec::new();
     let mut indices: Vec<u32> = Vec::new();
-    for house in houses {
-        let height = GROUND_FLOOR + 2.0 + FLOOR * (house.floors - 1) as f32;
+    for Shadow { foot, height } in all {
         let away = Vec2::new(0.62, -0.62) * height;
-        let foot = house.foot().corners(0.0);
+        let foot = foot.corners(0.0);
         // Convex: in turning order, the corners facing away move, the others stay, and
         // the two in between do both.
         let first = positions.len() as u32;
@@ -713,7 +690,7 @@ mod tests {
     fn a_shadow_is_convex() {
         for degrees in 0..360 {
             let house = House { angle: (degrees as f32).to_radians(), ..twelve_houses()[0] };
-            let mesh = shadows(&[house]);
+            let mesh = shadows([house.shadow()]);
             let Some(positions) = mesh.attribute(Mesh::ATTRIBUTE_POSITION).and_then(|p| p.as_float3()) else {
                 panic!("no positions");
             };

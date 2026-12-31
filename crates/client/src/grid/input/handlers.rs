@@ -130,7 +130,7 @@ pub fn handle_cell_view_entry(
 
                 cell_state.enter_view(
                     world_cache.get_cell(&cell).cloned(),
-                    world_cache.get_building(&cell).cloned(),
+                    world_cache.building_in_use(&cell).cloned(),
                 );
                 next_view.set(GameView::Cell);
                 *last_click = None;

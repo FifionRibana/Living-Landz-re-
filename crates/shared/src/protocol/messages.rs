@@ -6,7 +6,7 @@ use crate::protocol::{
     TerritoryContourChunkData,
 };
 use crate::{
-    ActionStatusEnum, ActionTypeEnum, BuildingTypeEnum, Manner, OrganizationSummary, ProfessionEnum,
+    ActionStatusEnum, ActionTypeEnum, BuildingData, BuildingTypeEnum, Manner, OrganizationSummary, ProfessionEnum,
     ResourceSpecificTypeEnum, RoadChunkSdfData, SlotPosition, StreetData, TerritoryBorderChunkSdfData,
     TerrainChunkId, UnitData,
 };
@@ -233,6 +233,13 @@ pub struct RoadChunkSdfUpdateMsg {
     pub road_sdf_data: RoadChunkSdfData,
 }
 
+/// What stands on a cell now, a site included; nothing if it was removed. Sent to everyone.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct BuildingUpdateMsg {
+    pub cell: GridCell,
+    pub building: Option<BuildingData>,
+}
+
 /// The streets of a chunk and of two cells around it, all of them: they replace the former
 /// ones. Apart from the picture of the roads, which weighs 4 MB.
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -406,7 +413,7 @@ pub struct BuildingDestroyedMsg {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct LiquidateOrganizationMsg;
 
-/// The player stops a work, which would otherwise repeat by itself.
+/// The player stops a work, which would otherwise repeat by itself, or the site of a building.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct StopWorkMsg {
     pub action_id: u64,

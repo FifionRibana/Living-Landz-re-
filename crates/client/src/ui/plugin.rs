@@ -246,7 +246,7 @@ fn handle_escape_key(
         if let (GameView::Cell, Some(cell)) = (step.view, step.cell)
             && let (Some(inside), Some(world)) = (&mut inside, &world)
         {
-            let building = world.get_building(&cell).cloned();
+            let building = world.building_in_use(&cell).cloned();
             inside.enter_view(world.get_cell(&cell).cloned(), building);
         }
         if step.view != GameView::Encyclopedia {

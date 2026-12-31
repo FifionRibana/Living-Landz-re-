@@ -4,7 +4,7 @@ use super::layer_state::{DebugLayer, DebugLayerVisibility};
 use super::overlay_state::{DebugOverlayState, ShaderBaseMode};
 
 use crate::rendering::mist::systems::{GroundFogEntity, MistEntity};
-use crate::rendering::terrain::components::{Building, Terrain};
+use crate::rendering::terrain::components::Terrain;
 use crate::rendering::territory::systems::TerritoryContourEntity;
 use crate::rendering::water::{LakeEntity, OceanEntity};
 
@@ -14,13 +14,12 @@ use crate::rendering::water::{LakeEntity, OceanEntity};
 pub fn apply_layer_visibility(
     layer_vis: Res<DebugLayerVisibility>,
     debug: Res<DebugOverlayState>,
-    mut ocean: Query<&mut Visibility, (With<OceanEntity>, Without<Terrain>, Without<MistEntity>, Without<GroundFogEntity>, Without<Building>, Without<TerritoryContourEntity>, Without<LakeEntity>)>,
-    mut lake: Query<&mut Visibility, (With<LakeEntity>, Without<OceanEntity>, Without<Terrain>, Without<MistEntity>, Without<GroundFogEntity>, Without<Building>, Without<TerritoryContourEntity>)>,
-    mut terrain: Query<&mut Visibility, (With<Terrain>, Without<OceanEntity>, Without<MistEntity>, Without<GroundFogEntity>, Without<Building>, Without<TerritoryContourEntity>, Without<LakeEntity>)>,
-    mut mist: Query<&mut Visibility, (With<MistEntity>, Without<OceanEntity>, Without<Terrain>, Without<GroundFogEntity>, Without<Building>, Without<TerritoryContourEntity>, Without<LakeEntity>)>,
-    mut ground_fog: Query<&mut Visibility, (With<GroundFogEntity>, Without<OceanEntity>, Without<Terrain>, Without<MistEntity>, Without<Building>, Without<TerritoryContourEntity>, Without<LakeEntity>)>,
-    mut buildings: Query<&mut Visibility, (With<Building>, Without<OceanEntity>, Without<Terrain>, Without<MistEntity>, Without<GroundFogEntity>, Without<TerritoryContourEntity>, Without<LakeEntity>)>,
-    mut borders: Query<&mut Visibility, (With<TerritoryContourEntity>, Without<OceanEntity>, Without<Terrain>, Without<MistEntity>, Without<GroundFogEntity>, Without<Building>, Without<LakeEntity>)>,
+    mut ocean: Query<&mut Visibility, (With<OceanEntity>, Without<Terrain>, Without<MistEntity>, Without<GroundFogEntity>, Without<TerritoryContourEntity>, Without<LakeEntity>)>,
+    mut lake: Query<&mut Visibility, (With<LakeEntity>, Without<OceanEntity>, Without<Terrain>, Without<MistEntity>, Without<GroundFogEntity>, Without<TerritoryContourEntity>)>,
+    mut terrain: Query<&mut Visibility, (With<Terrain>, Without<OceanEntity>, Without<MistEntity>, Without<GroundFogEntity>, Without<TerritoryContourEntity>, Without<LakeEntity>)>,
+    mut mist: Query<&mut Visibility, (With<MistEntity>, Without<OceanEntity>, Without<Terrain>, Without<GroundFogEntity>, Without<TerritoryContourEntity>, Without<LakeEntity>)>,
+    mut ground_fog: Query<&mut Visibility, (With<GroundFogEntity>, Without<OceanEntity>, Without<Terrain>, Without<MistEntity>, Without<TerritoryContourEntity>, Without<LakeEntity>)>,
+    mut borders: Query<&mut Visibility, (With<TerritoryContourEntity>, Without<OceanEntity>, Without<Terrain>, Without<MistEntity>, Without<GroundFogEntity>, Without<LakeEntity>)>,
 ) {
     if !layer_vis.is_changed() && !debug.is_changed() {
         return;
@@ -39,6 +38,5 @@ pub fn apply_layer_visibility(
     set_vis(&mut terrain, layer_vis.is_visible(DebugLayer::Terrain));
     set_vis(&mut mist, layer_vis.is_visible(DebugLayer::Mist));
     set_vis(&mut ground_fog, layer_vis.is_visible(DebugLayer::GroundFog));
-    set_vis(&mut buildings, layer_vis.is_visible(DebugLayer::Buildings));
     set_vis(&mut borders, layer_vis.is_visible(DebugLayer::DomainBorders));
 }

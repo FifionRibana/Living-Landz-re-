@@ -71,6 +71,8 @@ pub struct Task {
     pub token: Option<u64>,
     /// Its number, when it repeats until the player stops it.
     pub work: Option<u64>,
+    /// Its number, when it is the site of a building.
+    pub site: Option<u64>,
     pub name: String,
     pub icon: &'static str,
     /// In percent, so that a sheet is not drawn again for nothing.
@@ -174,6 +176,7 @@ impl Facts<'_> {
                 token: (self.game.dev_mode && !rests && a.action_type != shared::ActionTypeEnum::FoundHamlet)
                     .then_some(a.action_id),
                 work: a.action_type.is_work().then_some(a.action_id),
+                site: (a.action_type == shared::ActionTypeEnum::BuildBuilding).then_some(a.action_id),
                 name: a
                     .action_name
                     .clone()
@@ -201,10 +204,10 @@ impl Facts<'_> {
             .collect()
     }
 
-    /// The building of a cell, or its land.
+    /// The building of a cell, a site included, or its land.
     pub fn place(&self, cell: &GridCell) -> String {
-        match self.building(cell) {
-            Some(kind) => text::building(kind).into(),
+        match self.world.get_building(cell).and_then(|b| b.to_building_type()) {
+            Some(kind) => self.building_name(kind),
             None => self.land(cell),
         }
     }
@@ -225,15 +228,15 @@ impl Facts<'_> {
         text::list(forest.species.iter().filter_map(|id| self.game.tree_name(*id, FRENCH)))
     }
 
-    /// What people built there.
+    /// What people built there, once it is finished.
     pub fn building(&self, cell: &GridCell) -> Option<BuildingTypeEnum> {
-        self.world.get_building(cell).and_then(|b| b.to_building_type())
+        self.world.get_building(cell).and_then(|b| b.in_use())
     }
 
     /// Land seen, dry, with nothing on it.
     pub fn can_build(&self, cell: &GridCell) -> bool {
         use BiomeTypeEnum::*;
-        self.building(cell).is_none()
+        self.world.get_building(cell).is_none()
             && self.world.get_cell(cell).is_some_and(|data| {
                 !matches!(data.biome, Undefined | Ocean | DeepOcean | Lake | River)
             })
@@ -255,6 +258,10 @@ impl Facts<'_> {
             places,
             rank: self.player.organization.as_ref().map(|domain| domain.organization_type),
         }
+    }
+
+    pub fn building_name(&self, kind: BuildingTypeEnum) -> String {
+        self.game.building_type_name(kind.to_id().into(), FRENCH)
     }
 
     pub fn building_image(&self, kind: BuildingTypeEnum) -> Option<Handle<Image>> {
