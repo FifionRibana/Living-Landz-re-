@@ -3,6 +3,7 @@ use super::{
     Catalogue, Character, Need, Satisfaction, Stores, Trait, happiness_after, happiness_aimed,
     leaving, table,
 };
+use crate::BuildingTypeEnum;
 
 /// What a domain offers, besides its stores.
 #[derive(Debug, Clone, Default)]
@@ -15,6 +16,25 @@ pub struct Home {
     pub faith: f64,
     pub care: f64,
     pub leisure: f64,
+}
+
+/// What a building offers besides beds: faith, care, leisure.
+pub fn comforts(kind: BuildingTypeEnum) -> [f64; 3] {
+    use BuildingTypeEnum::*;
+    match kind {
+        TempleHospice => [SHARED_PLACE, SHARED_PLACE, 0.0],
+        LieuDeCulte => [OWN_PLACE, 0.0, 0.0],
+        Hospice => [0.0, OWN_PLACE, 0.0],
+        TaverneComptoir => [0.0, 0.0, SHARED_PLACE],
+        Taverne | Theatre => [0.0, 0.0, OWN_PLACE],
+        _ => [0.0; 3],
+    }
+}
+
+/// Stress falls faster near these.
+pub fn soothes(kind: BuildingTypeEnum) -> bool {
+    use BuildingTypeEnum::*;
+    matches!(kind, TempleHospice | TaverneComptoir | LieuDeCulte | Taverne | BainsPublics)
 }
 
 /// Someone, or the anonymous inhabitants taken as one.

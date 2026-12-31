@@ -109,6 +109,13 @@ impl GameDataCache {
         self.get_translation(kind, id, "name", lang_id)
     }
 
+    /// The sentence of the encyclopedia, in French when the language has none.
+    pub fn summary(&self, kind: &str, id: i32, lang_id: i16) -> Option<String> {
+        const FRENCH: i16 = 1;
+        self.get_translation(kind, id, "summary", lang_id)
+            .or_else(|| self.get_translation(kind, id, "summary", FRENCH))
+    }
+
     fn get_translation(
         &self,
         entity_type: &str,

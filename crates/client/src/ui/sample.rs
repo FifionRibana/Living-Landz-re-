@@ -4,27 +4,45 @@ use bevy::prelude::*;
 use serde_json::Value;
 use shared::ProfessionEnum;
 use shared::people::{
-    Catalogue, Cause, Explained, Link, Need, NeedRule, Skill, Stat, Stats, Trade, Trait, TraitRule,
-    Why, cap,
+    Catalogue, Cause, Explained, Good, Link, Need, NeedRule, Skill, Stat, Stats, Trade, Trait,
+    TraitRule, Why, cap,
 };
 use shared::protocol::people::{LifeEvent, Memory, PersonState, SkillState};
-use shared::protocol::{GameDataPayload, TranslationEntry};
+use shared::protocol::{
+    ConstructionCostNet, GameDataPayload, HarvestYieldNet, ItemDefinitionNet, RecipeIngredientNet,
+    RecipeNet, TranslationEntry,
+};
 
 use super::screens::clock;
 use super::screens::facts::Person;
 use super::screens::orders::Order;
 use super::screens::outlook::{State, Told, pieces};
+use super::screens::pages::Subject;
 use super::screens::people::{LessonView, NeedLine, TradeLine, Wheel, trades};
-use super::screens::sheet::{Hand, HandOutcome, Offer, Page, Plan};
+use super::screens::sheet::{Cost, Hand, HandOutcome, Offer, Page, Plan};
 use crate::state::resources::GameDataCache;
 
 const DATA: &str = include_str!("../../../../tools/game_seed/data/people.json");
 const LOOKUPS: &str = include_str!("../../../../tools/game_seed/data/lookups.json");
+const ITEMS: &str = include_str!("../../../../tools/game_seed/data/items.json");
+const RECIPES: &str = include_str!("../../../../tools/game_seed/data/recipes.json");
+const BUILDINGS: &str = include_str!("../../../../tools/game_seed/data/buildings.json");
+const HARVEST: &str = include_str!("../../../../tools/game_seed/data/harvest.json");
+const NAMES: &str = include_str!("../../../../tools/game_seed/data/translations.json");
+const SENTENCES: &str = include_str!("../../../../tools/game_seed/data/encyclopedia.fr.json");
 
-/// Skills, needs, traits and their French names.
+/// Everything the seed says, with its French names, as the server sends it.
 pub fn game() -> GameDataCache {
-    let data: Value = serde_json::from_str(DATA).expect("people.json");
-    let rows = |table: &str| data[table].as_array().cloned().unwrap_or_default();
+    // The tables have names of their own: one object holds them all.
+    let mut data = serde_json::Map::new();
+    for file in [DATA, LOOKUPS, ITEMS, RECIPES, BUILDINGS, HARVEST] {
+        let tables: Value = serde_json::from_str(file).expect("a file of the seed");
+        data.extend(tables.as_object().cloned().unwrap_or_default());
+    }
+    let rows = |table: &str| {
+        let rows = data.get(table).and_then(Value::as_array);
+        rows.cloned().unwrap_or_default()
+    };
     let text = |row: &Value, key: &str| row[key].as_str().unwrap_or_default().to_owned();
     let id = |row: &Value| row["id"].as_i64().unwrap_or_default() as i16;
     let find =
@@ -48,10 +66,8 @@ pub fn game() -> GameDataCache {
         let link = Link::from_slug(row["strength"].as_str()?)?;
         Some((find("skills", &row["a"])?, find("skills", &row["b"])?, link))
     });
-    let jobs: Value = serde_json::from_str(LOOKUPS).expect("lookups.json");
     let trades = rows("profession_skills").into_iter().filter_map(|row| {
-        let mut jobs = jobs["professions"].as_array()?.iter();
-        let job = jobs.find(|job| job["slug"] == row["profession"]).map(id)?;
+        let job = find("professions", &row["profession"])?;
         let skill = |slug| find("skills", slug).or_else(|| find("basic_skills", slug));
         let (main, second) = (skill(&row["main"]), skill(&row["second"]));
         Some((job, Trade { main, second }))
@@ -70,9 +86,82 @@ pub fn game() -> GameDataCache {
         people.traits.push(TraitRule {
             id: id(&row),
             kind,
-            cure: None,
+            cure: row["cure"].as_str().and_then(Need::from_slug),
         });
     }
+    for row in rows("item_needs") {
+        people.goods.push(Good {
+            item: find("items", &row["item"]).expect("an item").into(),
+            need: Need::from_slug(&text(&row, "need")).expect("a need"),
+            parts: row["amount"].as_f64().unwrap_or_default(),
+            group: text(&row, "food_group"),
+        });
+    }
+    let number = |row: &Value, key: &str| row[key].as_i64().unwrap_or_default() as i32;
+    let real = |row: &Value, key: &str| row[key].as_f64().unwrap_or_default() as f32;
+    // Item and quantity of each line.
+    let counts = |row: &Value, key: &str| -> Vec<(i32, i32)> {
+        let lines = row[key].as_array().into_iter().flatten();
+        lines
+            .map(|line| {
+                let item = find("items", &line["item"]).expect("an item");
+                (item.into(), number(line, "quantity"))
+            })
+            .collect()
+    };
+    let items = rows("items");
+    let items = items.iter().map(|row| ItemDefinitionNet {
+        id: number(row, "id"),
+        name: text(row, "name"),
+        item_type_id: find("item_types", &row["item_type"]).unwrap_or(0),
+        category_id: find("resource_categories", &row["category"]),
+        weight_kg: real(row, "weight_kg"),
+        base_price: number(row, "base_price"),
+        is_perishable: row["is_perishable"] == true,
+        decay_per_day: real(row, "base_decay_rate_per_day"),
+        is_equipable: row["is_equipable"] == true,
+        equipment_slot_id: find("equipment_slots", &row["equipment_slot"]),
+        is_craftable: row["is_craftable"] == true,
+    });
+    let items = items.collect();
+    let skill = |slug: &Value| find("skills", slug).or_else(|| find("basic_skills", slug));
+    let recipes = rows("recipes");
+    let recipes = recipes.iter().map(|row| RecipeNet {
+        id: number(row, "id"),
+        name: text(row, "name"),
+        result_item_id: find("items", &row["result_item"]).expect("an item").into(),
+        result_quantity: number(row, "result_quantity"),
+        required_skill_id: skill(&row["required_skill"]),
+        required_skill_level: number(row, "required_skill_level"),
+        craft_duration_seconds: number(row, "craft_duration_seconds"),
+        required_building_type_id: find("building_types", &row["required_building"]),
+        ingredients: counts(row, "ingredients")
+            .into_iter()
+            .map(|(item_id, quantity)| RecipeIngredientNet { item_id, quantity })
+            .collect(),
+    });
+    let recipes = recipes.collect();
+    let costs = rows("building_types");
+    let construction_costs = costs.iter().flat_map(|row| {
+        let costs = counts(row, "construction_costs").into_iter();
+        costs.map(|(item_id, quantity)| ConstructionCostNet {
+            building_type_id: number(row, "id"),
+            item_id,
+            quantity,
+        })
+    });
+    let construction_costs = construction_costs.collect();
+    let yields = rows("harvest_yields");
+    let harvest_yields = yields.iter().map(|row| HarvestYieldNet {
+        resource_specific_type_id: find("resource_specific_types", &row["resource_type"])
+            .unwrap_or(0),
+        result_item_id: find("items", &row["result_item"]).expect("an item").into(),
+        base_quantity: number(row, "base_quantity"),
+        required_profession_id: find("professions", &row["required_profession"]),
+        skill_id: skill(&row["skill"]),
+        duration_seconds: number(row, "duration_seconds"),
+    });
+    let harvest_yields = harvest_yields.collect();
     let mut translations = vec![];
     for (table, kind) in [
         ("basic_skills", "skill"),
@@ -80,6 +169,7 @@ pub fn game() -> GameDataCache {
         ("skill_families", "skill_family"),
         ("needs", "need"),
         ("traits", "trait"),
+        ("topics", "world"),
     ] {
         translations.extend(rows(table).iter().map(|row| TranslationEntry {
             entity_type: kind.into(),
@@ -89,12 +179,49 @@ pub fn game() -> GameDataCache {
             value: text(row, "name_fr"),
         }));
     }
+    let names: Value = serde_json::from_str(NAMES).expect("translations.json");
+    let sentences: Value = serde_json::from_str(SENTENCES).expect("encyclopedia.fr.json");
+    let mut add = |kind: &str, table: &str, field: &str, slug: &String, value: &Value| {
+        let slug = Value::from(slug.as_str());
+        if let (Some(id), Some(value)) = (find(table, &slug), value.as_str()) {
+            translations.push(TranslationEntry {
+                entity_type: kind.into(),
+                entity_id: id.into(),
+                language_id: 1,
+                field: field.into(),
+                value: value.into(),
+            });
+        }
+    };
+    for (kind, table) in [
+        ("item", "items"),
+        ("recipe", "recipes"),
+        ("resource_category", "resource_categories"),
+    ] {
+        for (slug, words) in names[kind].as_object().into_iter().flatten() {
+            add(kind, table, "name", slug, &words["name"]["fr"]);
+        }
+    }
+    for (key, kind, table) in [
+        ("stat", "stat", "stats"),
+        ("family", "skill_family", "skill_families"),
+        ("fundamental", "skill", "basic_skills"),
+        ("skill", "skill", "skills"),
+        ("profession", "profession", "professions"),
+        ("need", "need", "needs"),
+        ("stress", "stress", "stress_levels"),
+        ("world", "world", "topics"),
+    ] {
+        for (slug, sentence) in sentences[key].as_object().into_iter().flatten() {
+            add(kind, table, "summary", slug, sentence);
+        }
+    }
     let mut game = GameDataCache::default();
     game.load_from_payload(GameDataPayload {
-        items: vec![],
-        recipes: vec![],
-        construction_costs: vec![],
-        harvest_yields: vec![],
+        items,
+        recipes,
+        construction_costs,
+        harvest_yields,
         tree_species: vec![],
         people,
         translations,
@@ -246,8 +373,9 @@ pub fn wheel(game: &GameDataCache, people: &[Person], chosen: usize) -> Option<W
     basics.sort();
     Some(Wheel {
         pieces: pieces(game, state, around),
+        skill: around,
         name: name(around),
-        family: family.unwrap_or_default(),
+        family: skill.family.zip(family),
         level: known.level,
         cap: known.cap,
         stats: skill
@@ -255,7 +383,7 @@ pub fn wheel(game: &GameDataCache, people: &[Person], chosen: usize) -> Option<W
             .iter()
             .map(|stat| (*stat, state.stats.get(*stat)))
             .collect(),
-        makes: makes.map(|(name, level)| (name.into(), level)).to_vec(),
+        makes: makes.map(|(name, level)| (1, name.into(), level)).to_vec(),
         strongest: people
             .iter()
             .take(3)
@@ -362,6 +490,15 @@ pub fn lesson() -> LessonView {
     }
 }
 
+pub fn cost(name: &str, need: i32, have: i32) -> Cost {
+    Cost {
+        item: 1,
+        name: name.into(),
+        need,
+        have,
+    }
+}
+
 /// Four people before an order: two chosen, one below the level, one worn out.
 pub fn plan(people: &[Person]) -> (Page, Offer, Plan) {
     let told = |value, why: &str| Told {
@@ -390,12 +527,14 @@ pub fn plan(people: &[Person]) -> (Page, Offer, Plan) {
     let offer = Offer {
         order,
         name: "Haches".into(),
+        about: Subject::Item(1),
         image: None,
         time: None,
-        costs: vec![("Fer".into(), 4, 12), ("Bois".into(), 2, 24)],
+        costs: vec![cost("Fer", 4, 12), cost("Bois", 2, 24)],
     };
     let plan = Plan {
         name: "Haches × 6".into(),
+        about: Subject::Item(1),
         icon: "production",
         hands: hands.collect(),
         together: Some(("1 h".into(), Some(64), 0)),

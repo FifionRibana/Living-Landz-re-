@@ -1,9 +1,9 @@
 //! Every displayed text. A translation is one more function like `fr`.
 
-use shared::people::{Link, Need, Stat, Why};
+use shared::people::{Effect, Link, Need, Stat, StressLevel, Why};
 use shared::{
-    BiomeTypeEnum, BuildingTypeEnum, EquipmentSlotEnum, ItemTypeEnum, OrganizationType,
-    ProfessionEnum,
+    BiomeTypeEnum, BuildingCategoryEnum, BuildingTypeEnum, EquipmentSlotEnum, ItemTypeEnum,
+    OrganizationCategory, OrganizationType, ProfessionEnum,
 };
 
 macro_rules! texts {
@@ -419,20 +419,99 @@ texts! {
     Jobs => "Métiers",
     Organizations => "Organisations",
     World => "Le monde",
-    Rankings => "Classements",
     SearchFor => "Chercher…",
     NothingFound => "Rien ne porte ce nom.",
-    CategoryLater => "Ces pages ne sont pas encore écrites.",
-    PageLater => "Ici viendra le reste de la page.",
     Land => "Terre",
-    Yes => "Oui",
-    No => "Non",
     BasePrice => "Prix de base",
-    Spoils => "Se gâte",
-    MadeIn => "Comment la faire",
-    UsedFor => "Sert à faire",
+    UsedFor => "Sert à fabriquer",
+    ToBuild => "Sert à bâtir",
+    ToMakeSome => "Pour en faire {}, en {}",
+    GatheredIn => "Se récolte",
+    GathersThere => "Ce qu'on y récolte",
+    SomeIn => "× {} en {}",
+    FillsNeed => "Répond à un besoin",
+    FilledBy => "Ce qui y répond",
+    Parts => "{} part",
+    FilledTo => "comblé à {}",
+    Family => "Famille",
+    MatterFamily => "Famille de matières",
+    ItsMembers => "En font partie",
+    WornAt => "Se porte",
+    ForEver => "Sans limite",
+    SomeDays => "{} jours",
+    SomeHours => "{} heures",
+    NotYet => "Pas encore",
+    CanBeBuilt => "Peut se bâtir",
+    Beds => "Lits",
+    Brings => "Ce qu'il apporte",
+    FallsFaster => "descend {} fois plus vite",
+    RestsOn => "Repose sur",
+    ThenOn => "Puis sur",
+    StartsFrom => "Part du geste",
+    SimpleGesture => "Geste de base",
+    ASkill => "Compétence",
+    SkillFamily => "Famille de compétences",
+    MainSkill => "Compétence principale",
+    SecondSkill => "Seconde compétence",
+    ItsSkills => "Ses compétences",
+    CanMake => "Peut fabriquer ou récolter",
+    ComesFrom => "On y vient depuis",
+    LevelAt => "Niveau {}",
+    Neighbours => "Compétences voisines",
+    LinkOf => "Lien {}",
+    ExpectedThere => "Ce que les gens commencent à y attendre",
+    PartOfHappiness => "{} du bonheur",
+    ItIsYours => "C'est votre domaine",
+    Faithful => "Religion",
+    Brotherhood => "Compagnie",
+    Statistic => "Statistique",
+    Statistics => "Statistiques",
+    CountsMost => "Compte le plus",
+    CountsToo => "Compte aussi",
+    ANeed => "Besoin",
+    CountsFor => "Compte dans le bonheur",
+    ExpectedFrom => "Attendu dès le rang",
+    Heals => "Soigne",
+    CuredBy => "Se soigne avec",
+    FromToDays => "de {} à {} jours",
+    LacksIt => "en manque",
+    Affliction => "Affliction",
+    Virtue => "Vertu",
+    WhatItChanges => "Ce que cela change",
+    NothingYet => "Rien encore dans le jeu",
+    LevelOfStress => "Niveau de stress",
+    GreatRule => "Règle du monde",
+    StartsAt => "Commence à",
+    FromStress => "à partir de {}",
+    ChanceOfRefusal => "Refuse un ordre",
+    ToKnowMore => "En savoir plus",
+    ItsLevels => "Ses niveaux",
+    Soothing => "Ce qui apaise",
+    WalksADay => "Fait chaque jour, vers son but",
+    MostOnEmptyBelly => "Au plus, le ventre vide",
+    LeavesUnder => "On songe à partir sous",
+    LeavesAfter => "Un départ est possible après",
+    AnHourOfWork => "Une heure de travail",
+    AnHourOfRest => "Une heure de repos",
+    RestsAt => "On s'arrête à",
+    StartsAgainAt => "On reprend à",
+    MasterAdds => "Un maître ajoute, au plus",
+    SecondSkillAt => "Vitesse, seconde compétence",
+    OutsideAt => "Vitesse, hors du métier",
+    LeastGifted => "Le moins doué atteint",
+    MostGifted => "Le plus doué atteint",
+    AYearOfLife => "Une année de vie",
+    LosesAPoint => "un point de moins tous les {} ans, après {} ans",
+    GainsAPoint => "un point de plus à {} ans",
+    JustGoodEnough => "Au niveau demandé",
+    SoManyAbove => "{} niveaux au-dessus",
+    ExceptionalFrom => "Exceptionnelle à partir de",
+    StillLacks => "Ce qui vous manque",
+    CarriedByLord => "porté par votre seigneur",
+    NobodyAtLevel => "personne au niveau {}",
+    MissingSoMany => "il en manque {}",
+    NotBuilt => "pas encore bâti",
     MakesThere => "Ce qu'on y fait",
-    OnTheMap => "Sur la carte",
     GoThere => "Y aller",
     InYourDomain => "Dans votre domaine",
     LeadsTo => "Mène à",
@@ -603,6 +682,43 @@ pub fn stat(stat: Stat) -> (&'static str, Key) {
     }
 }
 
+pub fn stress(level: StressLevel) -> &'static str {
+    match level {
+        StressLevel::Calm => "Serein",
+        StressLevel::Tense => "Tendu",
+        StressLevel::Worn => "À bout",
+        StressLevel::Crisis => "En crise",
+    }
+}
+
+/// What a trait changes, with its number.
+pub fn effect(effect: Effect, value: f64) -> String {
+    let (words, unit) = match effect {
+        Effect::Speed => ("Vitesse au travail", "%"),
+        Effect::TeamSpeed => ("Vitesse au travail, à plusieurs", "%"),
+        Effect::Quality => ("Qualité de l'ouvrage", "points"),
+        Effect::Learning => ("Apprentissage", "%"),
+        Effect::OutsideLearning => ("Apprentissage hors du métier", "%"),
+        Effect::Pupils => ("Apprentissage de ses élèves", "%"),
+        Effect::Forgetting => ("Oubli", "%"),
+        Effect::Food => ("Nourriture", "%"),
+        Effect::Drinks => ("Boissons", "%"),
+        Effect::Happiness => ("Bonheur", "points"),
+        Effect::VariedTable => ("Bonheur, si la table est variée", "points"),
+        Effect::Company => ("Distraction, en travaillant à plusieurs", "%"),
+        Effect::Tiring => ("Fatigue au travail", "%"),
+        Effect::Recovery => ("Récupération", "%"),
+        Effect::RestAlone => ("Récupération, sans personne autour", "%"),
+        Effect::RestInCrowd => ("Récupération, dans la foule", "%"),
+        Effect::Stress => ("Stress reçu", "%"),
+        Effect::StressAway => ("Stress reçu loin du domaine", "%"),
+        Effect::StressAround => ("Stress de ceux qui sont sur sa case", "%"),
+        Effect::RefusesRest => ("Risque de refuser le repos", "%"),
+        Effect::NeverRefuses => return "Ne refuse pas un ordre, même à bout".into(),
+    };
+    format!("{words} {}\u{a0}{unit}", signed(value.round() as i32))
+}
+
 /// With a comma, and without a useless zero: "0,7", "12".
 pub fn decimal(n: f64) -> String {
     let words = format!("{n:.1}");
@@ -715,6 +831,35 @@ pub fn organization(kind: OrganizationType) -> &'static str {
         ThievesGuild => "Guilde de voleurs",
         Army => "Armée",
         _ => "Organisation",
+    }
+}
+
+pub fn organization_category(kind: OrganizationCategory) -> Key {
+    match kind {
+        OrganizationCategory::Territorial => Key::Territory,
+        OrganizationCategory::Religious => Key::Faithful,
+        OrganizationCategory::Commercial => Key::Trade,
+        OrganizationCategory::Social => Key::Brotherhood,
+        OrganizationCategory::Unknown => Key::Organizations,
+    }
+}
+
+pub fn building_category(kind: BuildingCategoryEnum) -> &'static str {
+    use BuildingCategoryEnum::*;
+    match kind {
+        SemiSpecialized => "Atelier à tout faire",
+        Metal => "Mine et métal",
+        Earth => "Terre et verre",
+        Food => "Vivres",
+        Wood => "Bois",
+        Textile => "Cuir et tissu",
+        FineArtisan => "Artisanat fin",
+        AnimalBreeding => "Élevage",
+        ServiceCombined | ServiceDedicated => "Service",
+        Defense => "Défense",
+        Infrastructure => "Équipement du domaine",
+        Residential => "Maison",
+        _ => "Bâtiment",
     }
 }
 

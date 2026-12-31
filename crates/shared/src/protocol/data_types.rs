@@ -91,6 +91,8 @@ pub struct ItemDefinitionNet {
     pub weight_kg: f32,
     pub base_price: i32,
     pub is_perishable: bool,
+    /// The share of it lost in a day.
+    pub decay_per_day: f32,
     pub is_equipable: bool,
     pub equipment_slot_id: Option<i16>,
     pub is_craftable: bool,

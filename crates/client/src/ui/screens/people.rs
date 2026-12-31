@@ -11,6 +11,7 @@ use super::facts::{Facts, Person, now};
 use super::frame::*;
 use super::orders::Order;
 use super::outlook::{State as How, Told, figure, pieces, value};
+use super::pages::{STATS, Subject, Topic};
 use super::person::{link, task};
 use super::sheet::time_left;
 use super::todo::{face, state};
@@ -31,15 +32,6 @@ const TABS: [(&str, Key); 5] = [
 
 /// The tab where a trade is chosen.
 pub const TRAINING: usize = 4;
-
-const STATS: [Stat; 6] = [
-    Stat::Vigor,
-    Stat::Dexterity,
-    Stat::Perception,
-    Stat::Mind,
-    Stat::Will,
-    Stat::Presence,
-];
 
 /// Titles and widths of the list. Health and tools wait for the server.
 const COLUMNS: [(Key, f32); 9] = [
@@ -82,13 +74,14 @@ pub struct People {
 #[derive(PartialEq)]
 pub struct Wheel {
     pub pieces: Vec<Piece>,
+    pub skill: i16,
     pub name: String,
-    pub family: String,
+    pub family: Option<(i16, String)>,
     pub level: f32,
     pub cap: f32,
     pub stats: Vec<(Stat, i32)>,
     /// What it makes, and the level it takes.
-    pub makes: Vec<(String, i32)>,
+    pub makes: Vec<(i32, String, i32)>,
     pub strongest: Vec<(u64, String, Handle<Image>, i32)>,
     /// The simple gestures.
     pub gestures: Vec<(&'static str, String, i32)>,
@@ -226,6 +219,27 @@ pub(super) fn update(
     show(&mut commands, &mut kit, &drawn, screen);
 }
 
+/// What F1 is about.
+pub fn subject(nav: &Nav, facts: &Facts, person: &Person) -> Option<Subject> {
+    match (nav.at(Group::People), nav.at(Group::Detail)) {
+        (0, 0) => {
+            let rules = &facts.game.people;
+            match nav.at(Group::Skill).checked_sub(1) {
+                Some(piece) => Some(rules.by_slug(PIECES.get(piece)?)?.id),
+                None => Some(person.state.as_ref()?.on_wheel(rules)),
+            }
+            .map(Subject::Skill)
+        }
+        (2, _) => Some(Subject::Topic(Topic::Happiness)),
+        (TRAINING, _) => {
+            let trades = trades(person.job).0;
+            let at = nav.at(Group::Trade).min(trades.len() - 1);
+            Some(Subject::Job(trades[at]))
+        }
+        _ => Some(Subject::Job(person.job)),
+    }
+}
+
 /// Every trade, and how many of the first ones can be learnt now. Their own comes first: they can
 /// go on practising it.
 pub fn trades(job: ProfessionEnum) -> (Vec<ProfessionEnum>, usize) {
@@ -257,15 +271,21 @@ fn wheel_of(facts: &Facts, people: &[Person], person: &Person, chosen: usize) ->
         .recipes
         .iter()
         .filter(|recipe| recipe.required_skill_id == Some(skill.id));
-    let crafts = crafts.map(|recipe| (facts.recipe(recipe.id), recipe.required_skill_level));
+    let crafts = crafts.map(|recipe| {
+        let name = facts.recipe(recipe.id);
+        (recipe.result_item_id, name, recipe.required_skill_level)
+    });
     let yields = facts
         .game
         .harvest_yields
         .iter()
         .filter(|y| y.skill_id == Some(skill.id));
-    let yields = yields.map(|y| (Key::Gather.with(facts.item(y.result_item_id)), 0));
-    let mut makes: Vec<(String, i32)> = crafts.chain(yields).collect();
-    makes.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+    let yields = yields.map(|y| {
+        let name = Key::Gather.with(facts.item(y.result_item_id));
+        (y.result_item_id, name, 0)
+    });
+    let mut makes: Vec<(i32, String, i32)> = crafts.chain(yields).collect();
+    makes.sort_by(|a, b| a.2.cmp(&b.2).then_with(|| a.1.cmp(&b.1)));
     makes.dedup();
     let level = |person: &Person| {
         person
@@ -287,8 +307,9 @@ fn wheel_of(facts: &Facts, people: &[Person], person: &Person, chosen: usize) ->
     ];
     Some(Wheel {
         pieces: pieces(&facts.game, state, skill.id),
+        skill: skill.id,
         name: facts.skill(skill.id),
-        family: skill.family.map(|id| facts.family(id)).unwrap_or_default(),
+        family: skill.family.map(|id| (id, facts.family(id))),
         level: known.level,
         cap: known.cap,
         stats: skill
@@ -618,7 +639,7 @@ impl People {
         p.spawn(row(12.0)).with_children(|p| {
             p.spawn(theme.title(person.name.clone(), theme::TITLE));
             let job = theme.text(person.job_name(), theme::MUTED);
-            link(p, job, Go::Job(person.job));
+            link(p, job, Go::Read(Subject::Job(person.job)));
         });
         if person.lord {
             note(p, theme, Key::ItIsYou);
@@ -719,7 +740,7 @@ impl People {
                     });
                     cell(p, widths[1]).with_children(|p| {
                         let name = theme.text(person.job_name(), theme::TEXT);
-                        link(p, name, Go::Job(person.job));
+                        link(p, name, Go::Read(Subject::Job(person.job)));
                     });
                     cell(p, widths[2]).with_children(|p| match &person.task {
                         Some(task) => {
@@ -837,7 +858,8 @@ impl People {
                 p.spawn(row(12.0)).with_children(|p| {
                     p.spawn(theme.icon(text::job_icon(shown.trade), 30.0, theme::TEXT));
                     p.spawn(column(-2.0)).with_children(|p| {
-                        p.spawn(theme.title(shown.trade.to_name_fr(), theme::TITLE));
+                        let name = theme.title(shown.trade.to_name_fr(), theme::TITLE);
+                        link(p, name, Go::Read(Subject::Job(shown.trade)));
                         if let Some((stat, value)) = shown.stat {
                             let words = format!("{} {value}", text::stat(stat).1.fr());
                             p.spawn(theme.text(words, theme::MUTED));
@@ -980,8 +1002,12 @@ fn skill(
     person: &Person,
 ) {
     p.spawn(row(10.0)).with_children(|p| {
-        p.spawn(theme.title(wheel.name.clone(), theme::TITLE));
-        p.spawn(theme.text(wheel.family.clone(), theme::MUTED));
+        let name = theme.title(wheel.name.clone(), theme::TITLE);
+        link(p, name, Go::Read(Subject::Skill(wheel.skill)));
+        if let Some((id, name)) = &wheel.family {
+            let name = theme.text(name.clone(), theme::MUTED);
+            link(p, name, Go::Read(Subject::SkillFamily(*id)));
+        }
         spacer(p);
         p.spawn(theme.title((wheel.level as i32).to_string(), theme::TITLE));
     });
@@ -1015,7 +1041,8 @@ fn skill(
                 p.spawn(theme.icon(icon, 18.0, theme::TEXT));
                 p.spawn(column(-3.0)).with_children(|p| {
                     p.spawn(theme.bold(value.to_string(), 18.0, theme::TEXT));
-                    p.spawn(theme.text(name, theme::TEXT));
+                    let name = theme.text(name, theme::TEXT);
+                    link(p, name, Go::Read(Subject::Stat(*stat)));
                 });
             });
         }
@@ -1032,7 +1059,7 @@ fn skill(
             ..row(5.0)
         };
         p.spawn(node).with_children(|p| {
-            for (name, needed) in &wheel.makes {
+            for (item, name, needed) in &wheel.makes {
                 let able = wheel.level >= *needed as f32;
                 let ink = if able { theme::TEXT } else { theme::MUTED };
                 let node = Node {
@@ -1044,7 +1071,8 @@ fn skill(
                     if !able {
                         p.spawn(theme.icon("verrou", 12.0, theme::MUTED));
                     }
-                    p.spawn(theme.text(name.clone(), ink));
+                    let name = theme.text(name.clone(), ink);
+                    link(p, name, Go::Read(Subject::Item(*item)));
                 });
                 if *needed > 0 {
                     chip.insert((
@@ -1242,8 +1270,11 @@ fn life(p: &mut ChildSpawnerCommands, theme: &Theme, person: &Person, state: &Ho
                             ..default()
                         },
                         BackgroundColor(ground),
-                        children![theme.bold(name.clone(), 15.0, ink)],
-                    ));
+                    ))
+                    .with_children(|p| {
+                        let name = theme.bold(name.clone(), 15.0, ink);
+                        link(p, name, Go::Read(Subject::Trait(*one)));
+                    });
                 }
             });
         }
@@ -1427,7 +1458,8 @@ fn draw_needs(p: &mut ChildSpawnerCommands, theme: &Theme, needs: &[NeedLine]) {
             .with_children(|p| {
                 cell(p, columns[0].1).with_children(|p| {
                     p.spawn(theme.icon(text::need_icon(line.need), 20.0, theme::TEXT));
-                    p.spawn(theme.bold(text::need(line.need), 15.0, theme::TEXT));
+                    let name = theme.bold(text::need(line.need), 15.0, theme::TEXT);
+                    link(p, name, Go::Read(Subject::Need(line.need)));
                 });
                 let words = |(name, count): &(String, String)| format!("{name} {count}");
                 let mut items = cell(p, columns[1].1);

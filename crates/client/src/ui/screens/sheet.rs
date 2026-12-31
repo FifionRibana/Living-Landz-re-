@@ -10,6 +10,8 @@ use super::facts::{Facts, Task};
 use super::frame::line;
 use super::orders::{Order, workers};
 use super::outlook::{Told, told, value};
+use super::pages::Subject;
+use super::person::link;
 use super::{Drawn, Go, Kit, Nav, Region, clock, show};
 use crate::camera::MainCamera;
 use crate::grid::resources::SelectedHexes;
@@ -80,6 +82,8 @@ pub struct CellSheet {
     pub inside: bool,
     pub page: Page,
     pub title: String,
+    /// Its page in the encyclopedia: the building, or the land.
+    pub about: Subject,
     /// The species of its forest.
     pub trees: Option<String>,
     pub icon: Option<Handle<Image>>,
@@ -109,16 +113,26 @@ pub struct CellSheet {
 pub struct Offer {
     pub order: Order,
     pub name: String,
+    pub about: Subject,
     pub image: Option<Handle<Image>>,
     pub time: Option<String>,
-    /// Name, how many are needed, how many the lord carries.
-    pub costs: Vec<(String, i32, i32)>,
+    pub costs: Vec<Cost>,
+}
+
+#[derive(PartialEq, Clone)]
+pub struct Cost {
+    pub item: i32,
+    pub name: String,
+    pub need: i32,
+    /// Carried by the lord.
+    pub have: i32,
 }
 
 /// Everyone on the cell before an order, and what they would make of it.
 #[derive(PartialEq, Clone)]
 pub struct Plan {
     pub name: String,
+    pub about: Subject,
     pub icon: &'static str,
     pub hands: Vec<Hand>,
     /// Time, quality and chance of a refusal in percent, for those chosen.
@@ -204,6 +218,7 @@ pub(super) fn update(
             inside: *view.get() == GameView::Cell,
             page: nav.page,
             title: facts.place(&cell),
+            about: kind.map_or(Subject::Land(biome), Subject::Building),
             trees: facts.trees(&cell),
             icon: kind.and_then(|kind| facts.building_image(kind)),
             picture: kit.theme.image(&match building {
@@ -243,15 +258,33 @@ pub(super) fn update(
     show(&mut commands, &mut kit, &drawn, sheet);
 }
 
+/// What F1 is about on a page of the sheet.
+pub fn subject(page: Page, facts: &Facts) -> Option<Subject> {
+    Some(match page {
+        Page::Building(kind) => Subject::Building(kind),
+        Page::Work(Order::Craft(id)) => {
+            let recipe = facts.game.recipes.iter().find(|recipe| recipe.id == id)?;
+            Subject::Item(recipe.result_item_id)
+        }
+        Page::Work(Order::Gather(resource)) => {
+            let mut yields = facts.game.harvest_yields.iter();
+            let found = yields.find(|y| y.resource_specific_type_id == resource.to_id())?;
+            Subject::Item(found.result_item_id)
+        }
+        _ => return None,
+    })
+}
+
 fn plan(facts: &Facts, page: Page, cell: GridCell, chosen: &UnitSelectionState) -> Option<Plan> {
     let Page::Work(order) = page else {
         return None;
     };
-    let (name, icon, needed) = match order {
+    let (name, about, icon, needed) = match order {
         Order::Craft(id) => {
             let recipe = facts.game.recipes.iter().find(|recipe| recipe.id == id)?;
             let name = format!("{} × {}", facts.recipe(id), recipe.result_quantity);
-            (name, "production", recipe.required_skill_level)
+            let about = Subject::Item(recipe.result_item_id);
+            (name, about, "production", recipe.required_skill_level)
         }
         Order::Gather(resource) => {
             let found = facts.game.harvest_yields.iter();
@@ -260,6 +293,7 @@ fn plan(facts: &Facts, page: Page, cell: GridCell, chosen: &UnitSelectionState) 
                 .find(|y| y.resource_specific_type_id == resource.to_id())?;
             (
                 Key::Gather.with(facts.item(found.result_item_id)),
+                Subject::Item(found.result_item_id),
                 "arbre",
                 0,
             )
@@ -299,6 +333,7 @@ fn plan(facts: &Facts, page: Page, cell: GridCell, chosen: &UnitSelectionState) 
     });
     Some(Plan {
         name,
+        about,
         icon,
         hands: hands.collect(),
         // Those of another choice would mislead.
@@ -315,15 +350,15 @@ fn plan(facts: &Facts, page: Page, cell: GridCell, chosen: &UnitSelectionState) 
     })
 }
 
-/// What the land gives. The server gathers anything anywhere: only offer what is really there.
-fn gathers(
-    facts: &Facts,
+/// What the land or a building gives. The server gathers anything anywhere: only offer what is
+/// really there.
+pub fn resources(
     biome: BiomeTypeEnum,
     building: Option<BuildingTypeEnum>,
-) -> Vec<(ResourceSpecificTypeEnum, String, String, i32)> {
+) -> &'static [ResourceSpecificTypeEnum] {
     use BiomeTypeEnum::*;
     use ResourceSpecificTypeEnum as Resource;
-    let there: &[Resource] = match (building, biome) {
+    match (building, biome) {
         (Some(BuildingTypeEnum::Mine), _) => &[Resource::Ore, Resource::Metal],
         (Some(BuildingTypeEnum::Carriere), _) => &[Resource::Mineral],
         (Some(BuildingTypeEnum::SiteExtraction), _) => &[Resource::Mineral, Resource::Clay],
@@ -338,8 +373,15 @@ fn gathers(
             | Taiga,
         ) => &[Resource::Wood, Resource::Game, Resource::WildFruit],
         _ => &[],
-    };
-    there
+    }
+}
+
+fn gathers(
+    facts: &Facts,
+    biome: BiomeTypeEnum,
+    building: Option<BuildingTypeEnum>,
+) -> Vec<(ResourceSpecificTypeEnum, String, String, i32)> {
+    resources(biome, building)
         .iter()
         .flat_map(|resource| {
             facts
@@ -364,19 +406,28 @@ pub fn build_offer(facts: &Facts, kind: BuildingTypeEnum) -> Offer {
     Offer {
         order: Order::Build(kind),
         name: text::building(kind).into(),
+        about: Subject::Building(kind),
         image: facts.building_image(kind),
         time: None,
         costs: facts
             .game
             .building_costs(kind.to_id() as i32)
             .iter()
-            .map(|c| (facts.item(c.item_id), c.quantity, facts.carried(c.item_id)))
+            .map(|c| cost(facts, c.item_id, c.quantity))
             .collect(),
     }
 }
 
+fn cost(facts: &Facts, item: i32, need: i32) -> Cost {
+    Cost {
+        item,
+        name: facts.item(item),
+        need,
+        have: facts.carried(item),
+    }
+}
+
 fn offers(facts: &Facts, page: Page, kind: Option<BuildingTypeEnum>) -> Vec<Offer> {
-    let cost = |item: i32, quantity: i32| (facts.item(item), quantity, facts.carried(item));
     let build = |kind: &BuildingTypeEnum| build_offer(facts, *kind);
     match (page, kind) {
         (Page::Buildings(family), _) => BUILDABLE[FAMILIES[family].2.clone()]
@@ -395,12 +446,13 @@ fn offers(facts: &Facts, page: Page, kind: Option<BuildingTypeEnum>) -> Vec<Offe
             .map(|recipe| Offer {
                 order: Order::Craft(recipe.id),
                 name: format!("{} × {}", facts.recipe(recipe.id), recipe.result_quantity),
+                about: Subject::Item(recipe.result_item_id),
                 image: None,
                 time: Some(clock::duration(recipe.craft_duration_seconds)),
                 costs: recipe
                     .ingredients
                     .iter()
-                    .map(|i| cost(i.item_id, i.quantity))
+                    .map(|i| cost(facts, i.item_id, i.quantity))
                     .collect(),
             })
             .collect(),
@@ -472,7 +524,11 @@ impl CellSheet {
                 ..column(-3.0)
             })
             .with_children(|p| {
-                p.spawn(theme.title(self.title.clone(), theme::TITLE));
+                link(
+                    p,
+                    theme.title(self.title.clone(), theme::TITLE),
+                    Go::Read(self.about),
+                );
                 if let Some(trees) = &self.trees {
                     p.spawn(row(5.0)).with_children(|p| {
                         p.spawn(theme.icon("arbre", 15.0, theme::MUTED));
@@ -675,7 +731,11 @@ impl CellSheet {
         };
         p.spawn(row(10.0)).with_children(|p| {
             p.spawn(theme.icon(plan.icon, 24.0, theme::TEXT));
-            p.spawn(theme.title(plan.name.clone(), 23.0));
+            link(
+                p,
+                theme.title(plan.name.clone(), 23.0),
+                Go::Read(plan.about),
+            );
         });
         if let Some(offer) = self.offers.first() {
             costs(p, theme, &offer.costs);
@@ -794,7 +854,7 @@ impl CellSheet {
                             },
                             children![theme.bold(offer.name.clone(), 15.0, theme::TEXT)],
                         ));
-                        if offer.costs.iter().all(|(_, need, have)| have >= need) {
+                        if offer.costs.iter().all(|cost| cost.have >= cost.need) {
                             p.spawn(theme.icon("ok", 16.0, theme::GOOD));
                         }
                     });
@@ -808,7 +868,11 @@ impl CellSheet {
         };
         p.spawn(row(10.0)).with_children(|p| {
             picture(p, theme, &offer.image, "marteau");
-            p.spawn(theme.title(offer.name.clone(), 23.0));
+            link(
+                p,
+                theme.title(offer.name.clone(), 23.0),
+                Go::Read(offer.about),
+            );
         });
         rule(p);
         p.spawn(theme.text(Key::Materials, theme::MUTED));
@@ -857,7 +921,8 @@ impl CellSheet {
                             ..column(0.0)
                         })
                         .with_children(|p| {
-                            p.spawn(theme.bold(offer.name.clone(), 15.0, theme::TEXT));
+                            let name = theme.bold(offer.name.clone(), 15.0, theme::TEXT);
+                            link(p, name, Go::Read(offer.about));
                             if let Some(time) = &offer.time {
                                 time_left(p, theme, time);
                             }
@@ -1051,7 +1116,7 @@ pub fn picture(
 }
 
 /// What is needed and what the lord carries. What lacks also has an icon.
-pub fn costs(p: &mut ChildSpawnerCommands, theme: &Theme, costs: &[(String, i32, i32)]) {
+pub fn costs(p: &mut ChildSpawnerCommands, theme: &Theme, costs: &[Cost]) {
     if costs.is_empty() {
         p.spawn(theme.text(Key::NoCost, theme::MUTED));
     }
@@ -1061,7 +1126,13 @@ pub fn costs(p: &mut ChildSpawnerCommands, theme: &Theme, costs: &[(String, i32,
         ..row(6.0)
     })
     .with_children(|p| {
-        for (name, need, have) in costs {
+        for Cost {
+            item,
+            name,
+            need,
+            have,
+        } in costs
+        {
             let enough = have >= need;
             let node = Node {
                 padding: UiRect::axes(px(8), px(3)),
@@ -1074,7 +1145,11 @@ pub fn costs(p: &mut ChildSpawnerCommands, theme: &Theme, costs: &[(String, i32,
                     ("alerte", theme::BAD)
                 };
                 p.spawn(theme.icon(icon, 13.0, color));
-                p.spawn(theme.text(name.clone(), theme::TEXT));
+                link(
+                    p,
+                    theme.text(name.clone(), theme::TEXT),
+                    Go::Read(Subject::Item(*item)),
+                );
                 p.spawn(theme.bold(format!("{have} / {need}"), 15.0, color));
             });
         }

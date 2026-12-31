@@ -2,7 +2,8 @@
 //! counted by the hours gone by, so a stop of the server is made up for.
 
 use shared::people::{
-    Catalogue, Domain, Dweller, Home, NeedRule, Satisfaction, Trait, lacks, settings,
+    Catalogue, Domain, Dweller, Home, NeedRule, Satisfaction, Trait, comforts, lacks, settings,
+    soothes,
 };
 use shared::{BuildingTypeEnum, OrganizationType, ProfessionEnum};
 use sqlx::{PgConnection, Row};
@@ -29,22 +30,7 @@ struct News {
     used: Vec<(i32, i64, i64)>,
 }
 
-/// What a building offers besides beds: faith, care, leisure.
-fn comforts(kind: BuildingTypeEnum) -> [f64; 3] {
-    use BuildingTypeEnum::*;
-    use settings::{OWN_PLACE, SHARED_PLACE};
-    match kind {
-        TempleHospice => [SHARED_PLACE, SHARED_PLACE, 0.0],
-        LieuDeCulte => [OWN_PLACE, 0.0, 0.0],
-        Hospice => [0.0, OWN_PLACE, 0.0],
-        TaverneComptoir => [0.0, 0.0, SHARED_PLACE],
-        Taverne | Theatre => [0.0, 0.0, OWN_PLACE],
-        _ => [0.0; 3],
-    }
-}
-
 fn home(rank: i16, month: u32, buildings: &[(BuildingTypeEnum, i64)]) -> (Home, bool) {
-    use BuildingTypeEnum::*;
     let mut home = Home {
         rank,
         cold: month >= settings::COLD_MONTHS.0 || month <= settings::COLD_MONTHS.1,
@@ -52,14 +38,13 @@ fn home(rank: i16, month: u32, buildings: &[(BuildingTypeEnum, i64)]) -> (Home, 
     };
     let mut soothed = false;
     for &(kind, count) in buildings {
-        let comfort = if kind == Campement { settings::TENT } else { 1.0 };
+        let comfort = if kind == BuildingTypeEnum::Campement { settings::TENT } else { 1.0 };
         home.beds.push((kind.housing_capacity() * count as u32, comfort));
         let [faith, care, leisure] = comforts(kind).map(|worth| worth * count as f64);
         home.faith += faith;
         home.care += care;
         home.leisure += leisure;
-        soothed |=
-            matches!(kind, TempleHospice | TaverneComptoir | LieuDeCulte | Taverne | BainsPublics);
+        soothed |= soothes(kind);
     }
     (home, soothed)
 }

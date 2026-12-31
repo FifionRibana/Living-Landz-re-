@@ -16,11 +16,12 @@ use shared::{
 
 use super::clock;
 use super::outlook::{Outlook, State};
+use super::pages;
 use crate::state::resources::*;
 use crate::ui::text::{self, Key};
 
 /// The language of the names sent by the server.
-const FRENCH: i16 = 1;
+pub const FRENCH: i16 = 1;
 
 #[derive(SystemParam)]
 pub struct Facts<'w> {
@@ -235,6 +236,24 @@ impl Facts<'_> {
             && self.world.get_cell(cell).is_some_and(|data| {
                 !matches!(data.biome, Undefined | Ocean | DeepOcean | Lake | River)
             })
+    }
+
+    /// What the encyclopedia tells of the domain.
+    pub fn home(&self) -> pages::Home {
+        let lord = self.player.lord.as_ref().map_or(0, |lord| lord.id);
+        let carried = self.stock.get_inventory(lord).into_iter().flatten();
+        let places = self.world.loaded_buildings().filter_map(|building| {
+            let cell = building.base_data.cell;
+            Some((self.building(&cell)?, cell))
+        });
+        let mut places: Vec<_> = places.collect();
+        places.sort_by_key(|(_, cell)| (cell.q, cell.r));
+        pages::Home {
+            people: self.people(),
+            stock: carried.map(|item| (item.item_id, item.quantity)).collect(),
+            places,
+            rank: self.player.organization.as_ref().map(|domain| domain.organization_type),
+        }
     }
 
     pub fn building_image(&self, kind: BuildingTypeEnum) -> Option<Handle<Image>> {

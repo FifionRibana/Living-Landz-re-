@@ -310,7 +310,7 @@ pub(super) fn ask(
     let now = time.elapsed_secs();
     // Nobody named: everyone.
     let who = match view.get() {
-        GameView::People => Some(vec![]),
+        GameView::People | GameView::Encyclopedia => Some(vec![]),
         GameView::Map | GameView::Cell if *overlay.get() == Overlay::None => {
             chosen.primary().map(|id| vec![id])
         }

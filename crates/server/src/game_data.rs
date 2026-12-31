@@ -18,6 +18,7 @@ pub fn build_game_data_payload(game_state: &GameState, dev_config: &DevConfig) -
             weight_kg: item.weight_kg,
             base_price: item.base_price,
             is_perishable: item.is_perishable,
+            decay_per_day: item.base_decay_rate_per_day,
             is_equipable: item.is_equipable,
             equipment_slot_id: item.equipment_slot.as_ref().map(|e| e.to_id()),
             is_craftable: item.is_craftable,

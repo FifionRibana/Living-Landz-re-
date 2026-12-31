@@ -202,7 +202,7 @@ fn identity(
                 link(
                     p,
                     theme.text(person.job_name(), theme::MUTED),
-                    Go::Job(person.job),
+                    Go::Read(super::pages::Subject::Job(person.job)),
                 );
                 if others > 0 {
                     p.spawn(theme.bold(Key::AndOthers.with(others), 14.0, theme::ACCENT));

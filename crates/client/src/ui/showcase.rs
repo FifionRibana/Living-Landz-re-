@@ -18,6 +18,7 @@ use super::sample;
 use super::screens::clock::{Now, Season};
 use super::screens::facts::{Person, Task};
 use super::screens::orders::Order;
+use super::screens::pages::Subject;
 use super::screens::sheet::{CellSheet, Offer, Page};
 use super::screens::*;
 use super::systems::panels::auth::{login, register};
@@ -34,7 +35,7 @@ use crate::states::{GameView, Overlay};
 type Draw = fn(&mut ChildSpawnerCommands, &mut Kit);
 
 /// File name, close to the capture's, fabric tint, content.
-const SCREENS: [(&str, f32, Draw); 42] = [
+const SCREENS: [(&str, f32, Draw); 48] = [
     ("00_connexion", 0.0, login),
     ("00_compte", 0.0, register),
     ("00_personnage", 0.0, |p, kit| {
@@ -85,7 +86,27 @@ const SCREENS: [(&str, f32, Draw); 42] = [
     }),
     ("50_marche_marchandises", 0.3, |p, kit| market(p, kit, 0)),
     ("51_marche_recrues", 0.3, |p, kit| market(p, kit, 1)),
-    ("60_encyclopedie", 0.3, book_screen),
+    ("60_encyclopedie", 0.3, |p, kit| {
+        book_screen(p, kit, Subject::Job(ProfessionEnum::Blacksmith))
+    }),
+    ("60_competence", 0.3, |p, kit| {
+        book_screen(p, kit, Subject::Skill(101))
+    }),
+    ("60_objet", 0.3, |p, kit| {
+        book_screen(p, kit, Subject::Item(21))
+    }),
+    ("60_matiere", 0.3, |p, kit| {
+        book_screen(p, kit, Subject::Item(1))
+    }),
+    ("60_batiment", 0.3, |p, kit| {
+        book_screen(p, kit, Subject::Building(BuildingTypeEnum::Forge))
+    }),
+    ("60_besoin", 0.3, |p, kit| {
+        book_screen(p, kit, Subject::Need(shared::people::Need::Care))
+    }),
+    ("60_monde", 0.3, |p, kit| {
+        book_screen(p, kit, Subject::Topic(pages::Topic::Stress))
+    }),
     ("70_messages", 0.3, messages_screen),
     ("71_evenements", 0.3, events_screen),
     ("80_region", 0.3, region_screen),
@@ -433,6 +454,7 @@ fn cell_sheet(theme: &Theme) -> CellSheet {
         inside: false,
         page: Page::Overview,
         title: "Forêt tempérée".into(),
+        about: Subject::Land(shared::BiomeTypeEnum::TropicalDeciduousForest),
         trees: Some("Chêne, hêtre et charme".into()),
         icon: None,
         picture: theme.image("ui/backgrounds/terrain_TropicalDeciduousForest.jpg"),
@@ -509,7 +531,8 @@ fn offers(theme: &Theme) -> Vec<Offer> {
         name: text::building(kind).into(),
         image: building(theme, image),
         time: None,
-        costs: vec![("Bois".into(), 20, 24), ("Pierre".into(), 10, 4)],
+        about: Subject::Building(kind),
+        costs: vec![sample::cost("Bois", 20, 24), sample::cost("Pierre", 10, 4)],
     })
     .collect()
 }
@@ -680,6 +703,7 @@ fn production(p: &mut ChildSpawnerCommands, kit: &mut Kit, tab: usize, listed: b
         ]
         .into_iter()
         .map(|(name, quantity, quality)| production::Item {
+            id: 1,
             name: name.into(),
             quantity,
             quality,
@@ -711,35 +735,30 @@ fn market(p: &mut ChildSpawnerCommands, kit: &mut Kit, tab: usize) {
     market::Market { tab }.draw(p, kit);
 }
 
-fn book_screen(p: &mut ChildSpawnerCommands, kit: &mut Kit) {
+fn book_screen(p: &mut ChildSpawnerCommands, kit: &mut Kit, subject: Subject) {
     header(kit, GameView::Encyclopedia, Overlay::None).draw(p, kit);
-    let names = (1..=16).filter_map(ProfessionEnum::from_id);
-    let link = |name: &str, under: &str| (name.into(), under.into(), None);
+    let game = sample::game();
+    let index = book::entries(&game);
+    let home = pages::Home {
+        people: everyone(&kit.theme),
+        stock: vec![(1, 24), (6, 3)],
+        places: vec![(BuildingTypeEnum::Forge, cell_at(0))],
+        rank: None,
+    };
+    let category = subject.category(&game);
+    let mut counts = [0; pages::CATEGORIES.len()];
+    index.iter().for_each(|entry| counts[entry.category] += 1);
     book::Book {
-        category: book::JOBS,
-        counts: [56, 32, 27, 69, 16, 28, 32, 17, 0],
-        entries: names
-            .map(|job| book::Entry {
-                name: job.to_name_fr().into(),
-                under: String::new(),
-            })
+        category,
+        counts,
+        entries: index
+            .into_iter()
+            .filter(|entry| entry.category == category)
             .collect(),
-        page: Some(book::Page {
-            name: "Forgeron".into(),
-            category: book::JOBS,
-            image: None,
-            facts: vec![],
-            links: vec![
-                (
-                    Key::InYourDomain,
-                    vec![link("Björn", "Forge"), link("Jean-Michel", "Forge")],
-                ),
-                (
-                    Key::LeadsTo,
-                    vec![link("Maçon", ""), link("Charpentier", "")],
-                ),
-            ],
-        }),
+        page: Some(pages::page(&game, &home, subject)),
+        image: matches!(subject, Subject::Building(_))
+            .then(|| building(&kit.theme, "forge"))
+            .flatten(),
         searching: false,
     }
     .draw(p, kit);

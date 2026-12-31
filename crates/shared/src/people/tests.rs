@@ -407,6 +407,29 @@ fn traits_change_what_the_rules_say() {
 }
 
 #[test]
+fn a_trait_tells_what_it_changes() {
+    assert_eq!(Trait::Lazy.effects(), [(Effect::Speed, -8.0), (Effect::Tiring, -15.0)]);
+    let glutton = [(Effect::Food, 30.0), (Effect::VariedTable, 4.0)];
+    assert_eq!(Trait::Glutton.effects(), glutton);
+    assert_eq!(Trait::Distrust.effects(), [(Effect::TeamSpeed, -15.0)]);
+    assert_eq!(Trait::Hardy.effects(), [(Effect::Recovery, 20.0)]);
+    assert_eq!(Trait::Solitary.effects(), [
+        (Effect::RestAlone, 20.0),
+        (Effect::RestInCrowd, -20.0)
+    ]);
+    assert_eq!(Trait::Homesick.effects(), [(Effect::StressAway, 100.0)]);
+    assert_eq!(Trait::Resolute.effects(), [(Effect::NeverRefuses, 0.0)]);
+    // Without a rule yet.
+    let mute: Vec<Trait> = Trait::all().filter(|one| one.effects().is_empty()).collect();
+    assert_eq!(mute, [
+        Trait::Brave,
+        Trait::CarryingVoice,
+        Trait::Frail,
+        Trait::Haunted
+    ]);
+}
+
+#[test]
 fn at_the_table_everyone_has_their_ways() {
     let catalogue = catalogue();
     let goods = [("bread", 900), ("fish", 900), ("apple", 900), ("beer", 900)];

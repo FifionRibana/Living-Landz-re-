@@ -293,6 +293,7 @@ pub(super) fn ask_stock(
                 .into_iter()
                 .chain(now.2),
         ),
+        GameView::Encyclopedia => Vec::from_iter(lord),
         _ if now.1 != Page::Overview => Vec::from_iter(lord),
         _ => vec![],
     };

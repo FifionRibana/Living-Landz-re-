@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::settings::*;
-use super::{Need, Stats};
+use super::{Need, Stats, StressLevel};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Trait {
@@ -239,6 +239,84 @@ impl Character {
 
     pub fn tiring(self) -> f64 {
         self.factor([(Trait::Lazy, LAZY_TIRING)])
+    }
+}
+
+/// What a trait can change. In percent, more or less than an ordinary person, unless it says
+/// otherwise.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Effect {
+    Speed,
+    TeamSpeed,
+    /// In points.
+    Quality,
+    Learning,
+    OutsideLearning,
+    /// The speed of those they teach.
+    Pupils,
+    Forgetting,
+    Food,
+    Drinks,
+    /// In points.
+    Happiness,
+    /// In points.
+    VariedTable,
+    /// Leisure, when they work with others.
+    Company,
+    Tiring,
+    Recovery,
+    RestAlone,
+    RestInCrowd,
+    Stress,
+    StressAway,
+    /// Of those on the same cell.
+    StressAround,
+    /// Chance of going on working when they should rest.
+    RefusesRest,
+    /// Obeys when others would refuse. No number.
+    NeverRefuses,
+}
+
+impl Trait {
+    /// What it changes, measured on the rules themselves. Empty when the game has no rule for it.
+    pub fn effects(self) -> Vec<(Effect, f64)> {
+        let one = Character::from_iter([self]);
+        let among = |others, away| Surroundings { character: one, others, away, ..Surroundings::default() };
+        let percent = |factor: f64| ((factor - 1.0) * 100.0).round();
+        // The second one is told only when it differs from the first, or adds to it.
+        let speed = one.work_speed(false);
+        let learning = one.learning(false);
+        let recovery = among(1, false).recovery();
+        let mood = one.happiness(0);
+        let stress = among(1, false).burden();
+        let only = |kind: Trait, value: f64| if self == kind { value } else { 0.0 };
+        let mut effects = vec![
+            (Effect::Speed, percent(speed)),
+            (Effect::TeamSpeed, percent(one.work_speed(true) / speed)),
+            (Effect::Quality, one.quality()),
+            (Effect::Learning, percent(learning)),
+            (Effect::OutsideLearning, percent(one.learning(true) / learning)),
+            (Effect::Pupils, only(Self::Patient, percent(PATIENT))),
+            (Effect::Forgetting, percent(one.forgetting())),
+            (Effect::Food, percent(one.appetite())),
+            (Effect::Drinks, percent(one.thirst())),
+            (Effect::Happiness, mood),
+            (Effect::VariedTable, one.happiness(VARIED_TABLE) - mood),
+            (Effect::Company, only(Self::Sociable, A_FACE * 100.0)),
+            (Effect::Tiring, percent(one.tiring())),
+            (Effect::Recovery, percent(recovery)),
+            (Effect::RestAlone, percent(among(0, false).recovery() / recovery)),
+            (Effect::RestInCrowd, percent(among(CROWD, false).recovery() / recovery)),
+            (Effect::Stress, percent(stress)),
+            (Effect::StressAway, percent(among(1, true).burden() / stress)),
+            (Effect::StressAround, only(Self::Wrath, percent(WRATH_AROUND))),
+            (Effect::RefusesRest, only(Self::Obsession, (OBSESSED_REFUSAL * 100.0).round())),
+        ];
+        effects.retain(|(_, value)| *value != 0.0);
+        if StressLevel::Worn.refusal(one) < StressLevel::Worn.refusal(Character::default()) {
+            effects.push((Effect::NeverRefuses, 0.0));
+        }
+        effects
     }
 }
 
