@@ -9,6 +9,8 @@ mod pieces;
 #[cfg(any(test, feature = "showcase"))]
 mod samples;
 #[cfg(feature = "showcase")]
+pub mod buildings_showcase;
+#[cfg(feature = "showcase")]
 pub mod showcase;
 
 use std::collections::{HashMap, HashSet};
