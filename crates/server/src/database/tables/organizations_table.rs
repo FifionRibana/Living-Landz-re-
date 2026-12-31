@@ -74,32 +74,30 @@ impl OrganizationsTable {
         .map_err(|e| format!("Failed to load organization: {}", e))?;
 
         let headquarters_cell = if let (Some(q), Some(r)) = (
-            row.try_get::<i32, _>("headquarters_cell_q").ok(),
-            row.try_get::<i32, _>("headquarters_cell_r").ok(),
+            row.get::<Option<i32>, _>("headquarters_cell_q"),
+            row.get::<Option<i32>, _>("headquarters_cell_r"),
         ) {
             Some(GridCell { q, r })
         } else {
             None
         };
 
-        let area_val: f64 = row.try_get("total_area_km2").unwrap_or(0.0);
+        let area_val = row.get::<Option<f64>, _>("total_area_km2").unwrap_or(0.0);
 
         Ok(OrganizationData {
             id: row.get::<i64, _>("id") as u64,
             name: row.get("name"),
             organization_type: OrganizationType::from_id(row.get("organization_type_id")),
             parent_organization_id: row
-                .try_get::<i64, _>("parent_organization_id")
-                .ok()
+                    .get::<Option<i64>, _>("parent_organization_id")
                 .map(|id| id as u64),
             headquarters_cell,
             total_area_km2: area_val as f32,
             treasury_gold: row.get("treasury_gold"),
             leader_unit_id: row
-                .try_get::<i64, _>("leader_unit_id")
-                .ok()
+                    .get::<Option<i64>, _>("leader_unit_id")
                 .map(|id| id as u64),
-            emblem_url: row.try_get("emblem_url").ok(),
+            emblem_url: row.get("emblem_url"),
             population: row.get("population"),
             created_at: row.get("created_at"),
             updated_at: row.get("updated_at"),
@@ -188,8 +186,7 @@ impl OrganizationsTable {
                 role: RoleType::from_id(row.get("role_type_id")),
                 appointed_at: row.get("appointed_at"),
                 appointed_by_unit_id: row
-                    .try_get::<i64, _>("appointed_by_unit_id")
-                    .ok()
+                    .get::<Option<i64>, _>("appointed_by_unit_id")
                     .map(|id| id as u64),
             });
         }
@@ -265,8 +262,7 @@ impl OrganizationsTable {
                 unit_id: row.get::<i64, _>("unit_id") as u64,
                 joined_at: row.get("joined_at"),
                 invited_by_unit_id: row
-                    .try_get::<i64, _>("invited_by_unit_id")
-                    .ok()
+                    .get::<Option<i64>, _>("invited_by_unit_id")
                     .map(|id| id as u64),
                 membership_status: MembershipStatus::from_string(&row.get::<String, _>("membership_status")),
             });
@@ -437,10 +433,9 @@ impl OrganizationsTable {
                 building_id: row.get::<i64, _>("building_id") as u64,
                 acquired_at: row.get("acquired_at"),
                 acquired_by_unit_id: row
-                    .try_get::<i64, _>("acquired_by_unit_id")
-                    .ok()
+                    .get::<Option<i64>, _>("acquired_by_unit_id")
                     .map(|id| id as u64),
-                building_role: row.try_get("building_role").ok(),
+                building_role: row.get("building_role"),
             });
         }
 
@@ -599,10 +594,9 @@ impl OrganizationsTable {
                 relation_type: DiplomaticRelationType::from_string(&row.get::<String, _>("relation_type")),
                 established_at: row.get("established_at"),
                 established_by_unit_id: row
-                    .try_get::<i64, _>("established_by_unit_id")
-                    .ok()
+                    .get::<Option<i64>, _>("established_by_unit_id")
                     .map(|id| id as u64),
-                expires_at: row.try_get("expires_at").ok(),
+                expires_at: row.get("expires_at"),
             });
         }
 
@@ -638,13 +632,12 @@ impl OrganizationsTable {
                 name: row.get("name"),
                 organization_type: OrganizationType::from_id(row.get("organization_type_id")),
                 leader_unit_id: row
-                    .try_get::<i64, _>("leader_unit_id")
-                    .ok()
+                    .get::<Option<i64>, _>("leader_unit_id")
                     .map(|id| id as u64),
                 population: row.get("population"),
                 named_unit_count: 0,
                 population_capacity: 0,
-                emblem_url: row.try_get("emblem_url").ok(),
+                emblem_url: row.get("emblem_url"),
             });
         }
 

@@ -47,20 +47,11 @@ impl ResourcesTable {
             category: row
                 .get::<Option<i16>, _>("category_id")
                 .and_then(ResourceCategoryEnum::from_id),
-            weight_kg: {
-                let val: f64 = row.try_get("weight_kg").unwrap_or(0.0);
-                val as f32
-            },
-            volume_liters: {
-                let val: f64 = row.try_get("volume_liters").unwrap_or(0.0);
-                val as f32
-            },
+            weight_kg: row.get::<f64, _>("weight_kg") as f32,
+            volume_liters: row.get::<f64, _>("volume_liters") as f32,
             base_price: row.get("base_price"),
             is_perishable: row.get("is_perishable"),
-            base_decay_rate_per_day: {
-                let val: f64 = row.try_get("base_decay_rate_per_day").unwrap_or(0.0);
-                val as f32
-            },
+            base_decay_rate_per_day: row.get::<Option<f64>, _>("base_decay_rate_per_day").unwrap_or(0.0) as f32,
             is_equipable: row.get("is_equipable"),
             equipment_slot: row
                 .get::<Option<i16>, _>("equipment_slot_id")
@@ -181,14 +172,8 @@ impl ResourcesTable {
         Ok(ItemInstance {
             id: row.get::<i64, _>("id") as u64,
             item_id: row.get("item_id"),
-            quality: {
-                let val: f64 = row.try_get("quality").unwrap_or(1.0);
-                val as f32
-            },
-            current_decay: {
-                let val: f64 = row.try_get("current_decay").unwrap_or(0.0);
-                val as f32
-            },
+            quality: row.get::<f64, _>("quality") as f32,
+            current_decay: row.get::<Option<f64>, _>("current_decay").unwrap_or(0.0) as f32,
             last_decay_update: row
                 .get::<Option<chrono::DateTime<chrono::Utc>>, _>("last_decay_update")
                 .map(|dt| dt.timestamp() as u64)
@@ -439,13 +424,11 @@ impl ResourcesTable {
                 category: row
                     .get::<Option<i16>, _>("category_id")
                     .and_then(ResourceCategoryEnum::from_id),
-                weight_kg: row.try_get::<f64, _>("weight_kg").unwrap_or(0.0) as f32,
-                volume_liters: row.try_get::<f64, _>("volume_liters").unwrap_or(0.0) as f32,
+                weight_kg: row.get::<f64, _>("weight_kg") as f32,
+                volume_liters: row.get::<f64, _>("volume_liters") as f32,
                 base_price: row.get("base_price"),
                 is_perishable: row.get("is_perishable"),
-                base_decay_rate_per_day: row
-                    .try_get::<f64, _>("base_decay_rate_per_day")
-                    .unwrap_or(0.0) as f32,
+                base_decay_rate_per_day: row.get::<Option<f64>, _>("base_decay_rate_per_day").unwrap_or(0.0) as f32,
                 is_equipable: row.get("is_equipable"),
                 equipment_slot: row
                     .get::<Option<i16>, _>("equipment_slot_id")
@@ -459,8 +442,8 @@ impl ResourcesTable {
             let instance = ItemInstance {
                 id: row.get::<i64, _>("instance_id") as u64,
                 item_id,
-                quality: row.try_get::<f64, _>("quality").unwrap_or(1.0) as f32,
-                current_decay: row.try_get::<f64, _>("current_decay").unwrap_or(0.0) as f32,
+                quality: row.get::<f64, _>("quality") as f32,
+                current_decay: row.get::<Option<f64>, _>("current_decay").unwrap_or(0.0) as f32,
                 last_decay_update: row
                     .get::<Option<chrono::DateTime<chrono::Utc>>, _>("last_decay_update")
                     .map(|dt| dt.timestamp() as u64)

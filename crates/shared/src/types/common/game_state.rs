@@ -298,8 +298,7 @@ impl GameState {
             "SELECT building_type_id, item_id, quantity FROM buildings.construction_costs",
         )
         .fetch_all(&self.pool)
-        .await
-        .unwrap_or_default();
+        .await?;
 
         self.construction_costs.clear();
         for crow in &cost_rows {
@@ -323,8 +322,7 @@ impl GameState {
                FROM resources.harvest_yields"#,
         )
         .fetch_all(&self.pool)
-        .await
-        .unwrap_or_default();
+        .await?;
 
         self.harvest_yields = yield_rows
             .iter()
@@ -338,7 +336,7 @@ impl GameState {
                 required_profession_id: yr.get("required_profession_id"),
                 skill_id: yr.get("skill_id"),
                 required_tool_item_id: yr.get("required_tool_item_id"),
-                tool_bonus_quantity: yr.try_get("tool_bonus_quantity").unwrap_or(0),
+                tool_bonus_quantity: yr.get::<Option<i32>, _>("tool_bonus_quantity").unwrap_or(0),
                 duration_seconds: yr.get("duration_seconds"),
             })
             .collect();
@@ -348,8 +346,7 @@ impl GameState {
             "SELECT entity_type, entity_id, language_id, field, value FROM game.translations",
         )
         .fetch_all(&self.pool)
-        .await
-        .unwrap_or_default();
+        .await?;
 
         self.translations.clear();
         for trow in &translation_rows {

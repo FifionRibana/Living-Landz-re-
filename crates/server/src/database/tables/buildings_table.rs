@@ -238,7 +238,7 @@ impl BuildingsTable {
 
     fn read(r: &PgRow) -> Option<BuildingData> {
         let id = r.get::<i64, &str>("id");
-        let category_id: i16 = r.try_get("category_id").unwrap_or(0);
+        let category_id: i16 = r.get("category_id");
         let building_type_id: i32 = r.get("building_type_id");
         if BuildingTypeEnum::from_id(building_type_id as i16).is_none() {
             tracing::error!("Building {id} is of unknown type {building_type_id}: left out");
