@@ -82,6 +82,8 @@ pub struct Task {
     pub cell: GridCell,
     pub place: String,
     pub people: Vec<(u64, Handle<Image>)>,
+    /// The field they are on, for a farm's work.
+    pub field: Option<GridCell>,
 }
 
 impl Task {
@@ -188,6 +190,7 @@ impl Facts<'_> {
                     shared::ActionTypeEnum::MoveUnit => "bottes",
                     shared::ActionTypeEnum::HarvestResource => "pousse",
                     shared::ActionTypeEnum::Repair => "usure",
+                    shared::ActionTypeEnum::Farm => "epi",
                     shared::ActionTypeEnum::TrainUnit => "ecole",
                     shared::ActionTypeEnum::CraftResource => "production",
                     _ => "marteau",
@@ -202,6 +205,7 @@ impl Facts<'_> {
                     .filter_map(|id| self.units.get_unit(*id))
                     .map(|unit| (unit.id, self.face(unit)))
                     .collect(),
+                field: a.field,
             })
             .collect()
     }
@@ -288,6 +292,16 @@ impl Facts<'_> {
         name.unwrap_or_else(|| Key::Unknown.into())
     }
 
+    /// How long the domain can eat with what it has.
+    pub fn reserves(&self) -> Option<String> {
+        const DAY: u64 = 86_400;
+        let left = self.outlook.domain.as_ref()?.reserves?;
+        Some(match left / DAY {
+            0..2 => clock::duration(left as i32),
+            days => Key::SomeDays.with(days),
+        })
+    }
+
     pub fn item(&self, id: i32) -> String {
         self.game.item_name(id, FRENCH)
     }
@@ -304,8 +318,8 @@ impl Facts<'_> {
         self.game.recipe_name(id, FRENCH)
     }
 
-    /// How many of an item the lord carries, of this quality at least: that is where costs are
-    /// taken from.
+    /// How many of an item the lord and their farms have, of this quality at least: that is where
+    /// costs are taken from.
     pub fn carried(&self, item: i32, least: f64) -> i32 {
         let lord = self.player.lord.as_ref().map_or(0, |lord| lord.id);
         self.stock.get_inventory(lord).map_or(0, |items| {

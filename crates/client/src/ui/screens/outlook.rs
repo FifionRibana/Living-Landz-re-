@@ -290,6 +290,7 @@ impl Order {
             },
             Self::Gather(resource) => WorkOrder::Harvest(resource),
             Self::Train(trade) => WorkOrder::Train(trade),
+            Self::Tend => WorkOrder::Tend,
             _ => return None,
         })
     }
@@ -300,7 +301,12 @@ impl Order {
 pub(super) struct Asked {
     people: Option<(Vec<u64>, f32)>,
     forecast: Option<(RequestForecastMsg, f32)>,
+    /// When everyone was last asked for.
+    domain: f32,
 }
+
+/// Seconds between two looks at the whole domain, while no screen shows it.
+const OUT_OF_SIGHT: f32 = 60.0;
 
 /// Ask what the screen is about to show, and again from time to time while it does.
 pub(super) fn ask(
@@ -320,6 +326,12 @@ pub(super) fn ask(
     let now = time.elapsed_secs();
     // Nobody named: everyone.
     let who = match view.get() {
+        // The reserves, in the header.
+        _ if facts.player.organization.is_some()
+            && (asked.domain == 0.0 || now - asked.domain > OUT_OF_SIGHT) =>
+        {
+            Some(vec![])
+        }
         GameView::People | GameView::Encyclopedia => Some(vec![]),
         GameView::Map | GameView::Cell if *overlay.get() == Overlay::None => {
             chosen.primary().map(|id| vec![id])
@@ -340,6 +352,9 @@ pub(super) fn ask(
             unit_ids: unit_ids.clone(),
         });
         asked.people = Some((unit_ids.clone(), now));
+        if unit_ids.is_empty() {
+            asked.domain = now;
+        }
     }
     if who.is_none() {
         asked.people = None;

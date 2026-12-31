@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use hexx::HexLayout;
+use shared::farming::Field;
 use shared::goods::{Pace, building_level, stars};
 use shared::grid::{GridCell, GridConfig};
 use shared::kit::{BUILDINGS, Manner};
@@ -15,7 +16,8 @@ use shared::{
 };
 
 use super::facts::{Facts, Task, now};
-use super::frame::line;
+use super::field::{self, FieldSheet};
+use super::frame::{line, spacer};
 use super::orders::{Order, workers};
 use super::outlook::{Told, told, value};
 use super::pages::Subject;
@@ -65,6 +67,8 @@ pub enum Page {
     Recipes,
     /// Who would do a craft or a harvest, and how.
     Work(Order),
+    /// What the field grows next.
+    Rotation,
     Demolish,
     StopSite(u64),
 }
@@ -109,6 +113,9 @@ pub struct CellSheet {
     /// Needed by the building or for each recipe.
     pub offers: Vec<Offer>,
     pub plan: Option<Plan>,
+    pub field: Option<FieldSheet>,
+    /// The cells that a farm works, when it is one.
+    pub tends: Option<usize>,
 }
 
 /// Something to build or to make.
@@ -258,8 +265,8 @@ pub(super) fn update(
         let building = kind.and(standing);
         let production_lines = building.map_or(0, |building| building.production_lines());
         let (mut lines, mut works) = (vec![], vec![]);
-        for task in facts.tasks().into_iter().filter(|task| task.cell == cell) {
-            if lines.len() < production_lines && !task.is_site() {
+        for task in facts.tasks().into_iter().filter(|task| task.cell == cell || task.field == Some(cell)) {
+            if lines.len() < production_lines && !task.is_site() && task.field.is_none() {
                 lines.push(Some(task));
             } else {
                 works.push(task);
@@ -322,6 +329,11 @@ pub(super) fn update(
             site: standing.and_then(|b| b.site()).map(|site| (site.progress(now()) * 100.0) as u32),
             offers: offers(&facts, &nav, kind, |kind| rooms.get(&facts, &grid.layout, cell, kind)),
             plan: plan(&facts, &nav, cell, &chosen),
+            field: field::read(&facts, &grid, &cell, nav.page == Page::Rotation),
+            tends: building.filter(|_| kind == Some(BuildingTypeEnum::Ferme)).map(|farm| {
+                let mine = |field: &&Field| field.farm == Some(farm.base_data.id);
+                facts.world.fields().filter(mine).count()
+            }),
         }
     });
     show(&mut commands, &mut kit, &drawn, sheet);
@@ -366,6 +378,9 @@ fn plan(facts: &Facts, nav: &Nav, cell: GridCell, chosen: &UnitSelectionState) -
                 "arbre",
                 0,
             )
+        }
+        Order::Tend => {
+            (Key::TendFields.into(), Subject::Building(BuildingTypeEnum::Ferme), "epi", 0)
         }
         _ => return None,
     };
@@ -595,6 +610,11 @@ impl Region for CellSheet {
                 Page::Building(_) => self.confirm(p, &theme),
                 Page::Recipes => self.recipes(p, &theme),
                 Page::Work(order) => self.before_work(p, kit, &theme, order),
+                Page::Rotation => {
+                    if let Some(field) = &self.field {
+                        field.choose(p, &theme);
+                    }
+                }
                 Page::Demolish => {
                     p.spawn(theme.title(Key::ReallyDemolish, 22.0));
                     p.spawn(theme.text(Key::NoUndo, theme::MUTED));
@@ -725,6 +745,20 @@ impl CellSheet {
         }
         for task in &self.works {
             slot(p, theme, None, |p| under_way(p, kit, theme, task));
+        }
+        if let Some(field) = &self.field {
+            field.draw(p, theme);
+        }
+        if let Some(cells) = self.tends.filter(|cells| *cells > 0) {
+            let mut line = slot(p, theme, None, |p| {
+                p.spawn(theme.icon("epi", 22.0, theme::TEXT));
+                p.spawn(theme.bold(Key::TendFields, 15.0, theme::TEXT));
+                spacer(p);
+                p.spawn(theme.text(Key::FieldsOfFarm.with(cells), theme::MUTED));
+            });
+            if self.someone_here {
+                line.insert((Button, Hover(theme::WELL, theme::LINE), Go::Page(Page::Work(Order::Tend))));
+            }
         }
         for (resource, name, time, quantity) in &self.gathers {
             let mut line = slot(p, theme, None, |p| {

@@ -21,7 +21,7 @@ use crate::ui::widgets::*;
 /// In `Group::Plant`: 0 while choosing, the number of a plant, or this to clear fields.
 const GRASS: usize = 1000;
 /// The level the hours of `cultures.json` are given for, while nobody's is known.
-const USUAL_LEVEL: f64 = 7.0;
+pub const USUAL_LEVEL: f64 = 7.0;
 
 /// The tab of the fields, as it is shown.
 #[derive(Resource, Default, Clone, PartialEq)]
@@ -133,6 +133,11 @@ pub(super) fn follow(
     verdicts.set_if_neq(Verdicts(found));
 }
 
+pub fn climate_at(facts: &Facts, grid: &GridConfig, cell: &GridCell) -> Climate {
+    let mean = facts.world.mean(&cell.to_chunk_id(&grid.layout)).unwrap_or_default();
+    Climate::now(mean, facts.game.speed_factor.max(1) as f64)
+}
+
 fn judge(
     facts: &Facts,
     grid: &GridConfig,
@@ -162,10 +167,6 @@ fn judge(
     };
     let found = survey(&cells, plant, &farms, land);
 
-    let climate = |cell: &GridCell| {
-        let mean = world.mean(&cell.to_chunk_id(&grid.layout)).unwrap_or_default();
-        Climate::now(mean, facts.game.speed_factor.max(1) as f64)
-    };
     let plots = cells.iter().zip(&found).filter_map(|(cell, found)| {
         let soil = world.soil(cell).or_else(|| starting_fertility(land(cell)?.biome))?;
         Some((cell, (soil, (*found).ok()?)))
@@ -173,7 +174,7 @@ fn judge(
     let (kept, plots): (Vec<_>, Vec<_>) = plots.unzip();
     let level = farming_level(facts).unwrap_or(USUAL_LEVEL);
     let promise = kept.first().map(|cell| {
-        let told = forecast(plant, &plots, level, &climate(cell));
+        let told = forecast(plant, &plots, level, &climate_at(facts, grid, cell));
         promise(plant, &told, level)
     });
     let verdict = |found: &Result<u32, Refusal>| match *found {
@@ -188,7 +189,7 @@ fn promise(plant: Plant, told: &Forecast, level: f64) -> Promise {
         orchard.params.months.iter().map(|month| text::month(*month)).collect::<Vec<_>>().join(", ")
     };
     Promise {
-        kilos: format!("{} kg", thousands(told.kilos)),
+        kilos: Key::Kilos.with(thousands(told.kilos)),
         hours: Key::HoursAWeek.with(thousands(told.hours.max(1.0))),
         when: match plant {
             Plant::Orchard(orchard) => months(orchard),
@@ -202,14 +203,14 @@ fn promise(plant: Plant, told: &Forecast, level: f64) -> Promise {
 }
 
 /// The best farmer of the domain, once the server has told of its people.
-fn farming_level(facts: &Facts) -> Option<f64> {
+pub fn farming_level(facts: &Facts) -> Option<f64> {
     let skill = facts.game.people.trades.get(&ProfessionEnum::Farmer.to_id())?.main?;
     let known = facts.people().into_iter().filter_map(|person| person.state);
     known.map(|state| f64::from(state.skill(skill).level)).max_by(f64::total_cmp)
 }
 
 /// Rounded, in groups of three figures.
-fn thousands(value: f64) -> String {
+pub fn thousands(value: f64) -> String {
     let (whole, mut out) = (value.round() as u64, String::new());
     for (i, figure) in whole.to_string().chars().rev().enumerate() {
         if i > 0 && i % 3 == 0 {
@@ -266,7 +267,7 @@ impl Fields {
             Some(painting) => painting.draw(p, theme),
         }
         rule(p);
-        note(p, theme, Key::FieldsLater);
+        note(p, theme, Key::FarmersSeeToIt);
     }
 
     fn choose(&self, p: &mut ChildSpawnerCommands, theme: &Theme) {

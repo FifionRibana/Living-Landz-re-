@@ -2,8 +2,9 @@ use bevy::prelude::*;
 use shared::atlas::MoonAtlas;
 
 use super::clock::Now;
+use super::facts::Facts;
 use super::{Drawn, Go, Kit, Nav, Region, at, show};
-use crate::state::resources::{GameTimeConfig, NotificationState, PlayerInfo};
+use crate::state::resources::{GameTimeConfig, NotificationState};
 use crate::states::{GameView, Overlay};
 use crate::ui::fabric::THREAD;
 use crate::ui::text::Key;
@@ -39,13 +40,13 @@ pub(super) fn update(
     nav: Res<Nav>,
     view: Res<State<GameView>>,
     overlay: Res<State<Overlay>>,
-    player: Res<PlayerInfo>,
+    facts: Facts,
     time: Res<GameTimeConfig>,
     moons: Res<MoonAtlas>,
     news: Res<NotificationState>,
 ) {
     let now = Now::get(&time);
-    let domain = player.organization.as_ref();
+    let domain = facts.player.organization.as_ref();
     let header = Header {
         name: domain.map_or(Key::NoDomain.into(), |d| d.name.clone()),
         emblem: domain
@@ -60,7 +61,7 @@ pub(super) fn update(
         side: *overlay.get(),
         reduced: nav.reduced,
         values: nav.values,
-        food: Key::Unknown.into(),
+        food: facts.reserves().unwrap_or(Key::Unknown.into()),
         coins: Key::Unknown.into(),
         temperature: Key::Unknown.into(),
         now,

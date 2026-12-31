@@ -374,6 +374,7 @@ fn tasks(theme: &Theme) -> Vec<Task> {
             cell: cell_at(i),
             place: (*place).into(),
             people: vec![(i as u64, face(theme, i).image.unwrap_or_default())],
+            field: None,
         })
         .collect()
 }
@@ -499,6 +500,8 @@ fn cell_sheet(theme: &Theme) -> CellSheet {
         site: None,
         offers: vec![],
         plan: None,
+        field: None,
+        tends: None,
     }
 }
 
@@ -815,12 +818,14 @@ fn production(p: &mut ChildSpawnerCommands, kit: &mut Kit, tab: usize, listed: b
             .take(3)
             .zip(0..)
             .map(|(person, i)| production::Store {
+                farm: None,
                 id: person.id,
                 name: person.name,
                 face: person.face,
                 items: items(i),
             })
             .collect(),
+        reserves: Some("47 jours".into()),
     }
     .draw(p, kit);
 }
