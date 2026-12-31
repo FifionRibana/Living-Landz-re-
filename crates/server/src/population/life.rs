@@ -1,6 +1,7 @@
 //! The people of a domain live: they eat, they feel better or worse, they come and go. Time is
 //! counted by the hours gone by, so a stop of the server is made up for.
 
+use shared::goods::building_level;
 use shared::people::{
     Catalogue, Domain, Dweller, Home, NeedRule, Satisfaction, Trait, comforts, lacks, settings,
     soothes,
@@ -11,7 +12,7 @@ use sqlx::{PgConnection, Row};
 
 use super::PopulationSystem;
 use super::stores::{close_stores, open_stores};
-use crate::database::tables::feel;
+use crate::database::tables::{Place, feel, hold};
 use crate::networking::server::bridge::BridgeEvent;
 
 /// The language of the messages.
@@ -32,25 +33,27 @@ pub(super) struct News {
     pub dead: Vec<u64>,
     /// Those who came of age.
     pub grown: Vec<u64>,
-    /// Items used, and how many are left.
-    pub used: Vec<(i32, i64, i64)>,
+    /// The lord has more or fewer goods.
+    pub stock_changed: bool,
     /// The hours lived, the share of their food that people had, and the beds.
     pub hours: f64,
     pub ration: f64,
     pub beds: i32,
 }
 
-fn home(rank: i16, month: u32, buildings: &[(BuildingTypeEnum, i64)]) -> (Home, bool) {
+/// `buildings`: those that are open, with their condition.
+fn home(rank: i16, month: u32, buildings: &[(BuildingTypeEnum, f32)]) -> (Home, bool) {
     let mut home = Home {
         rank,
         cold: month >= settings::COLD_MONTHS.0 || month <= settings::COLD_MONTHS.1,
         ..Default::default()
     };
     let mut soothed = false;
-    for &(kind, count) in buildings {
+    for &(kind, condition) in buildings {
         let comfort = if kind == BuildingTypeEnum::Campement { settings::TENT } else { 1.0 };
-        home.beds.push((kind.housing_capacity() * count as u32, comfort));
-        let [faith, care, leisure] = comforts(kind).map(|worth| worth * count as f64);
+        let comfort = comfort * building_level(condition.into()).comfort;
+        home.beds.push((kind.housing_capacity(), comfort));
+        let [faith, care, leisure] = comforts(kind);
         home.faith += faith;
         home.care += care;
         home.leisure += leisure;
@@ -83,14 +86,8 @@ impl PopulationSystem {
         let Ok(player_id) = self.get_player_id(lord).await else {
             return Ok(news.grown);
         };
-        for (item_id, count, left) in news.used {
-            self.bridge_sender.send(BridgeEvent::SendInventoryUpdate {
-                player_id,
-                unit_id: lord,
-                item_id,
-                quantity_delta: -count as i32,
-                new_total: left as i32,
-            });
+        if news.stock_changed {
+            self.action_processor.show_stock(player_id, lord).await;
         }
         let gone = [left, news.dead].concat();
         if !gone.is_empty() {
@@ -114,6 +111,7 @@ impl PopulationSystem {
         let speed = self.dev_config.speed_factor() as f64;
         let catalogue = &self.game_state.people;
         let mut tx = self.db_tables.pool.begin().await?;
+        hold(&mut tx, &[Place::Person(lord)]).await?;
         let row = sqlx::query(
             "SELECT (extract(epoch FROM now() - lived_until) / 3600)::float8 AS hours
              FROM organizations.organizations WHERE id = $1 FOR UPDATE",
@@ -137,6 +135,12 @@ impl PopulationSystem {
         lived.live(catalogue, hours, rand::random::<f64>);
 
         close_stores(&mut tx, catalogue, domain, lord, &lived.stores).await?;
+        // After the meals: what was eaten meanwhile did not rot.
+        let processor = &self.action_processor;
+        let rotten = match processor.keeping(&mut tx, lord).await? {
+            Some(keeping) => processor.keep_goods(&mut tx, lord, &keeping).await?,
+            None => false,
+        };
         save_people(&mut tx, &catalogue.needs, domain, &ids, &lived, soothed).await?;
         let left = lived.notables.iter().filter(|one| one.gone).count() as i32;
         sqlx::query(
@@ -216,12 +220,7 @@ impl PopulationSystem {
             let missing = missing(&lived.crowd.satisfaction);
             news.warnings.push(format!("Des habitants songent à partir. Ce qui manque : {missing}"));
         }
-        news.used = lived
-            .stores
-            .used
-            .iter()
-            .map(|(item, count)| (*item, *count, lived.stores.items[item]))
-            .collect();
+        news.stock_changed = rotten || !lived.stores.used.is_empty();
         tracing::debug!("Domain {domain} lived {hours} h, happiness {:.0}", lived.crowd.happiness);
         Ok(Some(news))
     }
@@ -251,17 +250,17 @@ pub(crate) async fn open_domain(
     .bind(domain)
     .fetch_one(&mut *db)
     .await?;
-    let buildings: Vec<(i32, i64)> = sqlx::query_as(
-        "SELECT b.building_type_id, count(*) FROM buildings.buildings_base b
+    let buildings: Vec<(i32, f32)> = sqlx::query_as(
+        "SELECT b.building_type_id, b.condition FROM buildings.buildings_base b
          JOIN organizations.territory_cells t ON t.cell_q = b.cell_q AND t.cell_r = b.cell_r
-         WHERE t.organization_id = $1 AND b.is_built GROUP BY 1",
+         WHERE t.organization_id = $1 AND b.is_built AND b.condition >= 1",
     )
     .bind(domain)
     .fetch_all(&mut *db)
     .await?;
     let buildings: Vec<_> = buildings
         .into_iter()
-        .filter_map(|(kind, count)| Some((BuildingTypeEnum::from_id(kind as i16)?, count)))
+        .filter_map(|(kind, condition)| Some((BuildingTypeEnum::from_id(kind as i16)?, condition)))
         .collect();
     let rank = row.get::<i16, _>("organization_type_id") - OrganizationType::Hamlet.to_id();
     let (home, soothed) = home(rank, row.get::<i32, _>("month") as u32, &buildings);

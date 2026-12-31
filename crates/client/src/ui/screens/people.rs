@@ -1,15 +1,18 @@
 //! The people: one in detail, all in a list, what they need, their families, their training.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use bevy::prelude::*;
 use shared::people::{Need, Stat, StressLevel, settings};
+use shared::protocol::InventoryItemData;
+use shared::protocol::messages::EquipItemMsg;
 use shared::protocol::people::{NeedState, WorkOrder};
 use shared::{EquipmentSlotEnum, ProfessionEnum, trainable_professions};
 
 use super::facts::{Facts, Person, now};
 use super::families::{Tree, tree};
 use super::frame::*;
+use super::object::{Object, object};
 use super::orders::Order;
 use super::outlook::{State as How, Told, figure, pieces, value};
 use super::pages::{STATS, Subject, Topic};
@@ -30,6 +33,12 @@ const TABS: [(&str, Key); 5] = [
     ("arbreg", Key::Families),
     ("ecole", Key::Training),
 ];
+
+/// Where people wear something, as it is listed.
+const SLOTS: [EquipmentSlotEnum; 9] = {
+    use EquipmentSlotEnum::*;
+    [MainHand, OffHand, Head, Chest, Hands, Legs, Feet, Back, Neck]
+};
 
 /// The tab where a trade is chosen.
 pub const TRAINING: usize = 4;
@@ -59,7 +68,10 @@ pub struct People {
     /// Index of the one shown.
     pub chosen: usize,
     /// What they wear, by place, then what they carry.
-    pub worn: Vec<(EquipmentSlotEnum, Option<(String, f32)>)>,
+    pub worn: Vec<(EquipmentSlotEnum, Option<Object>)>,
+    /// Where the player is choosing an object, and what could go there.
+    pub open_slot: Option<usize>,
+    pub choices: Vec<Object>,
     pub carried: Vec<(String, i32)>,
     pub weight: f32,
     /// Around a skill of the one shown.
@@ -172,11 +184,32 @@ pub(super) fn update(
             .get(shown)
             .and_then(|person| facts.stock.get_inventory(person.id))
             .map_or(&[][..], |items| items);
-        use EquipmentSlotEnum::*;
-        let worn = [
-            MainHand, OffHand, Head, Chest, Hands, Legs, Feet, Back, Neck,
-        ];
         let person = people.get(shown);
+        // The lord lends what people wear.
+        let lord = facts.player.lord.as_ref().map(|lord| lord.id);
+        let lent = lord.and_then(|lord| facts.stock.get_inventory(lord)).into_iter().flatten();
+        let on_them = |item: &&InventoryItemData| {
+            person.is_some_and(|one| item.worn.is_some_and(|(id, _)| id == one.id))
+        };
+        let worn = SLOTS.map(|slot| {
+            let there = |item: &&InventoryItemData| item.worn.is_some_and(|(_, at)| at == slot);
+            let item = lent.clone().filter(on_them).find(there);
+            (slot, item.map(|item| object(&facts, &people, person, item)))
+        });
+        let open_slot = nav.at(Group::Slot).checked_sub(1).filter(|&i| i < SLOTS.len());
+        let fits = |item: &&InventoryItemData| {
+            let slot = facts.game.items.iter().find(|kind| kind.id == item.item_id);
+            let slot = slot.and_then(|kind| kind.equipment_slot_id);
+            open_slot.is_some_and(|i| slot == Some(SLOTS[i].to_id()))
+        };
+        let choices = lent.clone().filter(fits).filter(|item| !on_them(item));
+        let choices = choices.map(|item| object(&facts, &people, person, item)).collect();
+        let on_others = |item: &&InventoryItemData| item.worn.is_some() && !on_them(item);
+        let loads = lent
+            .clone()
+            .filter(|item| on_them(item) && item.worn.map(|(id, _)| id) != lord)
+            .chain(items.iter().filter(|item| !on_others(item)));
+        let weight = loads.map(|i| i.weight_kg * i.quantity as f32).sum();
         let (trades, open) = person.map_or((vec![], 0), |person| trades(person.job));
         let trades = trades.into_iter().enumerate();
         People {
@@ -202,23 +235,19 @@ pub(super) fn update(
             sort,
             trade: nav.at(Group::Trade),
             chosen: shown,
-            worn: worn
-                .map(|place| {
-                    let item = items
-                        .iter()
-                        .find(|item| item.is_equipped && item.equipment_slot == Some(place));
-                    (place, item.map(|i| (facts.item(i.item_id), i.quality)))
-                })
-                .to_vec(),
+            worn: worn.to_vec(),
+            open_slot,
+            choices,
             carried: items
                 .iter()
-                .filter(|item| !item.is_equipped)
-                .map(|item| (facts.item(item.item_id), item.quantity))
+                .filter(|item| item.worn.is_none())
+                .fold(BTreeMap::new(), |mut all, pile| {
+                    *all.entry(facts.item(pile.item_id)).or_default() += pile.quantity;
+                    all
+                })
+                .into_iter()
                 .collect(),
-            weight: items
-                .iter()
-                .map(|i| i.weight_kg * i.quantity as f32)
-                .fold(0.0, |sum, weight| sum + weight),
+            weight,
             people,
         }
     });
@@ -692,26 +721,24 @@ impl People {
             }
             _ => {
                 scroll_list(p, "equipment").with_children(|p| {
-                    for (place, item) in &self.worn {
-                        p.spawn(Node {
-                            height: px(40),
-                            flex_shrink: 0.0,
-                            ..row(10.0)
-                        })
-                        .with_children(|p| {
-                            let word = text::worn_at(*place);
-                            match item {
-                                Some((name, quality)) => {
-                                    p.spawn(theme.bold(name.clone(), 15.0, theme::TEXT));
-                                    spacer(p);
-                                    level(p, theme, Scale::Quality, quality * 5.0);
-                                }
-                                None => {
-                                    p.spawn(theme.icon("plus", 14.0, theme::MUTED));
-                                    p.spawn(theme.text(word, theme::MUTED));
-                                }
+                    for (i, (slot, item)) in self.worn.iter().enumerate() {
+                        let open = self.open_slot == Some(i);
+                        let go = Go::Tab(Group::Slot, if open { 0 } else { i + 1 });
+                        let place = text::worn_at(*slot);
+                        match item {
+                            Some(item) => {
+                                item.short(p, theme, open).insert((go, Tooltip(place.into())));
                             }
-                        });
+                            None => {
+                                line(p, open, 40.0).insert(go).with_children(|p| {
+                                    p.spawn(theme.icon("plus", 14.0, theme::MUTED));
+                                    p.spawn(theme.text(place, theme::MUTED));
+                                });
+                            }
+                        }
+                        if open {
+                            self.choices(p, theme, person, *slot, item.is_some());
+                        }
                     }
                     let weight = format!("{:.1} kg", self.weight);
                     fact(p, theme, Some("poids"), Key::Carries, weight);
@@ -721,6 +748,34 @@ impl People {
                 });
             }
         }
+    }
+
+    /// What could go there instead.
+    fn choices(
+        &self,
+        p: &mut ChildSpawnerCommands,
+        theme: &Theme,
+        person: &Person,
+        slot: EquipmentSlotEnum,
+        filled: bool,
+    ) {
+        let give = |instance_id| {
+            Order::Equip(EquipItemMsg { unit_id: person.id, slot, instance_id })
+        };
+        p.spawn(theme.text(Key::PutOn, theme::MUTED));
+        if self.choices.is_empty() {
+            note(p, theme, Key::NothingToWear);
+        }
+        for item in &self.choices {
+            item.short(p, theme, false).insert(give(Some(item.id)));
+        }
+        if filled {
+            p.spawn(Node { flex_shrink: 0.0, ..row(0.0) }).with_children(|p| {
+                button(p, theme, ButtonLook::Quiet, None, Key::TakeOff.fr(), 1.0)
+                    .insert(give(None));
+            });
+        }
+        rule(p);
     }
 
     fn list(

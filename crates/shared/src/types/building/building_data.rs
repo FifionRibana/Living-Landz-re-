@@ -22,8 +22,10 @@ pub struct BuildingBaseData {
     pub created_at: u64,
 
     pub quality: f32,
-    pub durability: f32,
-    pub damage: f32,
+    /// From 100 to 0, when it closes: see `goods::building_level`.
+    pub condition: f32,
+    /// Pieces fallen since it closed, the last built first.
+    pub lost: u16,
 }
 
 /// One size of a building. The next one adds its pieces and changes nothing here.
@@ -49,6 +51,22 @@ impl Tier {
         let Some([start, end]) = self.site else { return 1.0 };
         let length = end.saturating_sub(start).max(1) as f32;
         (now.saturating_sub(start) as f32 / length).min(1.0)
+    }
+}
+
+/// Level of a dwelling, from 1 to 12, or nothing for the other buildings.
+pub fn dwelling_level(building_type_id: i16) -> Option<usize> {
+    let (tier, step) = ((building_type_id - 1310) / 10, (building_type_id - 1310) % 10);
+    (building_type_id >= 1310 && tier < 4 && step < 3).then(|| (tier * 3 + step + 1) as usize)
+}
+
+/// What the houses of a level are made with.
+pub fn dwelling_materials(level: usize) -> (Wall, Roof) {
+    match level {
+        ..=3 => (Wall::Wood, Roof::Thatch),
+        4..=6 => (Wall::HalfTimber, Roof::Tile),
+        7..=9 => (Wall::Sandstone, Roof::Tile),
+        _ => (Wall::Limestone, Roof::Slate),
     }
 }
 
@@ -97,6 +115,19 @@ impl BuildingData {
         lines as usize * usize::from(self.size().max(1))
     }
 
+    /// What it is made with, as far as its wear goes.
+    pub fn materials(&self) -> (Wall, Roof) {
+        let id = self.base_data.building_type_id;
+        match (self.base_data.tiers[0], self.to_building_type()) {
+            (Some(tier), _) => (tier.wall, tier.roof),
+            (None, Some(kind)) if kind != BuildingTypeEnum::Campement && dwelling_level(id).is_none() => {
+                let tier = Tier::new(kind, None);
+                (tier.wall, tier.roof)
+            }
+            _ => dwelling_materials(dwelling_level(id).unwrap_or(1)),
+        }
+    }
+
     /// The size under way.
     pub fn site(&self) -> Option<&Tier> {
         self.base_data.tiers.iter().flatten().find(|tier| tier.site.is_some())
@@ -109,7 +140,8 @@ impl BuildingData {
         (self.site().is_none() && next > 1 && next <= place.largest).then_some(next)
     }
 
-    /// What stands at a moment: a site puts up its pieces in the order of the file.
+    /// What stands at a moment: a site puts up its pieces in the order of the file. A ruin loses
+    /// them the other way round, but for the very first one.
     pub fn stages(&self, now: u64) -> Vec<Stage> {
         let base = &self.base_data;
         let building = self.to_building_type().and_then(|kind| BUILDINGS.get(&kind));
@@ -125,7 +157,15 @@ impl BuildingData {
             let worked = base.worked && self.in_use().is_some() && tier.site.is_none();
             Stage { wall: tier.wall, roof: tier.roof, pieces: &pieces[..up], worked }
         };
-        base.tiers.iter().flatten().zip(sizes).map(stage).collect()
+        let mut stages: Vec<Stage> = base.tiers.iter().flatten().zip(sizes).map(stage).collect();
+        let mut lost = usize::from(base.lost);
+        for (i, stage) in stages.iter_mut().enumerate().rev() {
+            let falls = lost.min(stage.pieces.len() - usize::from(i == 0));
+            stage.pieces = &stage.pieces[..stage.pieces.len() - falls];
+            lost -= falls;
+        }
+        stages.retain(|stage| !stage.pieces.is_empty());
+        stages
     }
 }
 
@@ -147,9 +187,9 @@ mod tests {
             tiers,
             worked: false,
             created_at: 0,
-            quality: 1.0,
-            durability: 1.0,
-            damage: 0.0,
+            quality: 50.0,
+            condition: 100.0,
+            lost: 0,
         };
         BuildingData { base_data }
     }
@@ -187,6 +227,22 @@ mod tests {
         assert_eq!(worked(&forge), [true, false]);
         forge.base_data.tiers = [site, None, None];
         assert_eq!(worked(&forge), [false]);
+    }
+
+    #[test]
+    fn a_ruin_loses_its_pieces_the_last_built_first() {
+        let done = Some(Tier::new(KIND, None));
+        let sizes = &BUILDINGS[&KIND].sizes;
+        let mut forge = forge(3, [done, done, None]);
+        let mut standing = |lost: usize| {
+            forge.base_data.lost = lost as u16;
+            forge.stages(0).iter().map(|stage| stage.pieces.len()).collect::<Vec<_>>()
+        };
+        let (first, second) = (sizes[0].len(), sizes[1].len());
+        assert_eq!(standing(1), if second > 1 { vec![first, second - 1] } else { vec![first] });
+        assert_eq!(standing(second), [first]);
+        assert_eq!(standing(second + 1), [first - 1]);
+        assert_eq!(standing(500), [1]);
     }
 
     #[test]

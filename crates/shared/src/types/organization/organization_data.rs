@@ -146,6 +146,24 @@ pub struct OrganizationSummary {
     pub named_unit_count: i32,
     pub population_capacity: i32,
     pub emblem_url: Option<String>,
+    pub upkeep: UpkeepRule,
+}
+
+/// The conditions under which craftsmen repair objects and buildings by themselves. 0 for never.
+#[derive(Debug, Clone, Copy, PartialEq, Encode, Decode, Serialize, Deserialize)]
+pub struct UpkeepRule {
+    pub objects: f32,
+    pub buildings: f32,
+}
+
+impl Default for UpkeepRule {
+    fn default() -> Self {
+        let rule = &*crate::goods::WEAR;
+        Self {
+            objects: rule.repair.auto_below as f32,
+            buildings: rule.buildings.auto_below as f32,
+        }
+    }
 }
 
 // ============================================================================

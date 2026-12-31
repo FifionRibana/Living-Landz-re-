@@ -484,8 +484,8 @@ class Seeder:
                 "weight_kg, volume_liters, base_price, "
                 "is_perishable, base_decay_rate_per_day, "
                 "is_equipable, equipment_slot_id, "
-                "is_craftable, description, archived) "
-                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,FALSE) "
+                "is_craftable, description, wear_class, wear_material, keeps_as, archived) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,FALSE) "
                 "ON CONFLICT (id) DO UPDATE SET "
                 "slug=EXCLUDED.slug, name=EXCLUDED.name, "
                 "item_type_id=EXCLUDED.item_type_id, "
@@ -498,13 +498,17 @@ class Seeder:
                 "is_equipable=EXCLUDED.is_equipable, "
                 "equipment_slot_id=EXCLUDED.equipment_slot_id, "
                 "is_craftable=EXCLUDED.is_craftable, "
-                "description=EXCLUDED.description, archived=FALSE",
+                "description=EXCLUDED.description, "
+                "wear_class=EXCLUDED.wear_class, "
+                "wear_material=EXCLUDED.wear_material, "
+                "keeps_as=EXCLUDED.keeps_as, archived=FALSE",
                 (
                     item.id, item.slug, item.name, item.item_type_id,
                     item.category_id, item.weight_kg, item.volume_liters,
                     item.base_price, item.is_perishable,
                     item.base_decay_rate_per_day, item.is_equipable,
                     item.equipment_slot_id, item.is_craftable, item.description,
+                    item.wear_class, item.wear_material, item.keeps_as,
                 ),
             )
             # Replace stat modifiers

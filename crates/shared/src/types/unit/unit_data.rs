@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use crate::grid::GridCell;
 use crate::TerrainChunkId;
 
-use super::{EquipmentSlotEnum, ProfessionEnum};
+use super::ProfessionEnum;
 
 // ============ UNIT (Unité/Personnage) ============
 #[derive(Debug, Clone, Encode, Decode, Serialize, Deserialize)]
@@ -67,18 +67,4 @@ impl UnitData {
     pub fn encode_portrait_layers(bust: usize, face: usize, clothes: usize, hair: usize) -> String {
         format!("{},{},{},{}", bust, face, clothes, hair)
     }
-}
-
-// ============ INVENTORY ITEM (Item dans l'inventaire) ============
-#[derive(Debug, Clone, Encode, Decode, Serialize, Deserialize)]
-pub struct InventoryItem {
-    pub item_id: i32,
-    pub quantity: i32,
-}
-
-// ============ EQUIPPED ITEM (Item équipé) ============
-#[derive(Debug, Clone, Copy, Encode, Decode, Serialize, Deserialize)]
-pub struct EquippedItem {
-    pub slot: EquipmentSlotEnum,
-    pub item_id: i32,
 }

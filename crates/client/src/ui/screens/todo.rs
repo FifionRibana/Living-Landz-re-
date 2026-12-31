@@ -2,6 +2,7 @@
 
 use bevy::prelude::*;
 
+use super::alerts::{Alert, Heard, alerts};
 use super::facts::{Facts, Person, Task};
 use super::frame::*;
 use super::sheet::{end_now, list, time_left};
@@ -14,6 +15,7 @@ use crate::ui::widgets::*;
 #[derive(PartialEq)]
 pub struct Todo {
     pub tab: usize,
+    pub alerts: Vec<Alert>,
     pub tasks: Vec<Task>,
     pub people: Vec<Person>,
 }
@@ -28,6 +30,7 @@ pub(super) fn update(
 ) {
     let todo = (*overlay.get() == Overlay::Todo).then(|| Todo {
         tab: nav.at(Group::Todo),
+        alerts: alerts(&facts),
         tasks: facts.tasks(),
         people: facts.people(),
     });
@@ -40,7 +43,7 @@ impl Region for Todo {
         side(p, kit).with_children(|p| {
             p.spawn(row(0.0)).with_children(|p| {
                 for (i, icon, word, count) in [
-                    (0, "liste", Key::Todo, self.tasks.len()),
+                    (0, "liste", Key::Todo, self.alerts.len() + self.tasks.len()),
                     (1, "gens", Key::People, self.people.len()),
                 ] {
                     let look = if i == self.tab {
@@ -54,7 +57,8 @@ impl Region for Todo {
                 close_button(p, &theme).insert(Go::Side(Overlay::Todo));
             });
             if self.tab == 0 {
-                if self.tasks.is_empty() {
+                self.alerts.iter().for_each(|alert| alert_line(p, &theme, alert));
+                if self.alerts.is_empty() && self.tasks.is_empty() {
                     note(p, &theme, Key::NothingToDo);
                 }
                 list(p, "tasks", 420, |p| {
@@ -80,6 +84,25 @@ impl Region for Todo {
             }
         });
     }
+}
+
+/// What happens; touching it leads there.
+fn alert_line(p: &mut ChildSpawnerCommands, theme: &Theme, alert: &Alert) {
+    let mut drawn = line(p, false, 50.0);
+    // As high as its words.
+    drawn.entry::<Node>().and_modify(|mut node| {
+        node.min_height = node.height;
+        node.height = auto();
+        node.padding.top = px(4);
+        node.padding.bottom = px(6);
+    });
+    drawn.insert((alert.go.clone(), Heard(alert.worry, alert.count))).with_children(|p| {
+        p.spawn(theme.icon(alert.icon(), 20.0, theme::BAD));
+        p.spawn(Node { flex_grow: 1.0, flex_basis: px(0), ..column(0.0) }).with_children(|p| {
+            p.spawn(theme.bold(alert.title.clone(), 15.0, theme::BAD));
+            p.spawn(theme.text(alert.text.clone(), theme::MUTED));
+        });
+    });
 }
 
 /// Its name and place, the people on it, when it ends.

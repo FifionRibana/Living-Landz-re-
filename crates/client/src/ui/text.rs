@@ -1,5 +1,6 @@
 //! Every displayed text. A translation is one more function like `fr`.
 
+use shared::goods::Pace;
 use shared::people::{Effect, Link, Need, Stat, StressLevel, Why};
 use shared::{
     BiomeTypeEnum, BuildingCategoryEnum, BuildingTypeEnum, EquipmentSlotEnum, ItemTypeEnum,
@@ -209,6 +210,14 @@ texts! {
     LivesAt => "Loge",
     Mood_ => "Humeur",
     Carries => "Porte",
+    Masterwork => "Chef-d'œuvre",
+    PutOn => "Choisir un objet",
+    TakeOff => "Retirer",
+    NothingToWear => "Rien à mettre ici.",
+    MadeBy => "par {}",
+    WithSomeone => "avec {}",
+    RepairedUpTo => "se répare jusqu'à {}",
+    PoorState => "{} : état {} sur 100",
     Vigour => "Vigueur",
     Skill => "Adresse",
     Perception => "Perception",
@@ -248,11 +257,14 @@ texts! {
     DayAtWork => "Un jour de travail change le stress de :",
     DayAtRest => "Un jour de repos change le stress de :",
     OfACraftsman => "100 % : un artisan de niveau 7, reposé",
-    QualityComesFrom => "La qualité vient de :",
+    QualityComesFrom => "Par rapport à un ouvrage ordinaire (50) :",
     NothingWeighs => "Rien ne pèse dessus.",
     EmptyBelly => "Ventre vide",
     HopeOfSettlers => "Espoir du colon",
     ToolsWeigh => "Outil",
+    BareHands => "Sans outil",
+    Workshop => "Atelier",
+    Pace_ => "Rythme",
     Teaches => "Forme quelqu'un",
     WorkItself => "Travail",
     RestItself => "Repos",
@@ -282,7 +294,7 @@ texts! {
     Today => "aujourd'hui",
     Arrived => "Arrivée au domaine",
     TookUp => "Prend le métier : {}",
-    Masterpiece => "Premier objet d'exception : {}",
+    Masterpiece => "Chef-d'œuvre : {}",
     Broke => "A craqué : {}",
     Healed => "Guérison : {}",
     BornHere => "Naissance au domaine",
@@ -301,6 +313,14 @@ texts! {
     // Before an order
     WhoDoesIt => "Qui s'en charge",
     Together => "Ensemble : {}",
+    Rushed => "Vite fait",
+    NormalPace => "Normal",
+    Careful => "Soigné",
+    LeastAsked => "Matières",
+    AnyQuality => "Toutes",
+    LeastStars => "Seulement des matières de {} étoiles au moins",
+    ExpectedStars => "{} étoiles",
+    From_To => "{} à {}",
     LaunchFor => "Lancer, {}",
     TooLow => "niveau {}, il faut {}",
     MayRefuse => "Peut refuser si on ne le laisse pas souffler : {} %",
@@ -338,6 +358,10 @@ texts! {
     Tired => "Fatigués",
     Hurt => "Blessés",
     ToRepair => "À réparer",
+    UpkeepAlone => "Vos artisans réparent d'eux-mêmes, entre deux travaux, ce dont l'état passe sous ce seuil.",
+    RepairObjects => "Les objets",
+    RepairBuildings => "Les bâtiments",
+    Never => "Jamais",
     FreeLines => "Lignes libres",
     FullReserves => "Réserves pleines",
     RoomLeft => "{} places libres",
@@ -423,7 +447,40 @@ texts! {
     AlwaysKeepLater => "Ici viendront les réserves à maintenir sans y penser.",
     NewOrder => "Pour un nouvel ordre, touchez un atelier sur la carte, puis « Fabriquer ».",
     NothingCarried => "Personne ne porte rien.",
-    ReservesLater => "Pour l'instant, tout est porté par les gens. Ici viendront les réserves des bâtiments.",
+    ReservesLater => "Pour l'instant, tout est porté par les gens. Les denrées se gardent comme dans le meilleur bâtiment du domaine. Ici viendront les réserves des bâtiments.",
+    LostSoon => "Se perd dans les trois jours : {}",
+    LostIn => "Se perd dans {}",
+    UnderOneDay => "moins d'un jour",
+    OverOneYear => "plus d'un an",
+    KeepsWell => "sans limite",
+    Freshness => "Fraîcheur",
+    OutOf100 => "{} sur 100",
+    Maker => "Auteur",
+    MadeOn => "Date",
+    WornBy => "Porté par",
+    Faster => "{} % plus rapide",
+    Slower => "{} % plus lent",
+    MoreUseful => "{} % plus efficace",
+    LessUseful => "{} % moins efficace",
+    AsOrdinary => "Comme un objet ordinaire",
+    NoMoreUse => "Hors d'usage : il ne sert plus",
+    PointsToWork => "{} points à la qualité du travail",
+    FeedsHalf => "Nourrit moitié moins",
+    RoofLeaks => "Un toit prend l'eau",
+    RoofsLeak => "{} toits prennent l'eau",
+    BuildingClosed => "Un bâtiment est fermé",
+    BuildingsClosed => "{} bâtiments sont fermés",
+    ObjectWornOut => "Un objet est à bout",
+    ObjectsWornOut => "{} objets sont à bout",
+    FoodLost => "Des denrées vont se perdre",
+    WithinThreeDays => "Dans les trois jours : {}.",
+    NameAndState => "{}, état {} sur 100.",
+    TheWorst => "Le pire : {}",
+    NobodyThere => "On ne peut plus y vivre ni y travailler.",
+    LivesWorse => "On y vit et on y travaille moins bien.",
+    NeedsCraftsman => "Il faut un artisan libre et des matières.",
+    GoThere => "Y aller",
+    Later => "Plus tard",
     Matter => "Matière",
     InReserve => "En réserve",
     Weight => "Poids",
@@ -541,14 +598,14 @@ texts! {
     GainsAPoint => "un point de plus à {} ans",
     JustGoodEnough => "Au niveau demandé",
     SoManyAbove => "{} niveaux au-dessus",
-    ExceptionalFrom => "Exceptionnelle à partir de",
+    MasterworkFrom => "Chef-d'œuvre possible à partir de",
+    SpeedBareHanded => "Vitesse sans outil",
     StillLacks => "Ce qui vous manque",
     CarriedByLord => "porté par votre seigneur",
     NobodyAtLevel => "personne au niveau {}",
     MissingSoMany => "il en manque {}",
     NotBuilt => "pas encore bâti",
     MakesThere => "Ce qu'on y fait",
-    GoThere => "Y aller",
     InYourDomain => "Dans votre domaine",
     LeadsTo => "Mène à",
     // Messages
@@ -651,6 +708,14 @@ impl From<Key> for String {
     }
 }
 
+pub fn pace(pace: Pace) -> Key {
+    match pace {
+        Pace::Rushed => Key::Rushed,
+        Pace::Normal => Key::NormalPace,
+        Pace::Careful => Key::Careful,
+    }
+}
+
 pub fn why(why: Why) -> Key {
     match why {
         // Named by the server.
@@ -659,6 +724,9 @@ pub fn why(why: Why) -> Key {
         Why::Settler => Key::HopeOfSettlers,
         Why::Level => Key::Level,
         Why::Tool => Key::ToolsWeigh,
+        Why::BareHands => Key::BareHands,
+        Why::Workshop => Key::Workshop,
+        Why::Pace => Key::Pace_,
         Why::Material => Key::Materials,
         Why::Teaching => Key::Teaches,
         Why::Mood => Key::Happiness,
@@ -786,6 +854,15 @@ pub fn list(names: impl Iterator<Item = String>) -> Option<String> {
     }
     let last = all.pop()?;
     Some(if all.is_empty() { last } else { format!("{} et {last}", all.join(", ")) })
+}
+
+/// A number at the start of a sentence, in letters when it is small.
+pub fn count(n: usize) -> String {
+    const WORDS: [&str; 13] = [
+        "Zéro", "Un", "Deux", "Trois", "Quatre", "Cinq", "Six", "Sept", "Huit", "Neuf", "Dix", "Onze",
+        "Douze",
+    ];
+    WORDS.get(n).map_or_else(|| n.to_string(), |word| (*word).into())
 }
 
 /// With an unbreakable space between thousands: 2 340.

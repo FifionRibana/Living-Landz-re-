@@ -64,7 +64,9 @@ pub const TEACHING_SPEED: f64 = 0.8;
 pub const SLOWEST: f64 = 0.25;
 /// Causes given with a number.
 pub const CAUSES_TOLD: usize = 3;
-/// Quality of an ordinary tool or material, from 0 to 100.
+/// Speed with bare hands, when the work asks for a tool.
+pub const NO_TOOL: f64 = 0.8;
+/// Quality of an ordinary tool, material or workshop, from 0 to 100.
 pub const ORDINARY_QUALITY: f64 = 50.0;
 
 /// Hours of a training session, before the factor of the development mode. Sessions follow one
@@ -188,8 +190,6 @@ pub const HUNGRY: f64 = 0.5;
 pub const SAME_TASK_DAYS: f64 = 14.0;
 /// The level of a healer or a preacher who cures as fast as possible.
 pub const GREAT_HEALER: f64 = 15.0;
-/// An object is exceptional from this quality, out of 100.
-pub const EXCEPTIONAL: f64 = 75.0;
 /// The player is told that someone may leave after so many days of misery.
 pub const WARN_AFTER_DAYS: f64 = 3.0;
 

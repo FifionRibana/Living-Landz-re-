@@ -11,12 +11,12 @@ use tokio::sync::{Mutex, RwLock};
 
 use crate::road::{RoadSegment, street_path};
 use crate::database::client::DatabaseTables;
-use crate::database::tables::{BuildingsTable, consume_items, create_items};
+use crate::database::tables::{BuildingsTable, Goods, Place, inventory, transfer};
 use crate::dev::DevConfig;
 use crate::networking::server::bridge::{BridgeEvent, BridgeSender};
 use crate::world::placement::{can_grow, can_lay_street, choose_place, show_building};
 use crate::world::resources::WorldGlobalState;
-use shared::GameState;
+use shared::{GameState, goods::Pile};
 
 /// Convertit une cellule hexagonale en position monde (en pixels)
 fn cell_to_world_pos(cell: &GridCell) -> Vec2 {
@@ -60,7 +60,7 @@ impl ActionInfo {
 pub struct ActionProcessor {
     pub(crate) db_tables: Arc<DatabaseTables>,
     pub(crate) game_state: Arc<GameState>,
-    grid_config: Arc<GridConfig>,
+    pub(crate) grid_config: Arc<GridConfig>,
     pub(crate) dev_config: Arc<DevConfig>,
     // Cache des actions actives en mémoire pour éviter les requêtes DB constantes
     pub(crate) active_actions: Arc<RwLock<HashMap<u64, ActionInfo>>>,
@@ -68,7 +68,7 @@ pub struct ActionProcessor {
     worked: Mutex<HashSet<GridCell>>,
     pub(crate) bridge_sender: Arc<BridgeSender>,
     map_name: String,
-    world: Arc<WorldGlobalState>,
+    pub(crate) world: Arc<WorldGlobalState>,
 }
 
 impl ActionProcessor {
@@ -541,7 +541,8 @@ impl ActionProcessor {
 
         let mut tx = self.db_tables.pool.begin().await.map_err(|e| e.to_string())?;
         for cost in costs {
-            consume_items(&mut tx, lord, cost.item_id, cost.quantity)
+            let (from, item, quantity) = (Place::Person(lord), cost.item_id, cost.quantity);
+            transfer(&mut tx, Goods::Some { from, item, quantity, least: 0.0 }, None)
                 .await
                 .map_err(|e| e.to_string())?
                 .ok_or_else(|| format!("Il manque : {}", self.game_state.item_name(cost.item_id, 1)))?;
@@ -561,17 +562,16 @@ impl ActionProcessor {
                     tiers: [place.map(|_| tier), None, None],
                     worked: false,
                     created_at: info.start_time,
-                    quality: 1.0,
-                    durability: 1.0,
-                    damage: 0.0,
+                    quality: shared::people::settings::ORDINARY_QUALITY as f32,
+                    condition: 100.0,
+                    lost: 0,
                 },
             };
             BuildingsTable::insert(&mut tx, &site, false).await?;
         }
         tx.commit().await.map_err(|e| e.to_string())?;
 
-        let moved: Vec<_> = costs.iter().map(|cost| (cost.item_id, -cost.quantity)).collect();
-        self.show_stock(info.player_id, lord, &moved).await;
+        self.show_stock(info.player_id, lord).await;
         show_building(&self.db_tables, &self.bridge_sender, info.cell).await;
         tracing::info!("Site {action_id} started: {kind:?} on ({},{})", info.cell.q, info.cell.r);
         Ok(())
@@ -1473,30 +1473,45 @@ impl ActionProcessor {
         if let Some(lord) = lord {
             for (item, quantity) in &back {
                 // The quality of what the site took is not kept.
-                let quality = shared::people::settings::ORDINARY_QUALITY / 100.0;
-                create_items(&mut tx, lord, *item, *quantity, quality).await.map_err(failed)?;
+                let quality = shared::people::settings::ORDINARY_QUALITY;
+                let goods = Goods::New { item: *item, pile: Pile::fresh(*quantity, quality), made: None };
+                transfer(&mut tx, goods, Some(Place::Person(lord))).await.map_err(failed)?;
             }
         }
         tx.commit().await.map_err(failed)?;
 
         if let Some(lord) = lord {
-            self.show_stock(info.player_id, lord, &back).await;
+            self.show_stock(info.player_id, lord).await;
         }
         Ok(())
     }
 
-    /// Tells a player what their lord has now of each item, and how many more or fewer.
-    pub(crate) async fn show_stock(&self, player_id: u64, lord: u64, moved: &[(i32, i32)]) {
-        for (item_id, quantity_delta) in moved.iter().copied() {
-            let count = self.db_tables.resources.count_item_for_unit(lord, item_id).await;
-            self.bridge_sender.send(BridgeEvent::SendInventoryUpdate {
-                player_id,
-                unit_id: lord,
-                item_id,
-                quantity_delta,
-                new_total: count.unwrap_or(0),
-            });
-        }
+    /// Tells a player all that someone of theirs has.
+    pub(crate) async fn show_stock(&self, player_id: u64, unit_id: u64) {
+        let read = async {
+            let mut tx = self.db_tables.pool.begin().await?;
+            let keeping = self.keeping(&mut tx, unit_id).await?;
+            if let Some(keeping) = &keeping {
+                self.keep_goods(&mut tx, unit_id, keeping).await?;
+            }
+            let mut items = inventory(&mut tx, unit_id).await?;
+            for pile in &mut items {
+                let item = self.game_state.item(pile.item_id);
+                let days = keeping.as_ref().zip(item);
+                let days = days.and_then(|(keeping, item)| keeping.days_left(item, pile.freshness.into()));
+                pile.days_left = days.map(|days| days as f32);
+            }
+            tx.commit().await?;
+            Ok::<_, sqlx::Error>(items)
+        };
+        self.bridge_sender.send(match read.await {
+            Ok(items) => BridgeEvent::SendInventoryData { player_id, unit_id, items },
+            Err(e) => {
+                tracing::error!("Failed to load the inventory of {unit_id}: {e}");
+                let reason = "Erreur de chargement de l'inventaire".into();
+                BridgeEvent::SendActionError { player_id, reason }
+            }
+        });
     }
 
     /// Gère l'échec d'une action (supprime le bâtiment si nécessaire)
@@ -1530,6 +1545,10 @@ impl ActionProcessor {
                     tracing::info!("Building {} deleted after action failure", action_id);
                     show_building(&self.db_tables, &self.bridge_sender, action_info.cell).await;
                 }
+            }
+
+            if action_info.action_type == ActionTypeEnum::Repair {
+                self.show_worn(action_info.player_id, None).await;
             }
 
             self.free(action_info.player_id, &action_info.unit_ids).await;
@@ -1612,7 +1631,7 @@ impl ActionProcessor {
 
     /// Recalculate population stats and notify the client.
     /// Called after building construction/destruction to update capacity.
-    async fn send_population_update(&self, player_id: u64) {
+    pub(crate) async fn send_population_update(&self, player_id: u64) {
         // Find the player's organization
         let org_row = sqlx::query(
             "SELECT o.id, o.leader_unit_id, o.population FROM organizations.organizations o \
@@ -1637,7 +1656,7 @@ impl ActionProcessor {
             "SELECT b.building_type_id FROM buildings.buildings_base b \
              INNER JOIN organizations.territory_cells tc \
                  ON b.cell_q = tc.cell_q AND b.cell_r = tc.cell_r \
-             WHERE tc.organization_id = $1 AND b.is_built = true",
+             WHERE tc.organization_id = $1 AND b.is_built AND b.condition >= 1",
         )
         .bind(org_id)
         .fetch_all(&self.db_tables.pool)

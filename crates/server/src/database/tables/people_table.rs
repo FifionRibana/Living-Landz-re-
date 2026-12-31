@@ -1,5 +1,7 @@
 //! What people can do: statistics, hours of practice, trades, masters.
 
+use super::tools_in_hand;
+use shared::goods::Tool;
 use shared::people::{
     Catalogue, Condition, Hours, Learner, Master, Skill, Stats, Surroundings, Trait,
     forget, kept_alive, knowledge, learn, level, settings, with_basics,
@@ -25,6 +27,8 @@ pub struct Worker {
     /// As it was at the last `feel`.
     pub condition: Condition,
     pub around: Surroundings,
+    /// The one in hand.
+    pub tool: Option<Tool>,
 }
 
 impl Worker {
@@ -71,11 +75,6 @@ const LATE: i64 = 5;
 /// time someone begins or leaves a work, and before reading how they are.
 pub async fn feel(db: &mut PgConnection, ids: &[u64], speed: u64) -> Result<(), sqlx::Error> {
     let ids: Vec<i64> = ids.iter().map(|&id| id as i64).collect();
-    let works = [
-        ActionTypeEnum::CraftResource,
-        ActionTypeEnum::HarvestResource,
-        ActionTypeEnum::TrainUnit,
-    ];
     // Someone whose round ended while the server was stopped worked until its end only.
     let query = format!(
         "SELECT u.id, s.vigor, s.dexterity, s.perception, s.mind, s.will, s.presence,
@@ -96,7 +95,7 @@ pub async fn feel(db: &mut PgConnection, ids: &[u64], speed: u64) -> Result<(), 
     );
     let rows = sqlx::query(&query)
     .bind(&ids)
-    .bind(works.map(ActionTypeEnum::to_id).to_vec())
+    .bind(ActionTypeEnum::WORKS.map(ActionTypeEnum::to_id).to_vec())
     .bind(LATE)
     .fetch_all(&mut *db)
     .await?;
@@ -199,8 +198,14 @@ pub async fn load_workers(
             teaches: row.get("teaches"),
             condition: condition_of(row),
             around: surroundings_of(row),
+            tool: None,
         })
         .collect();
+    for tool in tools_in_hand(&mut *db, &ids).await? {
+        if let Some(worker) = workers.iter_mut().find(|worker| Some(worker.id) == tool.holder) {
+            worker.tool = Some(tool);
+        }
+    }
 
     // `updated_at` says up to when oblivion was already counted.
     let practice: Vec<(i64, i16, f64, f64, f64, f64)> = sqlx::query_as(

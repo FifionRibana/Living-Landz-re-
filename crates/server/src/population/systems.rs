@@ -39,6 +39,7 @@ impl PopulationSystem {
 
     /// Main tick — called every ~60 seconds
     pub async fn tick(&self) {
+        self.action_processor.wear_buildings().await;
         let orgs = match self.load_active_organizations().await {
             Ok(orgs) => orgs,
             Err(e) => {
@@ -98,6 +99,9 @@ impl PopulationSystem {
                 "📈 Org {org_id} population: {before} → {new_pop} / {capacity} ({named_count} named)"
             );
         }
+
+        // Now that everyone ate and that those who leave have left.
+        self.action_processor.look_after(org_id, leader_unit_id).await;
 
         for id in grown {
             let unit = self.db_tables.units.load_unit(id).await?;
@@ -165,7 +169,7 @@ impl PopulationSystem {
 
     // ─── Helpers ────────────────────────────────────────────────────────
 
-    /// Sum housing_capacity() of all built buildings in the territory
+    /// Sum housing_capacity() of all built and open buildings in the territory
     async fn calculate_housing_capacity(&self, org_id: u64) -> Result<u32, String> {
         let rows = sqlx::query(
             r#"SELECT b.building_type_id
@@ -173,7 +177,7 @@ impl PopulationSystem {
             INNER JOIN organizations.territory_cells tc
                 ON b.cell_q = tc.cell_q AND b.cell_r = tc.cell_r
             WHERE tc.organization_id = $1
-              AND b.is_built = true"#,
+              AND b.is_built AND b.condition >= 1"#,
         )
         .bind(org_id as i64)
         .fetch_all(&self.db_tables.pool)

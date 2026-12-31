@@ -6,14 +6,17 @@
 
 use std::collections::HashSet;
 
+use shared::goods::{Making, Pile, building_level, masterwork, mean, share_tools, stars};
 use shared::grid::GridCell;
 use shared::people::{
-    Character, Master, Skill, StressLevel, Trait, settings, speed_at_work, work_quality,
+    Master, Skill, StressLevel, Trait, settings, speed_at_work,
 };
+use shared::protocol::messages::EquipItemMsg;
 use shared::protocol::people::LifeEvent;
 pub use shared::protocol::people::WorkOrder as Order;
 use shared::{
     ActionBaseData, ActionData, ActionSpecificTypeEnum, ActionStatusEnum, ActionTypeEnum,
+    BuildingData, EquipmentSlotEnum,
     CraftResourceAction, HarvestResourceAction, HarvestYield, Manner, ProfessionEnum, Recipe,
     SpecificAction, TerrainChunkId, TrainUnitAction,
     trainable_professions,
@@ -21,7 +24,8 @@ use shared::{
 
 use crate::action_processor::{ActionInfo, ActionProcessor};
 use crate::database::tables::{
-    Worker, consume_items, create_items, feel, load_workers, practise, remember,
+    Goods, Made, Part, Place, Worker, equip, feel, hold, load_workers, practise, remember, stock,
+    tools, transfer, wear_out,
 };
 use crate::networking::server::bridge::BridgeEvent;
 use crate::units::PortraitGenerator;
@@ -38,21 +42,26 @@ pub struct Post {
     pub cell: GridCell,
 }
 
+/// The skill whose works are done with a hammer.
+const HAMMERED: &str = "smithing";
+
 /// What an order comes to, once everything is checked.
-struct Plan {
-    name: String,
-    workers: Vec<Worker>,
+pub(crate) struct Plan {
+    pub name: String,
+    /// Each with the tool they take for it.
+    pub workers: Vec<Worker>,
+    pub lord: u64,
     /// Real hours, before the factor of the development mode.
-    hours: f64,
-    action: SpecificAction,
-    action_type: ActionTypeEnum,
-    specific_type: ActionSpecificTypeEnum,
+    pub hours: f64,
+    pub action: SpecificAction,
+    pub action_type: ActionTypeEnum,
+    pub specific_type: ActionSpecificTypeEnum,
     /// Who learns what, and from whom.
-    lesson: Option<(Worker, ProfessionEnum, i16, Option<Worker>)>,
+    pub lesson: Option<(Worker, ProfessionEnum, i16, Option<Worker>)>,
 }
 
 /// The most skilled of them: the one whose hand is seen in the result.
-fn best_at<'a>(workers: &'a [Worker], skill: &Skill) -> Option<&'a Worker> {
+pub(crate) fn best_at<'a>(workers: &'a [Worker], skill: &Skill) -> Option<&'a Worker> {
     workers.iter().max_by(|a, b| a.knowledge(skill).total_cmp(&b.knowledge(skill)))
 }
 
@@ -61,14 +70,16 @@ pub(crate) fn best_of(workers: &[Worker], skill: &Skill) -> f64 {
     best_at(workers, skill).map_or(0.0, |worker| worker.knowledge(skill))
 }
 
-fn character_of(worker: Option<&Worker>) -> Character {
-    worker.map(|worker| worker.around.character).unwrap_or_default()
+/// As it is felt, for a work done with this kind of tool.
+pub(crate) fn tool_of(worker: &Worker, kind: i32) -> Option<f64> {
+    let tool = worker.tool.filter(|tool| tool.item == kind && tool.condition > 0.0);
+    tool.map(|tool| tool.value())
 }
 
-/// How fast they go together: 1 = one craftsman of level 7.
+/// How fast they go together, each with the tool in hand: 1 = one craftsman of level 7.
 pub(crate) fn speed_of(workers: &[Worker], skill: &Skill) -> f64 {
     let speed = |one: &Worker| {
-        let (level, tool) = (one.knowledge(skill), settings::ORDINARY_QUALITY);
+        let (level, tool) = (one.knowledge(skill), one.tool.map(|tool| tool.value()));
         let (character, team) = (one.around.character, workers.len() > 1);
         speed_at_work(level, tool, &one.condition, character, team, one.teaches)
     };
@@ -176,7 +187,7 @@ impl ActionProcessor {
     }
 
     /// Begin a round.
-    async fn start_work(
+    pub(crate) async fn start_work(
         &self,
         post: Post,
         plan: Plan,
@@ -187,10 +198,105 @@ impl ActionProcessor {
             self.begin_lesson(post.player_id, pupil, *trade, *skill, master.as_ref()).await?;
         }
         self.set_resting(unit_ids, false).await?;
+        self.take_tools(post.player_id, &plan).await?;
         let status = ActionStatusEnum::Pending;
         let info = self.write_round(post, &plan, unit_ids, status, forced).await?;
         self.send_status(&info);
         self.add_action(info).await;
+        Ok(())
+    }
+
+    /// What a work is done with, or nothing for a lesson.
+    pub(crate) fn tool_for(&self, order: Order) -> Option<i32> {
+        match order {
+            Order::Craft { recipe, .. } => {
+                self.tool_of_craft(self.skill(self.recipe(recipe).ok()?.required_skill_id).ok()?)
+            }
+            Order::Harvest(resource) => {
+                let yields = self.game_state.harvest_yields_for(resource.to_id());
+                yields.first()?.required_tool_item_id.or_else(|| self.named("tools"))
+            }
+            Order::Train(_) => None,
+        }
+    }
+
+    pub(crate) fn tool_of_craft(&self, skill: &Skill) -> Option<i32> {
+        self.named(if skill.slug == HAMMERED { "hammer" } else { "tools" })
+    }
+
+    fn named(&self, item: &str) -> Option<i32> {
+        self.game_state.item_by_slug(item).map(|item| item.id)
+    }
+
+    /// The most skilled first, each takes the best tool left for this work. Nothing is written.
+    pub(crate) async fn choose_tools(
+        &self,
+        lord: u64,
+        kind: i32,
+        skill: &Skill,
+        workers: &mut [Worker],
+    ) -> Result<(), String> {
+        let mut db = self.db_tables.pool.acquire().await.map_err(failed)?;
+        let there = tools(&mut db, lord, kind).await.map_err(failed)?;
+        let mut order: Vec<&mut Worker> = workers.iter_mut().collect();
+        order.sort_by(|a, b| b.knowledge(skill).total_cmp(&a.knowledge(skill)));
+        let ids: Vec<u64> = order.iter().map(|one| one.id).collect();
+        for (worker, tool) in order.into_iter().zip(share_tools(&ids, &there)) {
+            worker.tool = tool;
+        }
+        Ok(())
+    }
+
+    /// Everyone takes in hand the tool chosen for this round.
+    async fn take_tools(&self, player_id: u64, plan: &Plan) -> Result<(), String> {
+        let taken = plan.workers.iter().filter_map(|one| Some((one, one.tool?)));
+        let taken: Vec<_> = taken.filter(|(one, tool)| tool.holder != Some(one.id)).collect();
+        if plan.action_type == ActionTypeEnum::TrainUnit || taken.is_empty() {
+            return Ok(());
+        }
+        let mut tx = self.db_tables.pool.begin().await.map_err(failed)?;
+        hold(&mut tx, &[Place::Person(plan.lord)]).await.map_err(failed)?;
+        for (one, tool) in taken {
+            let hand = EquipmentSlotEnum::MainHand;
+            equip(&mut tx, one.id, hand, Some(tool.id), false).await.map_err(failed)?;
+        }
+        tx.commit().await.map_err(failed)?;
+        self.show_stock(player_id, plan.lord).await;
+        Ok(())
+    }
+
+    /// The player gives an object of the domain to someone, or takes back what they have there.
+    pub async fn equip(&self, player_id: u64, asked: EquipItemMsg) {
+        if let Err(reason) = self.try_equip(player_id, asked).await {
+            self.bridge_sender.send(BridgeEvent::SendActionError { player_id, reason });
+        }
+    }
+
+    async fn try_equip(&self, player_id: u64, asked: EquipItemMsg) -> Result<(), String> {
+        let EquipItemMsg { unit_id, slot, instance_id } = asked;
+        let lord = self.find_lord_unit_id(player_id).await?.ok_or("Aucun seigneur trouvé")?;
+        if !self.db_tables.units.belongs_to(unit_id, player_id).await {
+            return Err("Cette personne n'est pas à votre service".into());
+        }
+        let mut tx = self.db_tables.pool.begin().await.map_err(failed)?;
+        hold(&mut tx, &[Place::Person(lord)]).await.map_err(failed)?;
+        if let Some(instance) = instance_id {
+            let item: Option<i32> = sqlx::query_scalar(
+                "SELECT item_id FROM resources.item_instances WHERE id = $1 AND owner_unit_id = $2",
+            )
+            .bind(instance as i64)
+            .bind(lord as i64)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(failed)?;
+            let item = item.and_then(|item| self.game_state.item(item));
+            if !item.is_some_and(|item| item.wears && item.can_equip_in_slot(slot)) {
+                return Err("Cet objet ne se porte pas là".into());
+            }
+        }
+        equip(&mut tx, unit_id, slot, instance_id, true).await.map_err(failed)?;
+        tx.commit().await.map_err(failed)?;
+        self.show_stock(player_id, lord).await;
         Ok(())
     }
 
@@ -329,7 +435,12 @@ impl ActionProcessor {
 
         let building = self.db_tables.buildings.get_building_type_at_cell(&post.cell).await?;
         let standing = self.db_tables.buildings.load_on(&post.cell).await?;
-        let lines = building.and(standing).map(|standing| standing.production_lines());
+        let standing = building.and(standing);
+        let ease = ease_of(standing.as_ref());
+        if ease == 0.0 {
+            return Err("Ce bâtiment est fermé : il faut d'abord le réparer".into());
+        }
+        let lines = standing.map(|standing| standing.production_lines());
         {
             let actions = self.active_actions.read().await;
             let concerns = |a: &ActionInfo| a.unit_ids.iter().any(|id| unit_ids.contains(id));
@@ -338,9 +449,11 @@ impl ActionProcessor {
             }
             // What these people leave behind makes room.
             let stays = |a: &ActionInfo| a.unit_ids.iter().any(|id| !unit_ids.contains(id));
-            // An apprentice stands beside the workshop's lines, and takes none.
-            let on_a_line =
-                |a: &ActionInfo| a.action_type.is_work() && a.action_type != ActionTypeEnum::TrainUnit;
+            // An apprentice stands beside the workshop's lines, and takes none. Nor does a repair,
+            // which must not keep the player from ordering something.
+            let on_a_line = |a: &ActionInfo| {
+                matches!(a.action_type, ActionTypeEnum::CraftResource | ActionTypeEnum::HarvestResource)
+            };
             let taken = actions
                 .values()
                 .filter(|a| a.cell == post.cell && on_a_line(a) && a.is_active())
@@ -359,19 +472,20 @@ impl ActionProcessor {
         self.feel(unit_ids).await?;
         let catalogue = &self.game_state.people;
         let mut db = self.db_tables.pool.acquire().await.map_err(failed)?;
-        let workers = load_workers(&mut db, catalogue, unit_ids).await.map_err(failed)?;
+        let mut workers = load_workers(&mut db, catalogue, unit_ids).await.map_err(failed)?;
         drop(db);
+        let tool = self.tool_for(order);
         let Post { player_id, chunk_id, cell } = post;
 
         match order {
-            Order::Craft { recipe, quantity } => {
+            Order::Craft { recipe, quantity, pace, least } => {
                 let recipe = self.recipe(recipe)?;
                 if recipe.required_building_type_id.is_some_and(|needed| {
                     building.map(|kind| kind.to_id()) != Some(needed)
                 }) {
                     return Err("Ce travail demande un autre bâtiment".into());
                 }
-                self.check_ingredients(lord, recipe, quantity).await?;
+                self.check_ingredients(lord, recipe, quantity, least).await?;
                 let skill = self.skill(recipe.required_skill_id)?;
                 let best = best_of(&workers, skill);
                 if best < f64::from(recipe.required_skill_level) {
@@ -382,30 +496,41 @@ impl ActionProcessor {
                         shown(best),
                     ));
                 }
-                let seconds = f64::from(recipe.craft_duration_seconds) * f64::from(quantity);
+                if let Some(kind) = tool {
+                    self.choose_tools(lord, kind, skill, &mut workers).await?;
+                }
+                let seconds = f64::from(recipe.craft_duration_seconds)
+                    * f64::from(quantity)
+                    * pace.rule().time;
                 Ok(Plan {
                     name: self.game_state.item_name(recipe.result_item_id, FRENCH),
-                    hours: seconds / 3600.0 / speed_of(&workers, skill),
+                    hours: seconds / 3600.0 / speed_of(&workers, skill) / ease,
                     action: SpecificAction::CraftResource(CraftResourceAction {
                         player_id,
                         recipe_id: recipe.id.to_string(),
                         chunk_id,
                         cell,
                         quantity,
+                        pace,
+                        least,
                     }),
                     action_type: ActionTypeEnum::CraftResource,
                     specific_type: ActionSpecificTypeEnum::CraftResource,
                     lesson: None,
                     workers,
+                    lord,
                 })
             }
             Order::Harvest(resource) => {
                 let yields = self.game_state.harvest_yields_for(resource.to_id());
                 let first = yields.first().ok_or("Il n'y a rien à récolter ici")?;
                 let skill = self.skill(first.skill_id)?;
+                if let Some(kind) = tool {
+                    self.choose_tools(lord, kind, skill, &mut workers).await?;
+                }
                 Ok(Plan {
                     name: self.game_state.item_name(first.result_item_id, FRENCH),
-                    hours: f64::from(first.duration_seconds) / 3600.0 / speed_of(&workers, skill),
+                    hours: f64::from(first.duration_seconds) / 3600.0 / speed_of(&workers, skill) / ease,
                     action: SpecificAction::HarvestResource(HarvestResourceAction {
                         player_id,
                         chunk_id,
@@ -416,6 +541,7 @@ impl ActionProcessor {
                     specific_type: ActionSpecificTypeEnum::HarvestResource,
                     lesson: None,
                     workers,
+                    lord,
                 })
             }
             Order::Train(target_profession) => {
@@ -435,7 +561,7 @@ impl ActionProcessor {
                 let master = self.find_master(post, pupil, skill).await?;
                 Ok(Plan {
                     name: target_profession.to_name_fr().into(),
-                    hours: settings::TRAINING_HOURS,
+                    hours: settings::TRAINING_HOURS / ease,
                     action: SpecificAction::TrainUnit(TrainUnitAction {
                         player_id,
                         unit_id: pupil.id,
@@ -447,6 +573,7 @@ impl ActionProcessor {
                     specific_type: ActionSpecificTypeEnum::TrainUnit,
                     lesson: Some((pupil.clone(), target_profession, skill.id, master)),
                     workers,
+                    lord,
                 })
             }
         }
@@ -472,16 +599,18 @@ impl ActionProcessor {
         lord: u64,
         recipe: &Recipe,
         quantity: u32,
+        least: f64,
     ) -> Result<(), String> {
         if self.dev_config.skip_resource_check() || recipe.ingredients.is_empty() {
             return Ok(());
         }
-        let stock = self.db_tables.resources.load_inventory_summary(lord).await?;
+        let mut db = self.db_tables.pool.acquire().await.map_err(failed)?;
+        let stock = stock(&mut db, Place::Person(lord), least).await.map_err(failed)?;
         let missing: Vec<String> = recipe
             .ingredients
             .iter()
             .filter_map(|ingredient| {
-                let needed = ingredient.quantity * quantity as i32;
+                let needed = i64::from(ingredient.quantity) * i64::from(quantity);
                 let have = stock.get(&ingredient.item_id).copied().unwrap_or(0);
                 let name = self.game_state.item_name(ingredient.item_id, FRENCH);
                 (have < needed).then(|| format!("{name} ({have}/{needed})"))
@@ -490,7 +619,11 @@ impl ActionProcessor {
         if missing.is_empty() {
             Ok(())
         } else {
-            Err(format!("Il manque : {}", missing.join(", ")))
+            let asked = match least {
+                0.0 => String::new(),
+                _ => format!(", de {} étoiles au moins", stars(least as f32)),
+            };
+            Err(format!("Il manque : {}{asked}", missing.join(", ")))
         }
     }
 
@@ -499,10 +632,17 @@ impl ActionProcessor {
     /// Everything a finished round changes, all or nothing: goods, hours, status. People stay tied
     /// to it for the next round.
     pub(crate) async fn finish_work(&self, info: &ActionInfo) -> Result<(), String> {
+        if info.action_type == ActionTypeEnum::Repair {
+            return self.finish_repair(info).await;
+        }
         let catalogue = &self.game_state.people;
         let order = self.load_order(info).await?;
         let lord = self.find_lord_unit_id(info.player_id).await?.ok_or("Aucun seigneur trouvé")?;
+        let standing = self.db_tables.buildings.load_on(&info.cell).await?;
+        let workshop = workshop_quality(standing.as_ref());
         let mut tx = self.db_tables.pool.begin().await.map_err(failed)?;
+        let lords = Place::Person(lord);
+        hold(&mut tx, &[lords]).await.map_err(failed)?;
         // Before the status changes: until now, they were at work.
         let speed = self.dev_config.speed_factor();
         feel(&mut tx, &info.unit_ids, speed).await.map_err(failed)?;
@@ -516,60 +656,88 @@ impl ActionProcessor {
         .map_err(failed)?;
         let mut workers = load_workers(&mut tx, catalogue, &info.unit_ids).await.map_err(failed)?;
 
-        // Item, and how many more or fewer.
-        let mut moved: Vec<(i32, i32)> = Vec::new();
+        let kind = self.tool_for(order);
         let mut master = None;
-        let mut masterpiece = None;
+        let mut masterpieces = Vec::new();
         let skill = match order {
-            Order::Craft { recipe, quantity } => {
+            Order::Craft { recipe, quantity, pace, least } => {
                 let recipe = self.recipe(recipe)?;
                 let skill = self.skill(recipe.required_skill_id)?;
                 let mut material = settings::ORDINARY_QUALITY;
+                let mut parts = Vec::new();
                 if !self.dev_config.skip_resource_check() && !recipe.ingredients.is_empty() {
-                    let (mut sum, mut count) = (0.0, 0);
+                    let mut qualities = Vec::new();
                     for ingredient in &recipe.ingredients {
+                        let item = ingredient.item_id;
                         let needed = ingredient.quantity * quantity as i32;
-                        let quality = consume_items(&mut tx, lord, ingredient.item_id, needed)
+                        let goods = Goods::Some { from: lords, item, quantity: needed, least };
+                        let quality = transfer(&mut tx, goods, None)
                             .await
                             .map_err(failed)?
                             .ok_or_else(|| {
-                                let name = self.game_state.item_name(ingredient.item_id, FRENCH);
+                                let name = self.game_state.item_name(item, FRENCH);
                                 format!("Il manque : {name}")
                             })?;
-                        sum += quality * f64::from(needed);
-                        count += needed;
-                        moved.push((ingredient.item_id, -needed));
+                        qualities.push((needed, quality));
+                        parts.push(Part { item, quality: (quality * 10.0).round() / 10.0 });
                     }
-                    material = 100.0 * sum / f64::from(count);
+                    material = mean(qualities);
                 }
                 let threshold = f64::from(recipe.required_skill_level);
-                // They had the level when they began.
-                let maker = best_at(&workers, skill);
-                let best = best_of(&workers, skill).max(threshold);
-                let quality = work_quality(best, threshold, material, character_of(maker));
-                let quality = quality.unwrap_or_default();
-                if let Some(maker) = maker.filter(|_| quality >= settings::EXCEPTIONAL) {
-                    masterpiece = Some((maker.id, maker.name.clone(), recipe.result_item_id, quality));
+                let maker = best_at(&workers, skill).ok_or("Personne n'est resté au travail")?;
+                let making = Making {
+                    // They had the level when they began.
+                    level: maker.knowledge(skill).max(threshold),
+                    threshold,
+                    material,
+                    tool: kind.and_then(|kind| tool_of(maker, kind)),
+                    workshop,
+                    pace,
+                };
+                let draw = || {
+                    let quality = making.quality(maker.around.character, rand::random());
+                    quality.unwrap_or_default()
+                };
+                let item = recipe.result_item_id;
+                let count = recipe.result_quantity * quantity as i32;
+                if self.game_state.item(item).is_some_and(|item| item.wears) {
+                    // One by one: each has its own history, and may be a masterwork.
+                    let mut made =
+                        Made { maker: (maker.id, maker.name.clone()), parts, masterwork: false };
+                    for _ in 0..count {
+                        let quality;
+                        (quality, made.masterwork) = signed(draw());
+                        if made.masterwork {
+                            masterpieces.push((maker.id, maker.name.clone(), item, quality));
+                        }
+                        let goods =
+                            Goods::New { item, pile: Pile::fresh(1, quality), made: Some(&made) };
+                        transfer(&mut tx, goods, Some(lords)).await.map_err(failed)?;
+                    }
+                } else {
+                    let goods = Goods::New { item, pile: Pile::fresh(count, draw()), made: None };
+                    transfer(&mut tx, goods, Some(lords)).await.map_err(failed)?;
                 }
-                let made = recipe.result_quantity * quantity as i32;
-                create_items(&mut tx, lord, recipe.result_item_id, made, quality / 100.0)
-                    .await
-                    .map_err(failed)?;
-                moved.push((recipe.result_item_id, made));
                 skill
             }
             Order::Harvest(resource) => {
                 let yields = self.game_state.harvest_yields_for(resource.to_id());
                 let first = yields.first().ok_or("Il n'y a rien à récolter ici")?;
                 let skill = self.skill(first.skill_id)?;
-                let best = best_of(&workers, skill);
-                let character = character_of(best_at(&workers, skill));
+                let best = best_at(&workers, skill);
+                let character = best.map(|one| one.around.character).unwrap_or_default();
+                let making = Making {
+                    tool: best.zip(kind).and_then(|(one, kind)| tool_of(one, kind)),
+                    workshop,
+                    ..gathering(first, best.map_or(0.0, |one| one.knowledge(skill)))
+                };
+                let chance = rand::random();
                 for found in &yields {
-                    let quality = harvest_quality(found, best, character);
-                    create_items(&mut tx, lord, found.result_item_id, found.base_quantity, quality)
-                        .await
-                        .map_err(failed)?;
-                    moved.push((found.result_item_id, found.base_quantity));
+                    let making = Making { material: found.material(), ..making };
+                    let quality = making.quality(character, chance).unwrap_or_default();
+                    let pile = Pile::fresh(found.base_quantity, quality);
+                    let goods = Goods::New { item: found.result_item_id, pile, made: None };
+                    transfer(&mut tx, goods, Some(lords)).await.map_err(failed)?;
                 }
                 skill
             }
@@ -596,34 +764,30 @@ impl ActionProcessor {
         for worker in &mut workers {
             practise(&mut tx, catalogue, worker, skill, hours, master).await.map_err(failed)?;
         }
-        // Only the first one is remembered.
-        if let Some((maker, _, item, quality)) = masterpiece {
-            let already: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT FROM units.life_events
-                                WHERE unit_id = $1 AND kind = 'masterpiece')",
-            )
-            .bind(maker as i64)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(failed)?;
-            if already {
-                masterpiece = None;
-            } else {
-                let event = LifeEvent::Masterpiece { item, quality };
-                remember(&mut tx, maker, event).await.map_err(failed)?;
-            }
+        // What they worked with wears out, and nothing else does.
+        let used: Vec<(u64, f64)> = workers
+            .iter()
+            .filter_map(|one| one.tool.filter(|tool| Some(tool.item) == kind))
+            .map(|tool| (tool.id, hours))
+            .collect();
+        wear_out(&mut tx, &used).await.map_err(failed)?;
+        for &(maker, _, item, quality) in &masterpieces {
+            let event = LifeEvent::Masterpiece { item, quality };
+            remember(&mut tx, maker, event).await.map_err(failed)?;
         }
         tx.commit().await.map_err(failed)?;
 
-        if let Some((_, name, item, quality)) = masterpiece {
-            let item = self.game_state.item_name(item, FRENCH);
-            self.bridge_sender.send(BridgeEvent::SendActionError {
-                player_id: info.player_id,
-                reason: format!("{name} signe son premier objet d'exception : {item}, qualité {quality:.0}"),
-            });
+        for (_, name, item, quality) in masterpieces {
+            self.tell_masterpiece(info.player_id, &name, item, quality);
         }
-        self.show_stock(info.player_id, lord, &moved).await;
+        self.show_stock(info.player_id, lord).await;
         Ok(())
+    }
+
+    pub(crate) fn tell_masterpiece(&self, player_id: u64, name: &str, item: i32, quality: f64) {
+        let item = self.game_state.item_name(item, FRENCH);
+        let reason = format!("{name} signe un chef-d'œuvre : {item}, qualité {quality:.0}");
+        self.bridge_sender.send(BridgeEvent::SendActionError { player_id, reason });
     }
 
     /// The next round of a finished action, with those who are still tied to it.
@@ -637,13 +801,24 @@ impl ActionProcessor {
             chunk_id: info.chunk_id,
             cell: info.cell,
         };
-        if let Err(reason) = self.next_round(info, post, &tied).await {
+        let next = match info.action_type {
+            ActionTypeEnum::Repair => self.after_repair(info, post, &tied).await,
+            _ => self.next_round(info, post, &tied, true).await,
+        };
+        if let Err(reason) = next {
             self.free(info.player_id, &tied).await;
             self.stopped(info, &reason);
         }
     }
 
-    async fn next_round(&self, info: &ActionInfo, post: Post, tied: &[u64]) -> Result<(), String> {
+    /// `repairs`: something may be repaired first.
+    pub(crate) async fn next_round(
+        &self,
+        info: &ActionInfo,
+        post: Post,
+        tied: &[u64],
+        repairs: bool,
+    ) -> Result<(), String> {
         let order = self.load_order(info).await?;
         let plan = self.plan_work(post, order, tied).await?;
         let stops = |one: &Worker| {
@@ -656,6 +831,9 @@ impl ActionProcessor {
                 ..info.clone()
             };
             return self.rest(info, &plan.workers).await;
+        }
+        if repairs && self.repair_between(info.action_id, order, post, tied).await? {
+            return Ok(());
         }
         self.start_work(post, plan, tied, info.forced).await
     }
@@ -674,9 +852,9 @@ impl ActionProcessor {
         let id = info.action_id;
         let order = match info.action_type {
             ActionTypeEnum::CraftResource => {
-                actions.load_craft_data(id).await?.and_then(|(_, recipe, quantity)| {
+                actions.load_craft_data(id).await?.and_then(|(recipe, quantity, pace, least)| {
                     let recipe = self.game_state.find_recipe(&recipe)?.id;
-                    Some(Order::Craft { recipe, quantity })
+                    Some(Order::Craft { recipe, quantity, pace, least })
                 })
             }
             ActionTypeEnum::HarvestResource => {
@@ -857,10 +1035,25 @@ impl ActionProcessor {
     }
 }
 
-/// What nature gives counts as the material; no level is needed to pick it. From 0 to 1.
-pub(crate) fn harvest_quality(found: &HarvestYield, best: f64, character: Character) -> f64 {
-    let material = 50.0 * f64::from(found.quality_min + found.quality_max);
-    work_quality(best, 0.0, material, character).unwrap_or_default() / 100.0
+/// What nature gives counts as the material; no level is needed to pick it.
+pub(crate) fn gathering(found: &HarvestYield, level: f64) -> Making {
+    Making { material: found.material(), ..Making::new(level, 0.0) }
+}
+
+/// The quality of an object just made, and whether it is a masterwork.
+pub(crate) fn signed(quality: f64) -> (f64, bool) {
+    let better = masterwork(quality, rand::random());
+    (better.unwrap_or(quality), better.is_some())
+}
+
+/// How fast people work in a building, from its condition: 0 when it is closed.
+pub(crate) fn ease_of(building: Option<&BuildingData>) -> f64 {
+    building.map_or(1.0, |one| building_level(one.base_data.condition.into()).speed)
+}
+
+/// Of the building on the cell; ordinary where there is none.
+pub(crate) fn workshop_quality(building: Option<&BuildingData>) -> f64 {
+    building.map_or(settings::ORDINARY_QUALITY, |one| one.base_data.quality.into())
 }
 
 fn now() -> u64 {

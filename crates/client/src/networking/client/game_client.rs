@@ -33,7 +33,7 @@ use shared::protocol::messages::{
     DebugCreateOrganizationMsg, DebugDeleteOrganizationMsg, DebugErrorMsg,
     DebugOrganizationCreatedMsg, DebugOrganizationDeletedMsg, DebugSpawnUnitMsg,
     DebugUnitSpawnedMsg, DestroyBuildingMsg, ExplorationPatchMsg, FoundHamletMsg, GameDataMsg,
-    HamletFoundedMsg, InventoryDataMsg, InventoryUpdateMsg, DebugTimeMsg, StopWorkMsg, LiquidateOrganizationMsg,
+    HamletFoundedMsg, InventoryDataMsg, DebugTimeMsg, EquipItemMsg, SetUpkeepMsg, WornBuildingsMsg, StopWorkMsg, LiquidateOrganizationMsg,
     LoginSuccessMsg, LordCreateErrorMsg, LordCreatedMsg, LordDataMsg, MoveUnitToSlotMsg,
     OrganizationAtCellMsg, OrganizationLiquidatedMsg, PlayerOrganizationDataMsg,
     PopulationChangedMsg, RequestInventoryMsg, RequestOrganizationAtCellMsg,
@@ -78,6 +78,8 @@ pub struct SendActionCraftResource {
     pub cell: GridCell,
     pub recipe_id: String,
     pub quantity: u32,
+    pub pace: shared::goods::Pace,
+    pub least: f64,
     pub unit_ids: Vec<u64>,
     pub manner: shared::Manner,
 }
@@ -135,6 +137,12 @@ pub struct SendDebugTime(pub DebugTimeMsg);
 
 #[derive(Message, Clone)]
 pub struct SendStopWork(pub u64);
+
+#[derive(Message, Clone)]
+pub struct SendEquipItem(pub EquipItemMsg);
+
+#[derive(Message, Clone)]
+pub struct SendSetUpkeep(pub shared::UpkeepRule);
 
 #[derive(Message, Clone)]
 pub struct SendMoveUnitToSlot {
@@ -224,6 +232,8 @@ impl Plugin for GameClientPlugin {
             .add_message::<SendLiquidateOrganization>()
             .add_message::<SendDebugTime>()
             .add_message::<SendStopWork>()
+            .add_message::<SendEquipItem>()
+            .add_message::<SendSetUpkeep>()
             .add_message::<SendMoveUnitToSlot>()
             .add_message::<SendAssignUnitToSlot>()
             .add_message::<SendDebugCreateOrganization>()
@@ -255,7 +265,7 @@ impl Plugin for GameClientPlugin {
                     send_debug_delete_organization,
                     send_debug_spawn_unit,
                     send_destroy_building,
-                    (send_liquidate_organization, send_debug_time, send_stop_work),
+                    (send_liquidate_organization, send_debug_time, send_stop_work, send_equip_item, send_set_upkeep),
                     receive_lord_created,
                     receive_lord_create_error,
                 ),
@@ -270,7 +280,7 @@ impl Plugin for GameClientPlugin {
                 poll_http_global_results,
                 receive_exploration_patch,
                 receive_inventory_data,
-                receive_inventory_update,
+                receive_worn_buildings,
             )
                 .run_if(in_state(AppState::InGame)),
         );
@@ -855,6 +865,8 @@ fn send_pending_craft_resource_actions(
                 cell: event.cell,
                 recipe_id: event.recipe_id.clone(),
                 quantity: event.quantity,
+                pace: event.pace,
+                least: event.least,
                 unit_ids: event.unit_ids.clone(),
                 manner: event.manner,
             });
@@ -1450,34 +1462,13 @@ fn receive_inventory_data(
     }
 }
 
-fn receive_inventory_update(
-    mut receivers: Query<&mut MessageReceiver<InventoryUpdateMsg>>,
+fn receive_worn_buildings(
+    mut receivers: Query<&mut MessageReceiver<WornBuildingsMsg>>,
     mut cache: ResMut<InventoryCache>,
-    game_data: Res<GameDataCache>,
 ) {
-    for mut receiver in receivers.iter_mut() {
-        for msg in receiver.receive() {
-            let item_info = game_data.get_item(msg.item_id);
-            let item_name = game_data.item_name(msg.item_id, 1);
-            let item_type = item_info
-                .map(|i| {
-                    shared::ItemTypeEnum::from_id(i.item_type_id)
-                        .unwrap_or(shared::ItemTypeEnum::Unknown)
-                })
-                .unwrap_or(shared::ItemTypeEnum::Unknown);
-            let weight = item_info.map(|i| i.weight_kg).unwrap_or(0.0);
-            cache.apply_update_with_info(
-                msg.unit_id,
-                msg.item_id,
-                msg.new_total,
-                &item_name,
-                item_type,
-                weight,
-            );
-            info!(
-                "✓ Inventory update via lightyear: unit {} item {} delta={} total={}",
-                msg.unit_id, item_name, msg.quantity_delta, msg.new_total
-            );
+    for mut receiver in &mut receivers {
+        for WornBuildingsMsg(buildings) in receiver.receive() {
+            cache.worn_buildings = Some(buildings);
         }
     }
 }
@@ -1669,6 +1660,7 @@ fn receive_hamlet_founded(
                 named_unit_count: 0,
                 population_capacity: camp_cap,
                 emblem_url: None,
+                upkeep: Default::default(),
             });
             debug_cells.0 = msg.territory_cells.clone();
         }
@@ -1836,6 +1828,32 @@ fn send_stop_work(
     for event in events.read() {
         if let Some(mut sender) = senders.iter_mut().next() {
             sender.send::<ReliableGameChannel>(StopWorkMsg { action_id: event.0 });
+        }
+    }
+}
+
+fn send_equip_item(
+    mut events: MessageReader<SendEquipItem>,
+    mut senders: Query<&mut MessageSender<EquipItemMsg>>,
+) {
+    for event in events.read() {
+        if let Some(mut sender) = senders.iter_mut().next() {
+            sender.send::<ReliableGameChannel>(event.0);
+        }
+    }
+}
+
+fn send_set_upkeep(
+    mut events: MessageReader<SendSetUpkeep>,
+    mut senders: Query<&mut MessageSender<SetUpkeepMsg>>,
+    mut player: ResMut<PlayerInfo>,
+) {
+    for event in events.read() {
+        if let Some(mut sender) = senders.iter_mut().next() {
+            sender.send::<ReliableGameChannel>(SetUpkeepMsg(event.0));
+            if let Some(domain) = &mut player.organization {
+                domain.upkeep = event.0;
+            }
         }
     }
 }

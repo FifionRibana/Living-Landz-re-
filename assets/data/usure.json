@@ -1,0 +1,43 @@
+{
+ "quality": {"skill": 0.70, "skill_at_threshold": 30, "per_level": 4, "material": 0.30, "tool": 0.12, "workshop": 0.08, "spread": 4,
+  "masterwork_from": 80, "masterwork_chance": 0.02, "masterwork_bonus": 10},
+ "pace": [
+  {"slug": "rushed", "name_fr": "Vite fait", "time": 0.7, "quality": -10},
+  {"slug": "normal", "name_fr": "Normal", "time": 1.0, "quality": 0},
+  {"slug": "careful", "name_fr": "Soigné", "time": 1.5, "quality": 6}
+ ],
+ "effect": {"at_0": 0.85, "at_100": 1.20, "norm": 50, "worn_below": 50, "worn_floor": 0.5},
+ "wear": {
+  "tool":      {"per": "work_hour", "points": 0.17},
+  "clothing":  {"per": "day_worn",  "points": 1.6},
+  "weapon":    {"per": "blow",      "points": 0.20},
+  "shield":    {"per": "parry",     "points": 0.90},
+  "armor":     {"per": "hit_taken", "points": 0.60},
+  "furniture": {"per": "day",       "points": 0.15},
+  "saddlery":  {"per": "day_used",  "points": 0.70}
+ },
+ "wear_quality": {"at_0": 1.5, "at_100": 0.5},
+ "material_wear": {"wood": 1.6, "copper": 1.5, "bronze": 1.2, "iron": 1.0, "steel": 0.65, "leather": 1.1, "linen": 1.2, "wool": 1.0},
+ "repair": {"auto_below": 50, "threshold_ease": 3, "time_share": 0.25, "material_share": 0.25, "max_lost": 8, "max_lost_master": 4, "retire_below": 60, "master_margin": 6, "scrap_share": 0.4},
+ "buildings": {
+  "wall_per_day": {"bois": 0.30, "colombage": 0.24, "calcaire": 0.12, "gres": 0.13, "granite": 0.09, "basalte": 0.09, "brique": 0.13},
+  "roof_per_day": {"chaume": 0.38, "bardeau": 0.28, "tuile": 0.14, "ardoise": 0.10},
+  "empty_factor": 1.5, "winter_factor": 1.25, "storm_points": 3,
+  "repair_material_share": 0.30, "repair_time_share": 0.30, "auto_below": 70,
+  "levels": [
+   {"from": 50, "slug": "sound",    "name_fr": "En bon état", "speed": 1.0, "comfort": 1.0, "spoil": 1.0},
+   {"from": 25, "slug": "worn",     "name_fr": "Fatigué",     "speed": 0.95, "comfort": 0.85, "spoil": 1.15},
+   {"from": 1,  "slug": "leaking",  "name_fr": "Il pleut dedans", "speed": 0.85, "comfort": 0.6, "spoil": 1.5},
+   {"from": 0,  "slug": "closed",   "name_fr": "Fermé",       "speed": 0.0, "comfort": 0.0, "spoil": 2.0}
+  ],
+  "ruin_days_per_piece": 7
+ },
+ "storage": {
+  "ground": 2.0, "home": 1.0, "warehouse": 1.0, "market": 1.2,
+  "granary": {"default": 0.8, "grain": 0.35, "legume": 0.5},
+  "ice_house": {"default": 0.3, "viande": 0.12, "poisson": 0.12, "laitage": 0.15}
+ },
+ "season_spoil": {"below_0": 0.35, "below_8": 0.7, "below_18": 1.0, "above": 1.4},
+ "freshness": {"stale_below": 50, "stale_food_value": 0.5, "to_manure_share": 0.3},
+ "stack": {"quality_gap": 5, "freshness_gap": 10}
+}

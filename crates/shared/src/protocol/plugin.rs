@@ -12,7 +12,7 @@ use crate::protocol::{
         ActionErrorMsg, OrderQuestionMsg, UnitsGoneMsg, ActionExploreMsg, ActionHarvestResourceMsg, ActionMoveUnitMsg,
         ActionStatusMsg, ActionTrainUnitMsg, DebugErrorMsg, DebugOrganizationCreatedMsg,
         DebugOrganizationDeletedMsg, DebugUnitSpawnedMsg, ExplorationPatchMsg,
-        GameDataMsg, HamletFoundErrorMsg, HamletFoundedMsg, InventoryDataMsg, InventoryUpdateMsg,
+        GameDataMsg, HamletFoundErrorMsg, HamletFoundedMsg, InventoryDataMsg,
         LoginSuccessMsg, LordDataMsg,
         OrganizationAtCellMsg, PlayerOrganizationDataMsg, PopulationChangedMsg,
         RequestInventoryMsg,
@@ -25,7 +25,7 @@ use crate::protocol::{
         SendMessageMsg, DebugCreateOrganizationMsg, DebugDeleteOrganizationMsg,
         DebugSpawnUnitMsg, LordCreatedMsg, LordCreateErrorMsg,
         DestroyBuildingMsg, BuildingDestroyedMsg,
-        DebugTimeMsg, StopWorkMsg, LiquidateOrganizationMsg, OrganizationLiquidatedMsg,
+        DebugTimeMsg, StopWorkMsg, EquipItemMsg, SetUpkeepMsg, WornBuildingsMsg, LiquidateOrganizationMsg, OrganizationLiquidatedMsg,
     },
 };
 
@@ -112,9 +112,9 @@ impl Plugin for ProtocolPlugin {
             .add_direction(NetworkDirection::ServerToClient);
         app.register_message::<ForecastMsg>()
             .add_direction(NetworkDirection::ServerToClient);
-        app.register_message::<InventoryDataMsg>()
+        app.register_message::<WornBuildingsMsg>()
             .add_direction(NetworkDirection::ServerToClient);
-        app.register_message::<InventoryUpdateMsg>()
+        app.register_message::<InventoryDataMsg>()
             .add_direction(NetworkDirection::ServerToClient);
         app.register_message::<UnitProfessionChangedMsg>()
             .add_direction(NetworkDirection::ServerToClient);
@@ -181,6 +181,10 @@ impl Plugin for ProtocolPlugin {
         app.register_message::<BuildingDestroyedMsg>()
             .add_direction(NetworkDirection::ServerToClient);
         app.register_message::<StopWorkMsg>()
+            .add_direction(NetworkDirection::ClientToServer);
+        app.register_message::<EquipItemMsg>()
+            .add_direction(NetworkDirection::ClientToServer);
+        app.register_message::<SetUpkeepMsg>()
             .add_direction(NetworkDirection::ClientToServer);
         app.register_message::<DebugTimeMsg>()
             .add_direction(NetworkDirection::ClientToServer);

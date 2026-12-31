@@ -3,6 +3,7 @@ pub mod auth;
 pub mod constants;
 pub mod exploration;
 pub mod geojson;
+pub mod goods;
 pub mod ground;
 pub mod people;
 pub mod protocol;

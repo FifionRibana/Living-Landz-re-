@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::action_processor::ActionProcessor;
 use crate::database::client::DatabaseTables;
-use crate::database::tables::BuildingsTable;
+use crate::database::tables::{BuildingsTable, Place, stock};
 use crate::dev::DevConfig;
 use crate::units::PortraitGenerator;
 use crate::work::{Order, Post};
@@ -119,6 +119,8 @@ pub fn start_action_rpc_handler(
                     cell,
                     recipe_id,
                     quantity,
+                    pace,
+                    least,
                     unit_ids,
                     manner,
                 } => {
@@ -127,9 +129,8 @@ pub fn start_action_rpc_handler(
                     // An unknown recipe is refused with the other checks.
                     let recipe = recipe.unwrap_or_default();
                     let quantity = quantity.max(1);
-                    action_processor
-                        .order_work(post, Order::Craft { recipe, quantity }, unit_ids, manner)
-                        .await;
+                    let order = Order::Craft { recipe, quantity, pace, least };
+                    action_processor.order_work(post, order, unit_ids, manner).await;
                 }
                 ActionRequest::TrainUnit {
                     player_id,
@@ -143,6 +144,12 @@ pub fn start_action_rpc_handler(
                     action_processor
                         .order_work(post, Order::Train(target_profession), vec![unit_id], manner)
                         .await;
+                }
+                ActionRequest::SetUpkeep { player_id, rule } => {
+                    action_processor.set_upkeep(player_id, rule).await;
+                }
+                ActionRequest::EquipItem { player_id, asked } => {
+                    action_processor.equip(player_id, asked).await;
                 }
                 ActionRequest::StopWork {
                     player_id,
@@ -187,7 +194,8 @@ pub fn start_action_rpc_handler(
                     tokio::spawn(async move { processor.show_forecast(player_id, asked).await });
                 }
                 ActionRequest::LoadInventory { player_id, unit_id } => {
-                    handle_load_inventory(player_id, unit_id, &bridge_sender, &db_tables).await;
+                    action_processor.show_stock(player_id, unit_id).await;
+                    action_processor.show_worn(player_id, Some(unit_id)).await;
                 }
                 ActionRequest::LoadOrganizationAtCell { player_id, cell } => {
                     handle_load_organization_at_cell(player_id, cell, &bridge_sender, &db_tables)
@@ -512,12 +520,11 @@ async fn handle_build_building(
         let costs = game_state.building_costs(bt_id);
 
         if !costs.is_empty() {
-            let inventory = match db_tables
-                .resources
-                .load_inventory_summary(lord_unit_id)
-                .await
-            {
-                Ok(inv) => inv,
+            let read = async {
+                stock(&mut *db_tables.pool.acquire().await?, Place::Person(lord_unit_id), 0.0).await
+            };
+            let stock = match read.await {
+                Ok(stock) => stock,
                 Err(e) => {
                     tracing::error!("Failed to load inventory: {}", e);
                     bridge_sender.send(BridgeEvent::SendActionError {
@@ -530,8 +537,8 @@ async fn handle_build_building(
 
             let mut missing = Vec::new();
             for cost in costs {
-                let have = inventory.get(&cost.item_id).copied().unwrap_or(0);
-                if have < cost.quantity {
+                let have = stock.get(&cost.item_id).copied().unwrap_or(0);
+                if have < i64::from(cost.quantity) {
                     let item_name = game_state.item_name(cost.item_id, 1);
                     missing.push(format!(
                         "{} (besoin: {}, possédé: {})",
@@ -748,68 +755,6 @@ async fn handle_build_road(
     }
 }
 
-// ─── LoadInventory ────────────────────────────────────────────────────
-
-async fn handle_load_inventory(
-    player_id: u64,
-    unit_id: u64,
-    bridge_sender: &BridgeSender,
-    db_tables: &DatabaseTables,
-) {
-    use shared::protocol::InventoryItemData;
-
-    match db_tables.resources.load_items_for_unit(unit_id).await {
-        Ok(full_items) => {
-            // Group by item_id for display
-            let mut grouped: std::collections::HashMap<
-                i32,
-                (String, shared::ItemTypeEnum, f32, f32, i32),
-            > = std::collections::HashMap::new();
-
-            for item in &full_items {
-                let entry = grouped.entry(item.definition.id).or_insert((
-                    item.definition.name.clone(),
-                    item.definition.item_type,
-                    item.definition.weight_kg,
-                    item.instance.quality,
-                    0,
-                ));
-                entry.4 += 1;
-            }
-
-            let items: Vec<InventoryItemData> = grouped
-                .into_iter()
-                .map(
-                    |(item_id, (name, item_type, weight, quality, qty))| InventoryItemData {
-                        instance_id: 0,
-                        item_id,
-                        name,
-                        item_type,
-                        quality,
-                        weight_kg: weight,
-                        quantity: qty,
-                        is_equipped: false,
-                        equipment_slot: None,
-                    },
-                )
-                .collect();
-
-            bridge_sender.send(BridgeEvent::SendInventoryData {
-                player_id,
-                unit_id,
-                items,
-            });
-        }
-        Err(e) => {
-            tracing::error!("Failed to load inventory for unit {}: {}", unit_id, e);
-            bridge_sender.send(BridgeEvent::SendActionError {
-                player_id,
-                reason: format!("Failed to load inventory: {}", e),
-            });
-        }
-    }
-}
-
 // ─── LoadOrganizationAtCell ──────────────────────────────────────────
 
 async fn handle_load_organization_at_cell(
@@ -840,6 +785,7 @@ async fn handle_load_organization_at_cell(
                         named_unit_count: 0,
                         population_capacity: 0,
                         emblem_url: org_data.emblem_url,
+                        upkeep: Default::default(),
                     };
                     bridge_sender.send(BridgeEvent::SendOrganizationAtCell {
                         player_id,
@@ -1041,17 +987,17 @@ async fn handle_load_player_data(
     }
 
     let organization = if let Some(ref lord_data) = lord {
-        match sqlx::query_as::<_, (i64, String, i16, Option<i64>, i32, Option<String>)>(
-            "SELECT o.id, o.name, o.organization_type_id, o.leader_unit_id, o.population, o.emblem_url FROM organizations.organizations o WHERE o.leader_unit_id = $1 LIMIT 1",
+        match sqlx::query_as::<_, (i64, String, i16, Option<i64>, i32, Option<String>, f32, f32)>(
+            "SELECT o.id, o.name, o.organization_type_id, o.leader_unit_id, o.population, o.emblem_url, o.repair_below, o.upkeep_below FROM organizations.organizations o WHERE o.leader_unit_id = $1 LIMIT 1",
         ).bind(lord_data.id as i64).fetch_optional(&db_tables.pool).await {
-            Ok(Some((id, name, type_id, leader_id, pop, emblem))) => {
+            Ok(Some((id, name, type_id, leader_id, pop, emblem, objects, buildings))) => {
                 let org_id = id;
                 let named_count: i64 = sqlx::query_scalar(
                     "SELECT COUNT(*) FROM units.units u INNER JOIN organizations.territory_cells tc ON u.current_cell_q = tc.cell_q AND u.current_cell_r = tc.cell_r WHERE tc.organization_id = $1 AND u.is_lord = false"
                 ).bind(org_id).fetch_one(&db_tables.pool).await.unwrap_or(0);
 
                 let building_rows = sqlx::query(
-                    "SELECT building_type_id FROM buildings.buildings_base b INNER JOIN organizations.territory_cells tc ON b.cell_q = tc.cell_q AND b.cell_r = tc.cell_r WHERE tc.organization_id = $1 AND b.is_built = true"
+                    "SELECT building_type_id FROM buildings.buildings_base b INNER JOIN organizations.territory_cells tc ON b.cell_q = tc.cell_q AND b.cell_r = tc.cell_r WHERE tc.organization_id = $1 AND b.is_built AND b.condition >= 1"
                 ).bind(org_id).fetch_all(&db_tables.pool).await.unwrap_or_default();
 
                 let pop_capacity: i32 = building_rows.iter()
@@ -1070,6 +1016,7 @@ async fn handle_load_player_data(
                     named_unit_count: named_count as i32,
                     population_capacity: pop_capacity,
                     emblem_url: emblem,
+                    upkeep: shared::UpkeepRule { objects, buildings },
                 })
             },
             _ => None,
@@ -1427,9 +1374,9 @@ async fn finish_hamlet(
             tiers: [place.map(|_| shared::Tier::new(camp_type, None)), None, None],
             worked: false,
             chunk,
-            quality: 1.0,
-            durability: 1.0,
-            damage: 0.0,
+            quality: shared::people::settings::ORDINARY_QUALITY as f32,
+            condition: 100.0,
+            lost: 0,
             created_at: now,
         },
     };
@@ -1824,7 +1771,7 @@ async fn calculate_housing_capacity_for_org(db_tables: &DatabaseTables, org_id: 
         r#"SELECT b.building_type_id FROM buildings.buildings_base b
            INNER JOIN organizations.territory_cells tc
                ON b.cell_q = tc.cell_q AND b.cell_r = tc.cell_r
-           WHERE tc.organization_id = $1 AND b.is_built = true"#,
+           WHERE tc.organization_id = $1 AND b.is_built AND b.condition >= 1"#,
     )
     .bind(org_id as i64)
     .fetch_all(&db_tables.pool)
@@ -1931,6 +1878,7 @@ async fn handle_destroy_building(
     }
 
     show_building(db_tables, bridge_sender, cell).await;
+    action_processor.show_worn(player_id, None).await;
 
     // 5. Recalculate capacity and clamp population
     let capacity = calculate_housing_capacity_for_org(db_tables, org_id).await;

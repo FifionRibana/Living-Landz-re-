@@ -211,10 +211,11 @@ impl GameState {
 
         // --- Item definitions ---
         let item_rows = sqlx::query(
-            r#"SELECT id, name, item_type_id, category_id, weight_kg::float8 AS weight_kg,
+            r#"SELECT id, slug, name, item_type_id, category_id, weight_kg::float8 AS weight_kg,
                       volume_liters::float8 AS volume_liters, base_price, is_perishable,
                       base_decay_rate_per_day::float8 AS base_decay_rate_per_day,
-                      is_equipable, equipment_slot_id, is_craftable, description, image_url
+                      is_equipable, equipment_slot_id, is_craftable, description, image_url,
+                      wear_class IS NOT NULL AS wears, keeps_as
                FROM resources.items WHERE archived = FALSE ORDER BY id"#,
         )
         .fetch_all(&self.pool)
@@ -226,6 +227,7 @@ impl GameState {
                 use crate::{EquipmentSlotEnum, ItemTypeEnum, ResourceCategoryEnum};
                 ItemDefinition {
                     id: row.get("id"),
+                    slug: row.get("slug"),
                     name: row.get("name"),
                     item_type: ItemTypeEnum::from_id(row.get("item_type_id"))
                         .unwrap_or(ItemTypeEnum::Unknown),
@@ -239,10 +241,12 @@ impl GameState {
                     base_decay_rate_per_day: row
                         .get::<Option<f64>, _>("base_decay_rate_per_day")
                         .unwrap_or(0.0) as f32,
+                    keeps_as: row.get("keeps_as"),
                     is_equipable: row.get("is_equipable"),
                     equipment_slot: row
                         .get::<Option<i16>, _>("equipment_slot_id")
                         .and_then(EquipmentSlotEnum::from_id),
+                    wears: row.get("wears"),
                     is_craftable: row.get("is_craftable"),
                     description: row.get("description"),
                     image_url: row.get("image_url"),
@@ -298,8 +302,7 @@ impl GameState {
             "SELECT building_type_id, item_id, quantity FROM buildings.construction_costs",
         )
         .fetch_all(&self.pool)
-        .await
-        .unwrap_or_default();
+        .await?;
 
         self.construction_costs.clear();
         for crow in &cost_rows {
@@ -323,8 +326,7 @@ impl GameState {
                FROM resources.harvest_yields"#,
         )
         .fetch_all(&self.pool)
-        .await
-        .unwrap_or_default();
+        .await?;
 
         self.harvest_yields = yield_rows
             .iter()
@@ -338,7 +340,7 @@ impl GameState {
                 required_profession_id: yr.get("required_profession_id"),
                 skill_id: yr.get("skill_id"),
                 required_tool_item_id: yr.get("required_tool_item_id"),
-                tool_bonus_quantity: yr.try_get("tool_bonus_quantity").unwrap_or(0),
+                tool_bonus_quantity: yr.get::<Option<i32>, _>("tool_bonus_quantity").unwrap_or(0),
                 duration_seconds: yr.get("duration_seconds"),
             })
             .collect();
@@ -348,8 +350,7 @@ impl GameState {
             "SELECT entity_type, entity_id, language_id, field, value FROM game.translations",
         )
         .fetch_all(&self.pool)
-        .await
-        .unwrap_or_default();
+        .await?;
 
         self.translations.clear();
         for trow in &translation_rows {
@@ -366,6 +367,14 @@ impl GameState {
     }
 
     // ============ ECONOMY HELPERS ============
+
+    pub fn item(&self, id: i32) -> Option<&ItemDefinition> {
+        self.item_definitions.iter().find(|item| item.id == id)
+    }
+
+    pub fn item_by_slug(&self, slug: &str) -> Option<&ItemDefinition> {
+        self.item_definitions.iter().find(|item| item.slug == slug)
+    }
 
     /// Translated name for an item
     pub fn item_name(&self, item_id: i32, lang_id: i16) -> String {

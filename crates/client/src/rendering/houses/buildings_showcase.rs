@@ -75,9 +75,9 @@ fn building(kind: BuildingTypeEnum, size: usize, percent: u64) -> BuildingData {
         tiers,
         worked: false,
         created_at: 0,
-        quality: 1.0,
-        durability: 1.0,
-        damage: 0.0,
+        quality: 50.0,
+        condition: 100.0,
+        lost: 0,
     };
     BuildingData { base_data }
 }

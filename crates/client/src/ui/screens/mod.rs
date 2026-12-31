@@ -7,6 +7,7 @@ use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy::state::state_scoped::DespawnOnExit;
 
+use shared::goods::Pace;
 use shared::grid::{GridCell, GridConfig};
 
 use self::pages::Subject;
@@ -19,6 +20,7 @@ use crate::grid::resources::SelectedHexes;
 use crate::state::resources::{GameDataCache, WorldCache};
 use crate::states::{AppState, GameView, Overlay};
 
+pub mod alerts;
 pub mod book;
 pub mod clock;
 pub mod domain;
@@ -28,6 +30,7 @@ pub mod families;
 pub mod frame;
 pub mod header;
 pub mod map;
+pub mod object;
 pub mod market;
 pub mod messages;
 pub mod orders;
@@ -96,6 +99,7 @@ impl Plugin for ScreensPlugin {
                         (settings::dye, settings::follow_weather, settings::follow_speed, settings::update).chain(),
                     ),
                     question::update,
+                    alerts::hear,
                     orders::ask_stock,
                     (outlook::receive, outlook::ask),
                 )
@@ -124,11 +128,16 @@ pub struct Nav {
     pub entry: Option<Subject>,
     /// Whose family is shown, when it is not the one chosen.
     kin: Option<u64>,
+    /// The alerts read, and how many things each was about.
+    heard: HashMap<alerts::Worry, usize>,
     /// What is looked for in the encyclopedia.
     pub search: String,
     /// Where the player was before each page they opened, to go back there.
     trail: Vec<Step>,
 }
+
+/// What may be asked of the materials: stars, and the quality that is shown so.
+pub const LEAST: [(u8, f64); 4] = [(0, 0.0), (2, 35.0), (3, 55.0), (4, 75.0)];
 
 /// A place left for the encyclopedia, or for another of its pages.
 #[derive(Clone, PartialEq)]
@@ -147,6 +156,15 @@ impl Nav {
 
     pub fn draws_streets(&self) -> bool {
         self.at(Group::Works) == works::STREETS
+    }
+
+    pub fn pace(&self) -> Pace {
+        self.tabs.get(&Group::Pace).map_or(Pace::Normal, |&i| Pace::ALL[i])
+    }
+
+    /// Quality asked of the materials.
+    pub fn least(&self) -> f64 {
+        LEAST[self.at(Group::Least)].1
     }
 
     /// Leave the move being asked or the page of the sheet. False when there is neither.
@@ -204,6 +222,12 @@ pub enum Group {
     Filter,
     Sort,
     Trade,
+    /// Where an object is about to be put on, from 1; 0 for nowhere.
+    Slot,
+    /// Of a work, in the order of `Pace::ALL`.
+    Pace,
+    /// Asked of the materials: see `LEAST`.
+    Least,
     /// A skill of the wheel, from 1; 0 for the one of their trade.
     Skill,
     Domain,
@@ -212,6 +236,8 @@ pub enum Group {
     Production,
     /// Reserves by person, or as a list.
     Stores,
+    /// The pile shown in the reserves, by its number; the first one for 0.
+    Pile,
     Market,
     Book,
     Messages,
@@ -254,6 +280,8 @@ pub enum Go {
     Cell(GridCell),
     Enter(GridCell),
     CloseCell,
+    /// A pile, in the reserves.
+    Pile(u64),
     /// A page of the encyclopedia, from anywhere.
     Read(Subject),
     Tab(Group, usize),
@@ -366,6 +394,7 @@ fn follow_clicks(
             Go::Kin(id) => nav.kin = Some(*id),
             Go::Person(id) => {
                 nav.kin = None;
+                nav.tabs.remove(&Group::Slot);
                 if keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]) {
                     chosen.toggle(*id);
                 } else if keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) {
@@ -397,6 +426,11 @@ fn follow_clicks(
                 nav.closed = false;
                 let center = grid.layout.hex_to_world_pos(cell.to_hex());
                 camera.translation = center.extend(camera.translation.z);
+            }
+            Go::Pile(id) => {
+                nav.tabs.insert(Group::Production, production::RESERVES);
+                nav.tabs.insert(Group::Pile, *id as usize);
+                open(&mut nav, GameView::Production);
             }
             Go::Enter(cell) => {
                 inside.enter_view(

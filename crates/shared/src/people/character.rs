@@ -191,7 +191,7 @@ impl Character {
     }
 
     /// Points of quality more.
-    pub(super) fn qualities(self) -> impl Iterator<Item = (Trait, f64)> {
+    pub(crate) fn qualities(self) -> impl Iterator<Item = (Trait, f64)> {
         self.own([(Trait::Meticulous, METICULOUS_QUALITY), (Trait::Obsession, OBSESSED_QUALITY)])
     }
 

@@ -273,18 +273,20 @@ fn looked_at(
     Some(RequestForecastMsg {
         chunk_id: chunk_of(grid, &cell),
         cell,
-        order: order.work()?,
+        order: order.work(nav)?,
         unit_ids: workers(facts, chosen.selected_ids(), &cell),
     })
 }
 
 impl Order {
     /// The order as the server knows it, when it is a work.
-    pub fn work(self) -> Option<WorkOrder> {
+    pub fn work(self, nav: &Nav) -> Option<WorkOrder> {
         Some(match self {
             Self::Craft(recipe) => WorkOrder::Craft {
                 recipe,
                 quantity: 1,
+                pace: nav.pace(),
+                least: nav.least(),
             },
             Self::Gather(resource) => WorkOrder::Harvest(resource),
             Self::Train(trade) => WorkOrder::Train(trade),

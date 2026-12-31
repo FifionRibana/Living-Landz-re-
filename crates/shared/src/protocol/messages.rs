@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::EquipmentSlotEnum;
+use crate::goods::Pace;
 use crate::grid::GridCell;
 use crate::protocol::{
     CharacterData, ColorData, GameDataPayload, InventoryItemData, PlayerData,
@@ -8,7 +10,7 @@ use crate::protocol::{
 use crate::{
     ActionStatusEnum, ActionTypeEnum, BuildingData, BuildingTypeEnum, Manner, OrganizationSummary, ProfessionEnum,
     ResourceSpecificTypeEnum, RoadChunkSdfData, SlotPosition, StreetData, TerritoryBorderChunkSdfData,
-    TerrainChunkId, UnitData,
+    TerrainChunkId, UnitData, UpkeepRule,
 };
 
 // ─── Client → Server Messages ───────────────────────────────────────
@@ -53,6 +55,9 @@ pub struct ActionCraftResourceMsg {
     pub cell: GridCell,
     pub recipe_id: String,
     pub quantity: u32,
+    pub pace: Pace,
+    /// Quality asked of the materials.
+    pub least: f64,
     pub unit_ids: Vec<u64>,
     pub manner: Manner,
 }
@@ -205,13 +210,17 @@ pub struct InventoryDataMsg {
     pub items: Vec<InventoryItemData>,
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-pub struct InventoryUpdateMsg {
-    pub unit_id: u64,
-    pub item_id: i32,
-    pub quantity_delta: i32,
-    pub new_total: i32,
+/// A building of the domain that needs care.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+pub struct WornBuilding {
+    pub cell: GridCell,
+    pub building_type_id: i16,
+    pub condition: f32,
 }
+
+/// All of them, the most worn first.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct WornBuildingsMsg(pub Vec<WornBuilding>);
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct UnitProfessionChangedMsg {
@@ -418,6 +427,18 @@ pub struct LiquidateOrganizationMsg;
 pub struct StopWorkMsg {
     pub action_id: u64,
 }
+
+/// The player gives an object to someone, or takes back what they have there.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+pub struct EquipItemMsg {
+    pub unit_id: u64,
+    pub slot: EquipmentSlotEnum,
+    pub instance_id: Option<u64>,
+}
+
+/// The player says when craftsmen repair by themselves, in the domain they lead.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+pub struct SetUpkeepMsg(pub UpkeepRule);
 
 /// Client plays with the time of actions. The server listens in dev mode only.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

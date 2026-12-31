@@ -15,7 +15,7 @@ use shared::protocol::{
         ActionErrorMsg, OrderQuestionMsg, UnitsGoneMsg, ActionExploreMsg, ActionHarvestResourceMsg, ActionMoveUnitMsg,
         ActionStatusMsg, ActionTrainUnitMsg, DebugErrorMsg, DebugOrganizationCreatedMsg,
         DebugOrganizationDeletedMsg, DebugUnitSpawnedMsg, ExplorationPatchMsg,
-        GameDataMsg, HamletFoundErrorMsg, HamletFoundedMsg, InventoryDataMsg, InventoryUpdateMsg,
+        GameDataMsg, HamletFoundErrorMsg, HamletFoundedMsg, InventoryDataMsg,
         LoginSuccessMsg, LordDataMsg,
         OrganizationAtCellMsg, PlayerOrganizationDataMsg, PopulationChangedMsg,
         RequestInventoryMsg,
@@ -28,7 +28,7 @@ use shared::protocol::{
         DebugCreateOrganizationMsg, DebugDeleteOrganizationMsg, DebugSpawnUnitMsg,
         LordCreatedMsg, LordCreateErrorMsg,
         DestroyBuildingMsg, BuildingDestroyedMsg,
-        DebugTimeMsg, StopWorkMsg, LiquidateOrganizationMsg, OrganizationLiquidatedMsg,
+        DebugTimeMsg, StopWorkMsg, EquipItemMsg, SetUpkeepMsg, WornBuildingsMsg, LiquidateOrganizationMsg, OrganizationLiquidatedMsg,
     },
 };
 
@@ -114,6 +114,8 @@ impl Plugin for NetworkGamePlugin {
                     receive_liquidate_organization_messages,
                     receive_debug_time_messages,
                     receive_stop_work_messages,
+                    receive_equip_item_messages,
+                    receive_set_upkeep_messages,
                 ),
             );
     }
@@ -488,21 +490,21 @@ pub fn poll_bridge_events(
 
             // ── Step 2: remaining server→client messages ──
 
+            BridgeEvent::SendWornBuildings { player_id, buildings } => {
+                let Some(srv) = srv else { continue; };
+                let target = NetworkTarget::Single(PeerId::Netcode(player_id));
+                let msg = WornBuildingsMsg(buildings);
+                if let Err(e) = msg_sender.send::<_, ReliableGameChannel>(&msg, srv, &target) {
+                    tracing::error!("Failed to send WornBuildingsMsg to player {}: {:?}", player_id, e);
+                }
+            }
+
             BridgeEvent::SendInventoryData { player_id, unit_id, items } => {
                 let Some(srv) = srv else { continue; };
                 let target = NetworkTarget::Single(PeerId::Netcode(player_id));
                 let msg = InventoryDataMsg { unit_id, items };
                 if let Err(e) = msg_sender.send::<_, ReliableGameChannel>(&msg, srv, &target) {
                     tracing::error!("Failed to send InventoryDataMsg to player {}: {:?}", player_id, e);
-                }
-            }
-
-            BridgeEvent::SendInventoryUpdate { player_id, unit_id, item_id, quantity_delta, new_total } => {
-                let Some(srv) = srv else { continue; };
-                let target = NetworkTarget::Single(PeerId::Netcode(player_id));
-                let msg = InventoryUpdateMsg { unit_id, item_id, quantity_delta, new_total };
-                if let Err(e) = msg_sender.send::<_, ReliableGameChannel>(&msg, srv, &target) {
-                    tracing::error!("Failed to send InventoryUpdateMsg to player {}: {:?}", player_id, e);
                 }
             }
 
@@ -1025,6 +1027,8 @@ fn receive_craft_resource_messages(
                 cell: msg.cell,
                 recipe_id: msg.recipe_id,
                 quantity: msg.quantity,
+                pace: msg.pace,
+                least: msg.least,
                 unit_ids: msg.unit_ids,
                 manner: msg.manner,
             });
@@ -1269,6 +1273,30 @@ fn receive_stop_work_messages(
                 player_id,
                 action_id: msg.action_id,
             });
+        }
+    }
+}
+
+fn receive_equip_item_messages(
+    mut receivers: Query<(&mut MessageReceiver<EquipItemMsg>, &RemoteId)>,
+    bridge: Res<NetworkBridge>,
+) {
+    for (mut receiver, remote_id) in receivers.iter_mut() {
+        let player_id = remote_id.0.to_bits();
+        for asked in receiver.receive() {
+            bridge.send_action(super::bridge::ActionRequest::EquipItem { player_id, asked });
+        }
+    }
+}
+
+fn receive_set_upkeep_messages(
+    mut receivers: Query<(&mut MessageReceiver<SetUpkeepMsg>, &RemoteId)>,
+    bridge: Res<NetworkBridge>,
+) {
+    for (mut receiver, remote_id) in receivers.iter_mut() {
+        let player_id = remote_id.0.to_bits();
+        for SetUpkeepMsg(rule) in receiver.receive() {
+            bridge.send_action(super::bridge::ActionRequest::SetUpkeep { player_id, rule });
         }
     }
 }

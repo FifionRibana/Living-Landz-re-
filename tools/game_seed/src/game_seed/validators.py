@@ -12,6 +12,9 @@ from game_seed.loader import SeedData
 
 logger = logging.getLogger(__name__)
 
+WEAR_CLASSES = {"tool", "clothing", "weapon", "shield", "armor", "furniture", "saddlery"}
+WEAR_MATERIALS = {"wood", "copper", "bronze", "iron", "steel", "leather", "linen", "wool"}
+KEEPING_GROUPS = {"grain", "legume", "viande", "poisson", "laitage"}
 STATS = {"vigor", "dexterity", "perception", "mind", "will", "presence"}
 
 
@@ -52,6 +55,15 @@ def validate_seed_data(data: SeedData) -> list[str]:
     _check_duplicates(
         errors, "skill_links", [(link.skill_a, link.skill_b) for link in data.skill_links]
     )
+    for item in data.items:
+        wear = (item.wear_class, item.wear_material)
+        known = item.wear_class in WEAR_CLASSES and item.wear_material in WEAR_MATERIALS
+        if wear != (None, None) and not known:
+            errors.append(f"Item '{item.slug}': wear={wear!r}")
+        if item.keeps_as is not None and item.keeps_as not in KEEPING_GROUPS:
+            errors.append(f"Item '{item.slug}': keeps_as={item.keeps_as!r}")
+        if item.is_perishable != (0 < item.base_decay_rate_per_day <= 1):
+            errors.append(f"Item '{item.slug}': decay={item.base_decay_rate_per_day!r}")
     for skill in data.skills:
         if not set(skill.stats) <= STATS or len(skill.stats) not in (2, 3):
             errors.append(f"Skill '{skill.slug}': stats={skill.stats!r}")
