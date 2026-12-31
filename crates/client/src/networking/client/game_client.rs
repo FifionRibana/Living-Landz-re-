@@ -33,7 +33,7 @@ use shared::protocol::messages::{
     DebugCreateOrganizationMsg, DebugDeleteOrganizationMsg, DebugErrorMsg,
     DebugOrganizationCreatedMsg, DebugOrganizationDeletedMsg, DebugSpawnUnitMsg,
     DebugUnitSpawnedMsg, DestroyBuildingMsg, ExplorationPatchMsg, FoundHamletMsg, GameDataMsg,
-    HamletFoundedMsg, InventoryDataMsg, DebugTimeMsg, StopWorkMsg, LiquidateOrganizationMsg,
+    HamletFoundedMsg, InventoryDataMsg, DebugTimeMsg, EquipItemMsg, StopWorkMsg, LiquidateOrganizationMsg,
     LoginSuccessMsg, LordCreateErrorMsg, LordCreatedMsg, LordDataMsg, MoveUnitToSlotMsg,
     OrganizationAtCellMsg, OrganizationLiquidatedMsg, PlayerOrganizationDataMsg,
     PopulationChangedMsg, RequestInventoryMsg, RequestOrganizationAtCellMsg,
@@ -78,6 +78,8 @@ pub struct SendActionCraftResource {
     pub cell: GridCell,
     pub recipe_id: String,
     pub quantity: u32,
+    pub pace: shared::goods::Pace,
+    pub least: f64,
     pub unit_ids: Vec<u64>,
     pub manner: shared::Manner,
 }
@@ -135,6 +137,9 @@ pub struct SendDebugTime(pub DebugTimeMsg);
 
 #[derive(Message, Clone)]
 pub struct SendStopWork(pub u64);
+
+#[derive(Message, Clone)]
+pub struct SendEquipItem(pub EquipItemMsg);
 
 #[derive(Message, Clone)]
 pub struct SendMoveUnitToSlot {
@@ -224,6 +229,7 @@ impl Plugin for GameClientPlugin {
             .add_message::<SendLiquidateOrganization>()
             .add_message::<SendDebugTime>()
             .add_message::<SendStopWork>()
+            .add_message::<SendEquipItem>()
             .add_message::<SendMoveUnitToSlot>()
             .add_message::<SendAssignUnitToSlot>()
             .add_message::<SendDebugCreateOrganization>()
@@ -255,7 +261,7 @@ impl Plugin for GameClientPlugin {
                     send_debug_delete_organization,
                     send_debug_spawn_unit,
                     send_destroy_building,
-                    (send_liquidate_organization, send_debug_time, send_stop_work),
+                    (send_liquidate_organization, send_debug_time, send_stop_work, send_equip_item),
                     receive_lord_created,
                     receive_lord_create_error,
                 ),
@@ -854,8 +860,8 @@ fn send_pending_craft_resource_actions(
                 cell: event.cell,
                 recipe_id: event.recipe_id.clone(),
                 quantity: event.quantity,
-                pace: Default::default(),
-                least: 0.0,
+                pace: event.pace,
+                least: event.least,
                 unit_ids: event.unit_ids.clone(),
                 manner: event.manner,
             });
@@ -1805,6 +1811,17 @@ fn send_stop_work(
     for event in events.read() {
         if let Some(mut sender) = senders.iter_mut().next() {
             sender.send::<ReliableGameChannel>(StopWorkMsg { action_id: event.0 });
+        }
+    }
+}
+
+fn send_equip_item(
+    mut events: MessageReader<SendEquipItem>,
+    mut senders: Query<&mut MessageSender<EquipItemMsg>>,
+) {
+    for event in events.read() {
+        if let Some(mut sender) = senders.iter_mut().next() {
+            sender.send::<ReliableGameChannel>(event.0);
         }
     }
 }

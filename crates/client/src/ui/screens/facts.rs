@@ -284,13 +284,14 @@ impl Facts<'_> {
         self.game.recipe_name(id, FRENCH)
     }
 
-    /// How many of an item the lord carries: that is where costs are taken from.
-    pub fn carried(&self, item: i32) -> i32 {
+    /// How many of an item the lord carries, of this quality at least: that is where costs are
+    /// taken from.
+    pub fn carried(&self, item: i32, least: f64) -> i32 {
         let lord = self.player.lord.as_ref().map_or(0, |lord| lord.id);
         self.stock.get_inventory(lord).map_or(0, |items| {
             items
                 .iter()
-                .filter(|i| i.item_id == item)
+                .filter(|i| i.item_id == item && f64::from(i.quality) >= least)
                 .map(|i| i.quantity)
                 .sum()
         })

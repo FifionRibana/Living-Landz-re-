@@ -7,6 +7,7 @@ use bevy::input_focus::InputFocus;
 use bevy::prelude::*;
 use bevy::state::state_scoped::DespawnOnExit;
 
+use shared::goods::Pace;
 use shared::grid::{GridCell, GridConfig};
 
 use self::pages::Subject;
@@ -130,6 +131,9 @@ pub struct Nav {
     trail: Vec<Step>,
 }
 
+/// What may be asked of the materials: stars, and the quality that is shown so.
+pub const LEAST: [(u8, f64); 4] = [(0, 0.0), (2, 35.0), (3, 55.0), (4, 75.0)];
+
 /// A place left for the encyclopedia, or for another of its pages.
 #[derive(Clone, PartialEq)]
 pub struct Step {
@@ -147,6 +151,15 @@ impl Nav {
 
     pub fn draws_streets(&self) -> bool {
         self.at(Group::Works) == works::STREETS
+    }
+
+    pub fn pace(&self) -> Pace {
+        self.tabs.get(&Group::Pace).map_or(Pace::Normal, |&i| Pace::ALL[i])
+    }
+
+    /// Quality asked of the materials.
+    pub fn least(&self) -> f64 {
+        LEAST[self.at(Group::Least)].1
     }
 
     /// Leave the move being asked or the page of the sheet. False when there is neither.
@@ -204,6 +217,12 @@ pub enum Group {
     Filter,
     Sort,
     Trade,
+    /// Where an object is about to be put on, from 1; 0 for nowhere.
+    Slot,
+    /// Of a work, in the order of `Pace::ALL`.
+    Pace,
+    /// Asked of the materials: see `LEAST`.
+    Least,
     /// A skill of the wheel, from 1; 0 for the one of their trade.
     Skill,
     Domain,
@@ -366,6 +385,7 @@ fn follow_clicks(
             Go::Kin(id) => nav.kin = Some(*id),
             Go::Person(id) => {
                 nav.kin = None;
+                nav.tabs.remove(&Group::Slot);
                 if keys.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]) {
                     chosen.toggle(*id);
                 } else if keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]) {

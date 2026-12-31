@@ -2,6 +2,7 @@
 
 use bevy::prelude::*;
 use serde_json::Value;
+use shared::goods::Pace;
 use shared::{BuildingTypeEnum, ProfessionEnum};
 use shared::people::{
     Catalogue, Cause, Explained, Good, Link, Need, NeedRule, Skill, Stat, Stats, Trade, Trait,
@@ -19,8 +20,8 @@ use super::screens::families::{Tree, grow};
 use super::screens::orders::Order;
 use super::screens::outlook::{State, Told, pieces};
 use super::screens::pages::Subject;
-use super::screens::people::{LessonView, NeedLine, TradeLine, Wheel, trades};
-use super::screens::sheet::{Cost, Hand, HandOutcome, Offer, Page, Plan};
+use super::screens::people::{LessonView, NeedLine, Object, TradeLine, Wheel, trades};
+use super::screens::sheet::{All, Cost, Hand, HandOutcome, Offer, Page, Plan};
 use crate::state::resources::GameDataCache;
 
 const DATA: &str = include_str!("../../../../tools/game_seed/data/people.json");
@@ -509,6 +510,18 @@ pub fn cost(name: &str, need: i32, have: i32) -> Cost {
     }
 }
 
+/// An object with its stars, its hexagons and its history.
+pub fn object(name: &str, quality: f32, condition: f32) -> Object {
+    Object {
+        name: name.into(),
+        quality,
+        condition,
+        maker: "par Aude Meunier".into(),
+        made_of: "Lingot de fer 62 · Bois 50".into(),
+        ..default()
+    }
+}
+
 /// Four people before an order: two chosen, one below the level, one worn out.
 pub fn plan(people: &[Person]) -> (Page, Offer, Plan) {
     let told = |value, why: &str| Told {
@@ -548,7 +561,15 @@ pub fn plan(people: &[Person]) -> (Page, Offer, Plan) {
         about: Subject::Item(1),
         icon: "production",
         hands: hands.collect(),
-        together: Some(("1 h".into(), Some(64), 0)),
+        together: Some(All {
+            time: "1 h".into(),
+            quality: Some((
+                "3 à 3,5 étoiles".into(),
+                "Par rapport à un ouvrage ordinaire (50) :\n+13  Niveau · +4  Matières · −3  Outil".into(),
+            )),
+            refusal: 0,
+        }),
+        asks: Some((Pace::Normal, 2)),
     };
     (Page::Work(order), offer, plan)
 }

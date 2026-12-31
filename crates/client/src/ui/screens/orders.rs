@@ -4,7 +4,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use shared::constants::CHUNK_SIZE;
 use shared::grid::{GridCell, GridConfig};
-use shared::protocol::messages::DebugTimeMsg;
+use shared::protocol::messages::{DebugTimeMsg, EquipItemMsg};
 use shared::{BuildingTypeEnum, Manner, ProfessionEnum, ResourceSpecificTypeEnum, TerrainChunkId};
 
 use super::question::{Question, Work};
@@ -42,6 +42,8 @@ pub enum Order {
     /// The answer about the last work ordered, which its people were too tired for.
     Answer(Manner),
     GiveUp,
+    /// Give an object to someone, or take it back.
+    Equip(EquipItemMsg),
 }
 
 #[derive(SystemParam)]
@@ -58,6 +60,7 @@ pub(super) struct Orders<'w> {
     ends: MessageWriter<'w, SendLiquidateOrganization>,
     debug: MessageWriter<'w, SendDebugTime>,
     stops: MessageWriter<'w, SendStopWork>,
+    equips: MessageWriter<'w, SendEquipItem>,
     question: ResMut<'w, Question>,
 }
 
@@ -115,6 +118,11 @@ pub(super) fn send(
                 }
                 continue;
             }
+            Order::Equip(asked) => {
+                orders.equips.write(SendEquipItem(asked));
+                nav.tabs.remove(&Group::Slot);
+                continue;
+            }
             Order::GiveUp => {
                 orders.question.asked = None;
                 continue;
@@ -163,6 +171,8 @@ pub(super) fn send(
                     cell,
                     recipe_id: recipe.to_string(),
                     quantity: 1,
+                    pace: nav.pace(),
+                    least: nav.least(),
                     unit_ids: workers(&facts, &chosen, &cell),
                     manner: Manner::Ask,
                 }));
@@ -189,6 +199,7 @@ pub(super) fn send(
             | Order::Stop(_)
             | Order::Finish(_)
             | Order::Answer(_)
+            | Order::Equip(_)
             | Order::GiveUp => {}
         }
         nav.page = Page::Overview;

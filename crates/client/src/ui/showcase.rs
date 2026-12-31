@@ -670,11 +670,19 @@ fn people(p: &mut ChildSpawnerCommands, kit: &mut Kit, tab: usize, detail: usize
         people: everyone,
         chosen,
         worn: vec![
-            (MainHand, Some(("Marteau de forge".into(), 70.0))),
-            (OffHand, Some(("Pinces".into(), 80.0))),
+            (MainHand, Some(sample::object("Marteau", 3.5, 4.0))),
+            (OffHand, None),
             (Head, None),
-            (Chest, Some(("Tablier de cuir".into(), 70.0))),
+            (Chest, Some(sample::object("Tunique de cuir", 2.5, 1.5))),
             (Feet, None),
+        ],
+        open_slot: Some(0),
+        choices: vec![
+            sample::object("Marteau", 4.5, 5.0),
+            people::Object {
+                with: Some("Remi".into()),
+                ..sample::object("Outils", 2.0, 0.5)
+            },
         ],
         carried: vec![("Bois".into(), 12), ("Pain".into(), 3)],
         weight: 61.5,

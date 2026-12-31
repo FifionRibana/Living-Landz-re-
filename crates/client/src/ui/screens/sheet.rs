@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use hexx::HexLayout;
-use shared::goods::stars;
+use shared::goods::{Pace, stars};
 use shared::grid::{GridCell, GridConfig};
 use shared::kit::{BUILDINGS, Manner};
 use shared::land::{NoRoom, choose};
@@ -20,7 +20,8 @@ use super::orders::{Order, workers};
 use super::outlook::{Told, told, value};
 use super::pages::Subject;
 use super::person::link;
-use super::{Drawn, Go, Kit, Nav, Region, clock, show};
+use super::production::words;
+use super::{Drawn, Go, Group, Kit, LEAST, Nav, Region, clock, show};
 use crate::camera::MainCamera;
 use crate::grid::resources::SelectedHexes;
 use crate::networking::client::game_client::world_name;
@@ -175,8 +176,19 @@ pub struct Plan {
     pub about: Subject,
     pub icon: &'static str,
     pub hands: Vec<Hand>,
-    /// Time, quality and chance of a refusal in percent, for those chosen.
-    pub together: Option<(String, Option<i32>, i32)>,
+    pub together: Option<All>,
+    /// What the player asks of a craft: its pace, and its materials as in `LEAST`.
+    pub asks: Option<(Pace, usize)>,
+}
+
+/// What those chosen would do together.
+#[derive(PartialEq, Clone)]
+pub struct All {
+    pub time: String,
+    /// The stars to expect, and why.
+    pub quality: Option<(String, String)>,
+    /// Chance in percent.
+    pub refusal: i32,
 }
 
 #[derive(PartialEq, Clone)]
@@ -301,8 +313,8 @@ pub(super) fn update(
             size: building.and_then(|b| Some([b.size(), b.base_data.place?.largest.max(1)])),
             grows: building.and_then(|b| Some((kind?, b.next_size()?))),
             site: standing.and_then(|b| b.site()).map(|site| (site.progress(now()) * 100.0) as u32),
-            offers: offers(&facts, nav.page, kind, |kind| rooms.get(&facts, &grid.layout, cell, kind)),
-            plan: plan(&facts, nav.page, cell, &chosen),
+            offers: offers(&facts, &nav, kind, |kind| rooms.get(&facts, &grid.layout, cell, kind)),
+            plan: plan(&facts, &nav, cell, &chosen),
         }
     });
     show(&mut commands, &mut kit, &drawn, sheet);
@@ -325,8 +337,8 @@ pub fn subject(page: Page, facts: &Facts) -> Option<Subject> {
     })
 }
 
-fn plan(facts: &Facts, page: Page, cell: GridCell, chosen: &UnitSelectionState) -> Option<Plan> {
-    let Page::Work(order) = page else {
+fn plan(facts: &Facts, nav: &Nav, cell: GridCell, chosen: &UnitSelectionState) -> Option<Plan> {
+    let Page::Work(order) = nav.page else {
         return None;
     };
     let (name, about, icon, needed) = match order {
@@ -352,7 +364,7 @@ fn plan(facts: &Facts, page: Page, cell: GridCell, chosen: &UnitSelectionState) 
     };
     let working = workers(facts, chosen.selected_ids(), &cell);
     let forecast = facts.outlook.forecast.as_ref();
-    let forecast = forecast.filter(|f| f.asked.cell == cell && Some(f.asked.order) == order.work());
+    let forecast = forecast.filter(|f| f.asked.cell == cell && Some(f.asked.order) == order.work(nav));
     let time = |seconds: u64| clock::duration(seconds.min(i32::MAX as u64) as i32);
     let percent = |chance: f64| (chance * 100.0).round() as i32;
     let read = |one: &Outcome| HandOutcome {
@@ -390,13 +402,29 @@ fn plan(facts: &Facts, page: Page, cell: GridCell, chosen: &UnitSelectionState) 
         together: forecast
             .filter(|f| f.asked.unit_ids == working)
             .and_then(|f| f.together.as_ref())
-            .map(|all| {
-                (
-                    time(all.seconds),
-                    all.quality.as_ref().map(|q| q.value.round() as i32),
-                    percent(all.refusal),
-                )
+            .map(|all| All {
+                time: time(all.seconds),
+                quality: all.range.zip(all.quality.as_ref()).map(|(range, quality)| {
+                    let why = told(Key::QualityComesFrom, quality, "", &facts.game).why;
+                    // The causes side by side: there is not much height left.
+                    let why = why.split_once('\n').map_or(why.clone(), |(title, causes)| {
+                        format!("{title}\n{}", causes.replace('\n', " · "))
+                    });
+                    (expected(range), why)
+                }),
+                refusal: percent(all.refusal),
             }),
+        asks: matches!(order, Order::Craft(_)).then(|| (nav.pace(), nav.at(Group::Least))),
+    })
+}
+
+/// "2,5 à 3 étoiles"
+fn expected((least, most): (f64, f64)) -> String {
+    let [least, most] = [least, most].map(|quality| text::decimal(stars(quality as f32).into()));
+    Key::ExpectedStars.with(if least == most {
+        least
+    } else {
+        Key::From_To.with(least).replacen("{}", &most, 1)
     })
 }
 
@@ -464,28 +492,31 @@ pub fn build_offer(facts: &Facts, kind: BuildingTypeEnum) -> Offer {
             .game
             .building_costs(kind.to_id() as i32)
             .iter()
-            .map(|c| cost(facts, c.item_id, c.quantity))
+            .map(|c| cost(facts, c.item_id, c.quantity, 0.0))
             .collect(),
         room: None,
     }
 }
 
-fn cost(facts: &Facts, item: i32, need: i32) -> Cost {
+fn cost(facts: &Facts, item: i32, need: i32, least: f64) -> Cost {
     Cost {
         item,
         name: facts.item(item),
         need,
-        have: facts.carried(item),
+        have: facts.carried(item, least),
     }
 }
 
 fn offers(
     facts: &Facts,
-    page: Page,
+    nav: &Nav,
     kind: Option<BuildingTypeEnum>,
     mut room: impl FnMut(BuildingTypeEnum) -> Option<Room>,
 ) -> Vec<Offer> {
     let mut offer = |kind| Offer { room: room(kind), ..build_offer(facts, kind) };
+    let page = nav.page;
+    // The list shows what there is; the order, what it may take.
+    let least = if matches!(page, Page::Work(_)) { nav.least() } else { 0.0 };
     match (page, kind) {
         (Page::Buildings(family), _) => {
             let kinds = facts.game.buildable(FAMILIES[family].2);
@@ -511,7 +542,7 @@ fn offers(
                 costs: recipe
                     .ingredients
                     .iter()
-                    .map(|i| cost(facts, i.item_id, i.quantity))
+                    .map(|i| cost(facts, i.item_id, i.quantity, least))
                     .collect(),
                 room: None,
             })
@@ -831,6 +862,25 @@ impl CellSheet {
         if let Some(offer) = self.offers.first() {
             costs(p, theme, &offer.costs);
         }
+        if let Some((pace, least)) = plan.asks {
+            p.spawn(row(6.0)).with_children(|p| {
+                let all = Pace::ALL.map(text::pace);
+                words(p, theme, Group::Pace, &all, pace as usize);
+            });
+            p.spawn(row(6.0)).with_children(|p| {
+                p.spawn(theme.text(Key::LeastAsked, theme::MUTED));
+                for (i, (stars, _)) in LEAST.into_iter().enumerate() {
+                    let look = if i == least { ButtonLook::Active } else { ButtonLook::Quiet };
+                    let go = Go::Tab(Group::Least, i);
+                    if stars == 0 {
+                        button(p, theme, look, None, Key::AnyQuality.fr(), 0.0).insert(go);
+                    } else {
+                        button(p, theme, look, Some("etoile"), &stars.to_string(), 0.0)
+                            .insert((go, Tooltip(Key::LeastStars.with(stars))));
+                    }
+                }
+            });
+        }
         rule(p);
         p.spawn(theme.text(Key::WhoDoesIt, theme::MUTED));
         let crew: Vec<u64> = plan
@@ -883,17 +933,20 @@ impl CellSheet {
             }
         });
         let time = match &plan.together {
-            Some((time, quality, refusal)) => {
+            Some(all) => {
                 p.spawn(row(14.0)).with_children(|p| {
-                    p.spawn(theme.text(Key::Together.with(time), theme::TEXT));
-                    if let Some(quality) = quality {
-                        numbered(p, theme, "etoile", quality.to_string(), Key::Quality.into());
+                    p.spawn(theme.text(Key::Together.with(&all.time), theme::TEXT));
+                    if let Some((stars, _)) = &all.quality {
+                        numbered(p, theme, "etoile", stars.clone(), Key::Quality.into());
                     }
-                    if *refusal > 0 {
-                        refuses(p, theme, *refusal);
+                    if all.refusal > 0 {
+                        refuses(p, theme, all.refusal);
                     }
                 });
-                Some(time)
+                if let Some((_, why)) = &all.quality {
+                    p.spawn(theme.text(why.clone(), theme::MUTED));
+                }
+                Some(&all.time)
             }
             None => None,
         };

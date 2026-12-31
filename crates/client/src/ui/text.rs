@@ -1,5 +1,6 @@
 //! Every displayed text. A translation is one more function like `fr`.
 
+use shared::goods::Pace;
 use shared::people::{Effect, Link, Need, Stat, StressLevel, Why};
 use shared::{
     BiomeTypeEnum, BuildingCategoryEnum, BuildingTypeEnum, EquipmentSlotEnum, ItemTypeEnum,
@@ -209,6 +210,12 @@ texts! {
     LivesAt => "Loge",
     Mood_ => "Humeur",
     Carries => "Porte",
+    Masterwork => "Chef-d'œuvre",
+    PutOn => "Choisir un objet",
+    TakeOff => "Retirer",
+    NothingToWear => "Rien à mettre ici.",
+    MadeBy => "par {}",
+    WithSomeone => "avec {}",
     Vigour => "Vigueur",
     Skill => "Adresse",
     Perception => "Perception",
@@ -304,6 +311,14 @@ texts! {
     // Before an order
     WhoDoesIt => "Qui s'en charge",
     Together => "Ensemble : {}",
+    Rushed => "Vite fait",
+    NormalPace => "Normal",
+    Careful => "Soigné",
+    LeastAsked => "Matières",
+    AnyQuality => "Toutes",
+    LeastStars => "Seulement des matières de {} étoiles au moins",
+    ExpectedStars => "{} étoiles",
+    From_To => "{} à {}",
     LaunchFor => "Lancer, {}",
     TooLow => "niveau {}, il faut {}",
     MayRefuse => "Peut refuser si on ne le laisse pas souffler : {} %",
@@ -652,6 +667,14 @@ impl Key {
 impl From<Key> for String {
     fn from(key: Key) -> Self {
         key.fr().to_owned()
+    }
+}
+
+pub fn pace(pace: Pace) -> Key {
+    match pace {
+        Pace::Rushed => Key::Rushed,
+        Pace::Normal => Key::NormalPace,
+        Pace::Careful => Key::Careful,
     }
 }
 
