@@ -211,8 +211,9 @@ impl GameState {
 
         // --- Item definitions ---
         let item_rows = sqlx::query(
-            r#"SELECT id, name, item_type_id, category_id, weight_kg, volume_liters,
-                      base_price, is_perishable, base_decay_rate_per_day,
+            r#"SELECT id, name, item_type_id, category_id, weight_kg::float8 AS weight_kg,
+                      volume_liters::float8 AS volume_liters, base_price, is_perishable,
+                      base_decay_rate_per_day::float8 AS base_decay_rate_per_day,
                       is_equipable, equipment_slot_id, is_craftable, description, image_url
                FROM resources.items WHERE archived = FALSE ORDER BY id"#,
         )
@@ -231,12 +232,12 @@ impl GameState {
                     category: row
                         .get::<Option<i16>, _>("category_id")
                         .and_then(ResourceCategoryEnum::from_id),
-                    weight_kg: row.try_get::<f64, _>("weight_kg").unwrap_or(0.0) as f32,
-                    volume_liters: row.try_get::<f64, _>("volume_liters").unwrap_or(0.0) as f32,
+                    weight_kg: row.get::<Option<f64>, _>("weight_kg").unwrap_or(0.0) as f32,
+                    volume_liters: row.get::<Option<f64>, _>("volume_liters").unwrap_or(0.0) as f32,
                     base_price: row.get("base_price"),
                     is_perishable: row.get("is_perishable"),
                     base_decay_rate_per_day: row
-                        .try_get::<f64, _>("base_decay_rate_per_day")
+                        .get::<Option<f64>, _>("base_decay_rate_per_day")
                         .unwrap_or(0.0) as f32,
                     is_equipable: row.get("is_equipable"),
                     equipment_slot: row
@@ -316,7 +317,8 @@ impl GameState {
         // --- Harvest yields ---
         let yield_rows = sqlx::query(
             r#"SELECT id, resource_specific_type_id, result_item_id, base_quantity,
-                      quality_min, quality_max, required_profession_id, skill_id,
+                      quality_min::float8 AS quality_min,
+                      quality_max::float8 AS quality_max, required_profession_id, skill_id,
                       required_tool_item_id, tool_bonus_quantity, duration_seconds
                FROM resources.harvest_yields"#,
         )
@@ -331,8 +333,8 @@ impl GameState {
                 resource_specific_type_id: yr.get("resource_specific_type_id"),
                 result_item_id: yr.get("result_item_id"),
                 base_quantity: yr.get("base_quantity"),
-                quality_min: yr.try_get::<f64, _>("quality_min").unwrap_or(0.5) as f32,
-                quality_max: yr.try_get::<f64, _>("quality_max").unwrap_or(1.0) as f32,
+                quality_min: yr.get::<f64, _>("quality_min") as f32,
+                quality_max: yr.get::<f64, _>("quality_max") as f32,
                 required_profession_id: yr.get("required_profession_id"),
                 skill_id: yr.get("skill_id"),
                 required_tool_item_id: yr.get("required_tool_item_id"),
