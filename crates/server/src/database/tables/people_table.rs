@@ -75,11 +75,6 @@ const LATE: i64 = 5;
 /// time someone begins or leaves a work, and before reading how they are.
 pub async fn feel(db: &mut PgConnection, ids: &[u64], speed: u64) -> Result<(), sqlx::Error> {
     let ids: Vec<i64> = ids.iter().map(|&id| id as i64).collect();
-    let works = [
-        ActionTypeEnum::CraftResource,
-        ActionTypeEnum::HarvestResource,
-        ActionTypeEnum::TrainUnit,
-    ];
     // Someone whose round ended while the server was stopped worked until its end only.
     let query = format!(
         "SELECT u.id, s.vigor, s.dexterity, s.perception, s.mind, s.will, s.presence,
@@ -100,7 +95,7 @@ pub async fn feel(db: &mut PgConnection, ids: &[u64], speed: u64) -> Result<(), 
     );
     let rows = sqlx::query(&query)
     .bind(&ids)
-    .bind(works.map(ActionTypeEnum::to_id).to_vec())
+    .bind(ActionTypeEnum::WORKS.map(ActionTypeEnum::to_id).to_vec())
     .bind(LATE)
     .fetch_all(&mut *db)
     .await?;

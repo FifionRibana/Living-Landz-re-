@@ -2,26 +2,58 @@ use std::collections::HashMap;
 
 use bevy::prelude::*;
 
+use shared::goods::{ruin, weather};
 use shared::kit::{Roof, Wall};
 use shared::land::Place;
+use shared::people::settings::CATCH_UP_DAYS;
 use shared::{
-    BuildingBaseData, BuildingCategoryEnum, BuildingData, BuildingTypeEnum, TerrainChunkId, Tier,
+    ActionTypeEnum, BuildingBaseData, BuildingCategoryEnum, BuildingData, BuildingTypeEnum, TerrainChunkId, Tier,
     grid::GridCell,
 };
 use sqlx::postgres::PgRow;
-use sqlx::{PgConnection, PgPool, Row};
+use sqlx::{FromRow, PgConnection, PgPool, Row};
 
 use crate::world::placement::is_near;
 
 /// A building and its place, before its sizes.
-/// `worked`: a craft, a harvest or a training is under way there, see `ActionTypeEnum::is_work`.
+/// `worked`: a work is under way there, see `ActionTypeEnum::WORKS`.
 const SELECT: &str = "SELECT b.id, b.building_type_id, b.category_id, b.cell_q, b.cell_r, b.chunk_x, b.chunk_y,
-    b.quality, b.durability, b.damage, b.created_at, c.x, c.y, c.angle, c.side, c.largest,
+    b.quality, b.condition, b.created_at,
+    (extract(epoch FROM now() - b.closed_at) / 86400)::float8 AS days_closed, c.x, c.y, c.angle, c.side, c.largest,
     EXISTS (SELECT 1 FROM actions.scheduled_actions a
-        WHERE a.status_id IN (1, 2) AND a.action_type_id IN (5, 6, 7)
+        WHERE a.status_id IN (1, 2) AND a.action_type_id IN (5, 6, 7, 9)
         AND a.chunk_x = b.chunk_x AND a.chunk_y = b.chunk_y
         AND a.cell_q = b.cell_q AND a.cell_r = b.cell_r) AS worked
     FROM buildings.buildings_base b LEFT JOIN buildings.building_cells c ON c.building_id = b.id";
+
+/// How a building is used, which tells how fast it wears out.
+#[derive(Debug, FromRow)]
+pub struct Life {
+    pub id: i64,
+    /// Since its condition was last counted.
+    days: f64,
+    pub domain: Option<i64>,
+    /// Of the domain.
+    pub population: i32,
+    /// People with a name are there now.
+    pub someone: bool,
+    /// Since it was built, enlarged, or last worked in.
+    pub days_idle: f64,
+}
+
+/// What a building goes through.
+pub struct Outside {
+    pub lived_in: bool,
+    pub winter: bool,
+}
+
+/// A building that everyone must see again.
+pub struct Changed {
+    pub cell: GridCell,
+    pub domain: Option<i64>,
+    /// Just now.
+    pub closed: bool,
+}
 
 #[derive(Resource, Clone)]
 pub struct BuildingsTable {
@@ -54,8 +86,8 @@ impl BuildingsTable {
         sqlx::query(
             r#"
             INSERT INTO buildings.buildings_base
-                (id, building_type_id, category_id, chunk_x, chunk_y, cell_q, cell_r, created_at, quality, durability, damage, is_built)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                (id, building_type_id, category_id, chunk_x, chunk_y, cell_q, cell_r, created_at, quality, condition, is_built)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
             "#,
         )
         .bind(base.id as i64)
@@ -67,8 +99,7 @@ impl BuildingsTable {
         .bind(base.cell.r)
         .bind(base.created_at as i64)
         .bind(f64::from(base.quality))
-        .bind(f64::from(base.durability))
-        .bind(f64::from(base.damage))
+        .bind(base.condition)
         .bind(built)
         .execute(&mut *db)
         .await
@@ -144,7 +175,7 @@ impl BuildingsTable {
     pub async fn finish_site(&self, action_id: u64) -> Result<(), String> {
         for query in [
             "UPDATE buildings.building_tiers SET action_id = NULL WHERE action_id = $1",
-            "UPDATE buildings.buildings_base SET is_built = true WHERE id = $1",
+            "UPDATE buildings.buildings_base SET is_built = true, computed_at = now() WHERE id = $1",
         ] {
             let done = sqlx::query(query).bind(action_id as i64).execute(&self.pool).await;
             done.map_err(|e| format!("Failed to finish site: {e}"))?;
@@ -236,6 +267,129 @@ impl BuildingsTable {
         Ok(building.pop())
     }
 
+    /// The buildings of a domain under a condition, the worst first. Not those being repaired.
+    pub async fn worn(&self, domain: i64, below: f64) -> Result<Vec<BuildingData>, sqlx::Error> {
+        let rows = sqlx::query(&format!(
+            "{SELECT} JOIN organizations.territory_cells t
+                 ON t.cell_q = b.cell_q AND t.cell_r = b.cell_r
+             WHERE t.organization_id = $1 AND b.is_built AND b.condition < $2 AND NOT EXISTS (
+                 SELECT FROM actions.repair_actions r
+                 JOIN actions.scheduled_actions a ON a.id = r.action_id
+                 WHERE r.building_id = b.id AND a.status_id IN (1, 2))
+             ORDER BY b.condition, b.id"
+        ))
+        .bind(domain)
+        .bind(below as f32)
+        .fetch_all(&self.pool)
+        .await?;
+        let mut buildings: Vec<_> = rows.iter().filter_map(Self::read).collect();
+        self.read_tiers(&mut buildings).await?;
+        Ok(buildings)
+    }
+
+    pub async fn worn_one(
+        &self,
+        db: &mut PgConnection,
+        id: u64,
+    ) -> Result<Option<BuildingData>, sqlx::Error> {
+        let row = sqlx::query(&format!("{SELECT} WHERE b.id = $1 AND b.is_built FOR UPDATE OF b"))
+            .bind(id as i64)
+            .fetch_optional(&mut *db)
+            .await?;
+        let mut building: Vec<_> = row.iter().filter_map(Self::read).collect();
+        Self::read_tiers_with(db, &mut building).await?;
+        Ok(building.pop())
+    }
+
+    /// As new again, and open.
+    pub async fn restore(db: &mut PgConnection, id: u64) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            "UPDATE buildings.buildings_base
+             SET condition = 100, computed_at = now(), closed_at = NULL WHERE id = $1",
+        )
+        .bind(id as i64)
+        .execute(db)
+        .await?;
+        Ok(())
+    }
+
+    /// Wear out all the buildings by the time gone by, when there is an hour of it or more.
+    /// `speed` is that of the development mode. Gives those that look different.
+    pub async fn wear_out(
+        &self,
+        speed: f64,
+        outside: impl Fn(&[(&BuildingData, &Life)]) -> Vec<Outside>,
+    ) -> Result<Vec<Changed>, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        let late: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM buildings.buildings_base
+                 WHERE is_built AND computed_at <= now() - interval '1 hour' / $1)",
+        )
+        .bind(speed)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !late {
+            return Ok(vec![]);
+        }
+        // Locked first: a repair that ends meanwhile waits for its turn.
+        let lives: Vec<Life> = sqlx::query_as(
+            "SELECT b.id, (extract(epoch FROM now() - b.computed_at) / 86400)::float8 AS days,
+                    t.organization_id AS domain, coalesce(o.population, 0) AS population,
+                    EXISTS (SELECT FROM units.units u
+                            WHERE u.current_cell_q = b.cell_q AND u.current_cell_r = b.cell_r) AS someone,
+                    ((extract(epoch FROM now())::bigint - greatest(b.created_at,
+                        (SELECT max(ends_at) FROM buildings.building_tiers WHERE building_id = b.id),
+                        (SELECT max(completion_time) FROM actions.scheduled_actions a
+                         WHERE a.status_id IN (1, 2, 3) AND a.action_type_id = ANY($1)
+                           AND a.chunk_x = b.chunk_x AND a.chunk_y = b.chunk_y
+                           AND a.cell_q = b.cell_q AND a.cell_r = b.cell_r))) / 86400.0)::float8 AS days_idle
+             FROM buildings.buildings_base b
+             LEFT JOIN organizations.territory_cells t ON t.cell_q = b.cell_q AND t.cell_r = b.cell_r
+             LEFT JOIN organizations.organizations o ON o.id = t.organization_id
+             WHERE b.is_built ORDER BY b.id FOR UPDATE OF b",
+        )
+        .bind(ActionTypeEnum::WORKS.map(ActionTypeEnum::to_id).to_vec())
+        .fetch_all(&mut *tx)
+        .await?;
+        let rows = sqlx::query(&format!("{SELECT} WHERE b.is_built")).fetch_all(&mut *tx).await?;
+        let mut buildings: Vec<_> = rows.iter().filter_map(Self::read).collect();
+        Self::read_tiers_with(&mut tx, &mut buildings).await?;
+        let buildings: HashMap<i64, BuildingData> =
+            buildings.into_iter().map(|b| (b.base_data.id as i64, b)).collect();
+
+        let (mut ids, mut left, mut changed) = (vec![], vec![], vec![]);
+        let all: Vec<_> =
+            lives.iter().filter_map(|life| Some((buildings.get(&life.id)?, life))).collect();
+        for (&(building, life), Outside { lived_in, winter }) in all.iter().zip(outside(&all)) {
+            let base = &building.base_data;
+            let days = (life.days * speed).min(CATCH_UP_DAYS);
+            let before = f64::from(base.condition);
+            let now = weather(before, building.materials(), days, lived_in, winter, 0);
+            ids.push(life.id);
+            left.push(now as f32);
+            // A ruin falls a little more at each pass.
+            if now.round() != before.round() || now < 1.0 {
+                let closed = before >= 1.0 && now < 1.0;
+                changed.push(Changed { cell: base.cell, domain: life.domain, closed });
+            }
+        }
+        // The factor of the development mode makes the ruins older too.
+        sqlx::query(
+            "UPDATE buildings.buildings_base b
+             SET condition = t.condition, computed_at = now(),
+                 closed_at = CASE WHEN t.condition < 1 THEN coalesce(
+                     b.closed_at - (now() - b.computed_at) * ($3::float8 - 1), now()) END
+             FROM unnest($1::bigint[], $2::real[]) AS t(id, condition) WHERE b.id = t.id",
+        )
+        .bind(&ids)
+        .bind(&left)
+        .bind(speed)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(changed)
+    }
+
     fn read(r: &PgRow) -> Option<BuildingData> {
         let id = r.get::<i64, &str>("id");
         let category_id: i16 = r.get("category_id");
@@ -254,18 +408,25 @@ impl BuildingsTable {
             worked: r.get("worked"),
             chunk: TerrainChunkId { x: r.get("chunk_x"), y: r.get("chunk_y") },
             quality: r.get::<f64, &str>("quality") as f32,
-            durability: r.get::<f64, &str>("durability") as f32,
-            damage: r.get::<f64, &str>("damage") as f32,
+            condition: r.get("condition"),
+            lost: r.get::<Option<f64>, _>("days_closed").map_or(0, |days| ruin(days) as u16),
             created_at: (r.get::<i64, &str>("created_at")) as u64,
         };
         Some(BuildingData { base_data })
     }
 
     async fn read_tiers(&self, buildings: &mut [BuildingData]) -> Result<(), sqlx::Error> {
+        Self::read_tiers_with(&mut *self.pool.acquire().await?, buildings).await
+    }
+
+    async fn read_tiers_with(
+        db: &mut PgConnection,
+        buildings: &mut [BuildingData],
+    ) -> Result<(), sqlx::Error> {
         let ids: Vec<i64> = buildings.iter().map(|b| b.base_data.id as i64).collect();
         let rows = sqlx::query("SELECT * FROM buildings.building_tiers WHERE building_id = ANY($1)")
             .bind(ids)
-            .fetch_all(&self.pool)
+            .fetch_all(db)
             .await?;
         let mut tiers: HashMap<i64, [Option<Tier>; 3]> = HashMap::new();
         for row in rows {

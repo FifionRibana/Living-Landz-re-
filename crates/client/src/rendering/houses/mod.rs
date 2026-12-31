@@ -72,11 +72,7 @@ impl Plugin for HousesPlugin {
     }
 }
 
-/// Level of a dwelling, from 1 to 12, or nothing for the other buildings.
-pub fn level(building_type_id: i16) -> Option<usize> {
-    let (tier, step) = ((building_type_id - 1310) / 10, (building_type_id - 1310) % 10);
-    (building_type_id >= 1310 && tier < 4 && step < 3).then(|| (tier * 3 + step + 1) as usize)
-}
+pub use shared::dwelling_level as level;
 
 /// Something built on a cell. Without a place, a dwelling: its houses find theirs.
 #[derive(Clone, PartialEq)]

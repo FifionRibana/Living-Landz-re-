@@ -28,7 +28,7 @@ use shared::protocol::{
         DebugCreateOrganizationMsg, DebugDeleteOrganizationMsg, DebugSpawnUnitMsg,
         LordCreatedMsg, LordCreateErrorMsg,
         DestroyBuildingMsg, BuildingDestroyedMsg,
-        DebugTimeMsg, StopWorkMsg, EquipItemMsg, LiquidateOrganizationMsg, OrganizationLiquidatedMsg,
+        DebugTimeMsg, StopWorkMsg, EquipItemMsg, SetUpkeepMsg, LiquidateOrganizationMsg, OrganizationLiquidatedMsg,
     },
 };
 
@@ -115,6 +115,7 @@ impl Plugin for NetworkGamePlugin {
                     receive_debug_time_messages,
                     receive_stop_work_messages,
                     receive_equip_item_messages,
+                    receive_set_upkeep_messages,
                 ),
             );
     }
@@ -1275,6 +1276,18 @@ fn receive_equip_item_messages(
         let player_id = remote_id.0.to_bits();
         for asked in receiver.receive() {
             bridge.send_action(super::bridge::ActionRequest::EquipItem { player_id, asked });
+        }
+    }
+}
+
+fn receive_set_upkeep_messages(
+    mut receivers: Query<(&mut MessageReceiver<SetUpkeepMsg>, &RemoteId)>,
+    bridge: Res<NetworkBridge>,
+) {
+    for (mut receiver, remote_id) in receivers.iter_mut() {
+        let player_id = remote_id.0.to_bits();
+        for SetUpkeepMsg(rule) in receiver.receive() {
+            bridge.send_action(super::bridge::ActionRequest::SetUpkeep { player_id, rule });
         }
     }
 }

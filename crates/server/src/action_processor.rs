@@ -60,7 +60,7 @@ impl ActionInfo {
 pub struct ActionProcessor {
     pub(crate) db_tables: Arc<DatabaseTables>,
     pub(crate) game_state: Arc<GameState>,
-    grid_config: Arc<GridConfig>,
+    pub(crate) grid_config: Arc<GridConfig>,
     pub(crate) dev_config: Arc<DevConfig>,
     // Cache des actions actives en mémoire pour éviter les requêtes DB constantes
     pub(crate) active_actions: Arc<RwLock<HashMap<u64, ActionInfo>>>,
@@ -68,7 +68,7 @@ pub struct ActionProcessor {
     worked: Mutex<HashSet<GridCell>>,
     pub(crate) bridge_sender: Arc<BridgeSender>,
     map_name: String,
-    world: Arc<WorldGlobalState>,
+    pub(crate) world: Arc<WorldGlobalState>,
 }
 
 impl ActionProcessor {
@@ -563,8 +563,8 @@ impl ActionProcessor {
                     worked: false,
                     created_at: info.start_time,
                     quality: shared::people::settings::ORDINARY_QUALITY as f32,
-                    durability: 1.0,
-                    damage: 0.0,
+                    condition: 100.0,
+                    lost: 0,
                 },
             };
             BuildingsTable::insert(&mut tx, &site, false).await?;
@@ -1612,7 +1612,7 @@ impl ActionProcessor {
 
     /// Recalculate population stats and notify the client.
     /// Called after building construction/destruction to update capacity.
-    async fn send_population_update(&self, player_id: u64) {
+    pub(crate) async fn send_population_update(&self, player_id: u64) {
         // Find the player's organization
         let org_row = sqlx::query(
             "SELECT o.id, o.leader_unit_id, o.population FROM organizations.organizations o \
@@ -1637,7 +1637,7 @@ impl ActionProcessor {
             "SELECT b.building_type_id FROM buildings.buildings_base b \
              INNER JOIN organizations.territory_cells tc \
                  ON b.cell_q = tc.cell_q AND b.cell_r = tc.cell_r \
-             WHERE tc.organization_id = $1 AND b.is_built = true",
+             WHERE tc.organization_id = $1 AND b.is_built AND b.condition >= 1",
         )
         .bind(org_id)
         .fetch_all(&self.db_tables.pool)

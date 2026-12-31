@@ -186,6 +186,7 @@ impl Facts<'_> {
                     shared::ActionTypeEnum::BuildRoad => "route",
                     shared::ActionTypeEnum::MoveUnit => "bottes",
                     shared::ActionTypeEnum::HarvestResource => "pousse",
+                    shared::ActionTypeEnum::Repair => "usure",
                     shared::ActionTypeEnum::TrainUnit => "ecole",
                     shared::ActionTypeEnum::CraftResource => "production",
                     _ => "marteau",

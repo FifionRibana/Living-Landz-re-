@@ -6,7 +6,7 @@
 
 use std::collections::HashSet;
 
-use shared::goods::{Making, Pile, masterwork, mean, share_tools, stars};
+use shared::goods::{Making, Pile, building_level, masterwork, mean, share_tools, stars};
 use shared::grid::GridCell;
 use shared::people::{
     Master, Skill, StressLevel, Trait, settings, speed_at_work,
@@ -46,22 +46,22 @@ pub struct Post {
 const HAMMERED: &str = "smithing";
 
 /// What an order comes to, once everything is checked.
-struct Plan {
-    name: String,
+pub(crate) struct Plan {
+    pub name: String,
     /// Each with the tool they take for it.
-    workers: Vec<Worker>,
-    lord: u64,
+    pub workers: Vec<Worker>,
+    pub lord: u64,
     /// Real hours, before the factor of the development mode.
-    hours: f64,
-    action: SpecificAction,
-    action_type: ActionTypeEnum,
-    specific_type: ActionSpecificTypeEnum,
+    pub hours: f64,
+    pub action: SpecificAction,
+    pub action_type: ActionTypeEnum,
+    pub specific_type: ActionSpecificTypeEnum,
     /// Who learns what, and from whom.
-    lesson: Option<(Worker, ProfessionEnum, i16, Option<Worker>)>,
+    pub lesson: Option<(Worker, ProfessionEnum, i16, Option<Worker>)>,
 }
 
 /// The most skilled of them: the one whose hand is seen in the result.
-fn best_at<'a>(workers: &'a [Worker], skill: &Skill) -> Option<&'a Worker> {
+pub(crate) fn best_at<'a>(workers: &'a [Worker], skill: &Skill) -> Option<&'a Worker> {
     workers.iter().max_by(|a, b| a.knowledge(skill).total_cmp(&b.knowledge(skill)))
 }
 
@@ -187,7 +187,7 @@ impl ActionProcessor {
     }
 
     /// Begin a round.
-    async fn start_work(
+    pub(crate) async fn start_work(
         &self,
         post: Post,
         plan: Plan,
@@ -208,19 +208,24 @@ impl ActionProcessor {
 
     /// What a work is done with, or nothing for a lesson.
     pub(crate) fn tool_for(&self, order: Order) -> Option<i32> {
-        let game = &self.game_state;
-        let named = |slug| game.item_by_slug(slug).map(|item| item.id);
         match order {
             Order::Craft { recipe, .. } => {
-                let skill = self.skill(self.recipe(recipe).ok()?.required_skill_id).ok()?;
-                named(if skill.slug == HAMMERED { "hammer" } else { "tools" })
+                self.tool_of_craft(self.skill(self.recipe(recipe).ok()?.required_skill_id).ok()?)
             }
             Order::Harvest(resource) => {
-                let yields = game.harvest_yields_for(resource.to_id());
-                yields.first()?.required_tool_item_id.or_else(|| named("tools"))
+                let yields = self.game_state.harvest_yields_for(resource.to_id());
+                yields.first()?.required_tool_item_id.or_else(|| self.named("tools"))
             }
             Order::Train(_) => None,
         }
+    }
+
+    pub(crate) fn tool_of_craft(&self, skill: &Skill) -> Option<i32> {
+        self.named(if skill.slug == HAMMERED { "hammer" } else { "tools" })
+    }
+
+    fn named(&self, item: &str) -> Option<i32> {
+        self.game_state.item_by_slug(item).map(|item| item.id)
     }
 
     /// The most skilled first, each takes the best tool left for this work. Nothing is written.
@@ -430,7 +435,12 @@ impl ActionProcessor {
 
         let building = self.db_tables.buildings.get_building_type_at_cell(&post.cell).await?;
         let standing = self.db_tables.buildings.load_on(&post.cell).await?;
-        let lines = building.and(standing).map(|standing| standing.production_lines());
+        let standing = building.and(standing);
+        let ease = ease_of(standing.as_ref());
+        if ease == 0.0 {
+            return Err("Ce bâtiment est fermé : il faut d'abord le réparer".into());
+        }
+        let lines = standing.map(|standing| standing.production_lines());
         {
             let actions = self.active_actions.read().await;
             let concerns = |a: &ActionInfo| a.unit_ids.iter().any(|id| unit_ids.contains(id));
@@ -439,9 +449,11 @@ impl ActionProcessor {
             }
             // What these people leave behind makes room.
             let stays = |a: &ActionInfo| a.unit_ids.iter().any(|id| !unit_ids.contains(id));
-            // An apprentice stands beside the workshop's lines, and takes none.
-            let on_a_line =
-                |a: &ActionInfo| a.action_type.is_work() && a.action_type != ActionTypeEnum::TrainUnit;
+            // An apprentice stands beside the workshop's lines, and takes none. Nor does a repair,
+            // which must not keep the player from ordering something.
+            let on_a_line = |a: &ActionInfo| {
+                matches!(a.action_type, ActionTypeEnum::CraftResource | ActionTypeEnum::HarvestResource)
+            };
             let taken = actions
                 .values()
                 .filter(|a| a.cell == post.cell && on_a_line(a) && a.is_active())
@@ -492,7 +504,7 @@ impl ActionProcessor {
                     * pace.rule().time;
                 Ok(Plan {
                     name: self.game_state.item_name(recipe.result_item_id, FRENCH),
-                    hours: seconds / 3600.0 / speed_of(&workers, skill),
+                    hours: seconds / 3600.0 / speed_of(&workers, skill) / ease,
                     action: SpecificAction::CraftResource(CraftResourceAction {
                         player_id,
                         recipe_id: recipe.id.to_string(),
@@ -518,7 +530,7 @@ impl ActionProcessor {
                 }
                 Ok(Plan {
                     name: self.game_state.item_name(first.result_item_id, FRENCH),
-                    hours: f64::from(first.duration_seconds) / 3600.0 / speed_of(&workers, skill),
+                    hours: f64::from(first.duration_seconds) / 3600.0 / speed_of(&workers, skill) / ease,
                     action: SpecificAction::HarvestResource(HarvestResourceAction {
                         player_id,
                         chunk_id,
@@ -549,7 +561,7 @@ impl ActionProcessor {
                 let master = self.find_master(post, pupil, skill).await?;
                 Ok(Plan {
                     name: target_profession.to_name_fr().into(),
-                    hours: settings::TRAINING_HOURS,
+                    hours: settings::TRAINING_HOURS / ease,
                     action: SpecificAction::TrainUnit(TrainUnitAction {
                         player_id,
                         unit_id: pupil.id,
@@ -620,6 +632,9 @@ impl ActionProcessor {
     /// Everything a finished round changes, all or nothing: goods, hours, status. People stay tied
     /// to it for the next round.
     pub(crate) async fn finish_work(&self, info: &ActionInfo) -> Result<(), String> {
+        if info.action_type == ActionTypeEnum::Repair {
+            return self.finish_repair(info).await;
+        }
         let catalogue = &self.game_state.people;
         let order = self.load_order(info).await?;
         let lord = self.find_lord_unit_id(info.player_id).await?.ok_or("Aucun seigneur trouvé")?;
@@ -690,10 +705,8 @@ impl ActionProcessor {
                     let mut made =
                         Made { maker: (maker.id, maker.name.clone()), parts, masterwork: false };
                     for _ in 0..count {
-                        let quality = draw();
-                        let better = masterwork(quality, rand::random());
-                        made.masterwork = better.is_some();
-                        let quality = better.unwrap_or(quality);
+                        let quality;
+                        (quality, made.masterwork) = signed(draw());
                         if made.masterwork {
                             masterpieces.push((maker.id, maker.name.clone(), item, quality));
                         }
@@ -765,14 +778,16 @@ impl ActionProcessor {
         tx.commit().await.map_err(failed)?;
 
         for (_, name, item, quality) in masterpieces {
-            let item = self.game_state.item_name(item, FRENCH);
-            self.bridge_sender.send(BridgeEvent::SendActionError {
-                player_id: info.player_id,
-                reason: format!("{name} signe un chef-d'œuvre : {item}, qualité {quality:.0}"),
-            });
+            self.tell_masterpiece(info.player_id, &name, item, quality);
         }
         self.show_stock(info.player_id, lord).await;
         Ok(())
+    }
+
+    pub(crate) fn tell_masterpiece(&self, player_id: u64, name: &str, item: i32, quality: f64) {
+        let item = self.game_state.item_name(item, FRENCH);
+        let reason = format!("{name} signe un chef-d'œuvre : {item}, qualité {quality:.0}");
+        self.bridge_sender.send(BridgeEvent::SendActionError { player_id, reason });
     }
 
     /// The next round of a finished action, with those who are still tied to it.
@@ -786,13 +801,24 @@ impl ActionProcessor {
             chunk_id: info.chunk_id,
             cell: info.cell,
         };
-        if let Err(reason) = self.next_round(info, post, &tied).await {
+        let next = match info.action_type {
+            ActionTypeEnum::Repair => self.after_repair(info, post, &tied).await,
+            _ => self.next_round(info, post, &tied, true).await,
+        };
+        if let Err(reason) = next {
             self.free(info.player_id, &tied).await;
             self.stopped(info, &reason);
         }
     }
 
-    async fn next_round(&self, info: &ActionInfo, post: Post, tied: &[u64]) -> Result<(), String> {
+    /// `repairs`: something may be repaired first.
+    pub(crate) async fn next_round(
+        &self,
+        info: &ActionInfo,
+        post: Post,
+        tied: &[u64],
+        repairs: bool,
+    ) -> Result<(), String> {
         let order = self.load_order(info).await?;
         let plan = self.plan_work(post, order, tied).await?;
         let stops = |one: &Worker| {
@@ -805,6 +831,9 @@ impl ActionProcessor {
                 ..info.clone()
             };
             return self.rest(info, &plan.workers).await;
+        }
+        if repairs && self.repair_between(info.action_id, order, post, tied).await? {
+            return Ok(());
         }
         self.start_work(post, plan, tied, info.forced).await
     }
@@ -1009,6 +1038,17 @@ impl ActionProcessor {
 /// What nature gives counts as the material; no level is needed to pick it.
 pub(crate) fn gathering(found: &HarvestYield, level: f64) -> Making {
     Making { material: found.material(), ..Making::new(level, 0.0) }
+}
+
+/// The quality of an object just made, and whether it is a masterwork.
+pub(crate) fn signed(quality: f64) -> (f64, bool) {
+    let better = masterwork(quality, rand::random());
+    (better.unwrap_or(quality), better.is_some())
+}
+
+/// How fast people work in a building, from its condition: 0 when it is closed.
+pub(crate) fn ease_of(building: Option<&BuildingData>) -> f64 {
+    building.map_or(1.0, |one| building_level(one.base_data.condition.into()).speed)
 }
 
 /// Of the building on the cell; ordinary where there is none.

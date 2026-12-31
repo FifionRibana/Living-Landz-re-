@@ -20,6 +20,7 @@ mod outlook;
 mod population;
 mod road;
 mod units;
+mod upkeep;
 mod utils;
 mod work;
 mod world;

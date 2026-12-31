@@ -62,7 +62,7 @@ impl ItemDefinition {
 }
 
 // ============ RECIPE (Recette de craft) ============
-#[derive(Debug, Clone, Encode, Decode)]
+#[derive(Debug, Clone, Default, Encode, Decode)]
 pub struct Recipe {
     pub id: i32,
     pub name: String,

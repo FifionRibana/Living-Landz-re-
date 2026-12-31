@@ -5,7 +5,7 @@ use bevy::prelude::*;
 use shared::constants::CHUNK_SIZE;
 use shared::grid::{GridCell, GridConfig};
 use shared::protocol::messages::{DebugTimeMsg, EquipItemMsg};
-use shared::{BuildingTypeEnum, Manner, ProfessionEnum, ResourceSpecificTypeEnum, TerrainChunkId};
+use shared::{BuildingTypeEnum, Manner, ProfessionEnum, ResourceSpecificTypeEnum, TerrainChunkId, UpkeepRule};
 
 use super::question::{Question, Work};
 use super::sheet::Page;
@@ -44,6 +44,8 @@ pub enum Order {
     GiveUp,
     /// Give an object to someone, or take it back.
     Equip(EquipItemMsg),
+    /// When the craftsmen of the domain repair by themselves.
+    Upkeep(UpkeepRule),
 }
 
 #[derive(SystemParam)]
@@ -61,6 +63,7 @@ pub(super) struct Orders<'w> {
     debug: MessageWriter<'w, SendDebugTime>,
     stops: MessageWriter<'w, SendStopWork>,
     equips: MessageWriter<'w, SendEquipItem>,
+    upkeeps: MessageWriter<'w, SendSetUpkeep>,
     question: ResMut<'w, Question>,
 }
 
@@ -121,6 +124,10 @@ pub(super) fn send(
             Order::Equip(asked) => {
                 orders.equips.write(SendEquipItem(asked));
                 nav.tabs.remove(&Group::Slot);
+                continue;
+            }
+            Order::Upkeep(rule) => {
+                orders.upkeeps.write(SendSetUpkeep(rule));
                 continue;
             }
             Order::GiveUp => {
@@ -200,6 +207,7 @@ pub(super) fn send(
             | Order::Finish(_)
             | Order::Answer(_)
             | Order::Equip(_)
+            | Order::Upkeep(_)
             | Order::GiveUp => {}
         }
         nav.page = Page::Overview;

@@ -33,7 +33,7 @@ use shared::protocol::messages::{
     DebugCreateOrganizationMsg, DebugDeleteOrganizationMsg, DebugErrorMsg,
     DebugOrganizationCreatedMsg, DebugOrganizationDeletedMsg, DebugSpawnUnitMsg,
     DebugUnitSpawnedMsg, DestroyBuildingMsg, ExplorationPatchMsg, FoundHamletMsg, GameDataMsg,
-    HamletFoundedMsg, InventoryDataMsg, DebugTimeMsg, EquipItemMsg, StopWorkMsg, LiquidateOrganizationMsg,
+    HamletFoundedMsg, InventoryDataMsg, DebugTimeMsg, EquipItemMsg, SetUpkeepMsg, StopWorkMsg, LiquidateOrganizationMsg,
     LoginSuccessMsg, LordCreateErrorMsg, LordCreatedMsg, LordDataMsg, MoveUnitToSlotMsg,
     OrganizationAtCellMsg, OrganizationLiquidatedMsg, PlayerOrganizationDataMsg,
     PopulationChangedMsg, RequestInventoryMsg, RequestOrganizationAtCellMsg,
@@ -142,6 +142,9 @@ pub struct SendStopWork(pub u64);
 pub struct SendEquipItem(pub EquipItemMsg);
 
 #[derive(Message, Clone)]
+pub struct SendSetUpkeep(pub shared::UpkeepRule);
+
+#[derive(Message, Clone)]
 pub struct SendMoveUnitToSlot {
     pub unit_id: u64,
     pub cell: GridCell,
@@ -230,6 +233,7 @@ impl Plugin for GameClientPlugin {
             .add_message::<SendDebugTime>()
             .add_message::<SendStopWork>()
             .add_message::<SendEquipItem>()
+            .add_message::<SendSetUpkeep>()
             .add_message::<SendMoveUnitToSlot>()
             .add_message::<SendAssignUnitToSlot>()
             .add_message::<SendDebugCreateOrganization>()
@@ -261,7 +265,7 @@ impl Plugin for GameClientPlugin {
                     send_debug_delete_organization,
                     send_debug_spawn_unit,
                     send_destroy_building,
-                    (send_liquidate_organization, send_debug_time, send_stop_work, send_equip_item),
+                    (send_liquidate_organization, send_debug_time, send_stop_work, send_equip_item, send_set_upkeep),
                     receive_lord_created,
                     receive_lord_create_error,
                 ),
@@ -1644,6 +1648,7 @@ fn receive_hamlet_founded(
                 named_unit_count: 0,
                 population_capacity: camp_cap,
                 emblem_url: None,
+                upkeep: Default::default(),
             });
             debug_cells.0 = msg.territory_cells.clone();
         }
@@ -1822,6 +1827,21 @@ fn send_equip_item(
     for event in events.read() {
         if let Some(mut sender) = senders.iter_mut().next() {
             sender.send::<ReliableGameChannel>(event.0);
+        }
+    }
+}
+
+fn send_set_upkeep(
+    mut events: MessageReader<SendSetUpkeep>,
+    mut senders: Query<&mut MessageSender<SetUpkeepMsg>>,
+    mut player: ResMut<PlayerInfo>,
+) {
+    for event in events.read() {
+        if let Some(mut sender) = senders.iter_mut().next() {
+            sender.send::<ReliableGameChannel>(SetUpkeepMsg(event.0));
+            if let Some(domain) = &mut player.organization {
+                domain.upkeep = event.0;
+            }
         }
     }
 }

@@ -4,7 +4,7 @@ use shared::goods::Pace;
 use shared::{
     ActionBaseData, ActionData, ActionSpecificTypeEnum, ActionStatusEnum, ActionTypeEnum,
     BuildBuildingAction, BuildRoadAction, BuildingTypeEnum, CraftResourceAction,
-    HarvestResourceAction, MoveUnitAction, ProfessionEnum, ResourceSpecificTypeEnum,
+    HarvestResourceAction, MoveUnitAction, ProfessionEnum, RepairTarget, ResourceSpecificTypeEnum,
     SendMessageAction, SpecificAction, TerrainChunkId, TrainUnitAction, grid::GridCell,
 };
 use sqlx::{PgPool, Row};
@@ -151,6 +151,24 @@ impl ScheduledActionsTable {
                 .bind(action_id as i64)
                 .bind(a.unit_id as i64)
                 .bind(a.target_profession.to_id())
+                .execute(&self.pool)
+                .await
+                .map_err(|e| format!("DB error: {}", e))?;
+            }
+            SpecificAction::Repair(a) => {
+                let (object, building) = match a.target {
+                    RepairTarget::Object(id) => (Some(id as i64), None),
+                    RepairTarget::Building(id) => (None, Some(id as i64)),
+                };
+                sqlx::query(
+                    "INSERT INTO actions.repair_actions
+                         (action_id, item_instance_id, building_id, then_action_id)
+                     VALUES ($1, $2, $3, $4)"
+                )
+                .bind(action_id as i64)
+                .bind(object)
+                .bind(building)
+                .bind(a.then.map(|id| id as i64))
                 .execute(&self.pool)
                 .await
                 .map_err(|e| format!("DB error: {}", e))?;
@@ -364,6 +382,7 @@ impl ScheduledActionsTable {
                         content: r.get("message_content"),
                     })
                 }
+                ActionSpecificTypeEnum::Repair => continue,
                 ActionSpecificTypeEnum::TrainUnit => {
                     let train_row = sqlx::query(
                         r#"

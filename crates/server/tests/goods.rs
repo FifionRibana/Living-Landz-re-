@@ -4,8 +4,10 @@ mod common;
 
 use common::on_new_database;
 use server::database::tables::{
-    Goods, Made, Part, Place, equip, inventory, stock, tools, transfer, wear_out,
+    BuildingsTable, Goods, Life, Made, Outside, Part, Place, equip, inventory, mend, remake, stock,
+    tools, transfer, wear_out, worn_objects,
 };
+use server::population::take_parts;
 use shared::EquipmentSlotEnum::MainHand;
 use shared::goods::Pile;
 use shared::grid::GridCell;
@@ -231,6 +233,103 @@ async fn an_order_may_ask_for_good_materials() {
         let asked = Goods::Some { from: AUDE, item: APPLE, quantity: 180, least: 55.0 };
         assert_eq!(transfer(&mut db, asked, None).await.unwrap(), Some(64.0));
         assert_eq!(count(&mut db, AUDE, APPLE).await, 1);
+    })
+    .await;
+}
+
+/// Repaired at 50, then kept; the part of a good that is left serves the next time.
+#[tokio::test]
+async fn an_object_is_repaired_with_parts_of_goods() {
+    on_new_database("repair", BEFORE, |pool| async move {
+        let mut db = pool.acquire().await.unwrap();
+        let domain = "
+            INSERT INTO organizations.organization_types (id, name, category, requires_territory) VALUES (1, 'Hamlet', 'Territorial', false);
+            INSERT INTO organizations.organizations (id, name, organization_type_id) VALUES (3, 'A', 1);";
+        sqlx::raw_sql(domain)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let hammer = tools(&mut db, 7, HAMMER).await.unwrap()[0].id;
+        assert!(worn_objects(&mut db, 7, 50.0).await.unwrap().is_empty());
+        wear_out(&mut db, &[(hammer, 320.0)]).await.unwrap();
+        let worn = worn_objects(&mut db, 7, 50.0).await.unwrap();
+        assert_eq!((worn.len(), worn[0].id as u64, worn[0].condition_max), (1, hammer, 100.0));
+        assert!(worn_objects(&mut db, 8, 50.0).await.unwrap().is_empty());
+
+        let parts = [(APPLE, 0.6)];
+        // Only asking changes nothing.
+        assert!(take_parts(&mut db, 3, 7, &parts, false).await.unwrap().is_some());
+        assert_eq!(count(&mut db, AUDE, APPLE).await, 181);
+        for left in [180, 179, 179] {
+            take_parts(&mut db, 3, 7, &parts, true).await.unwrap().unwrap();
+            assert_eq!(count(&mut db, AUDE, APPLE).await, left);
+        }
+        assert!(take_parts(&mut db, 3, 7, &[(APPLE, 500.0)], true).await.unwrap().is_none());
+        assert_eq!(count(&mut db, AUDE, APPLE).await, 179);
+
+        mend(&mut db, hammer as i64, 92.0).await.unwrap();
+        let has = |all: Vec<shared::protocol::InventoryItemData>| {
+            let one = all.into_iter().find(|item| item.instance_id == hammer).unwrap();
+            (one.condition, one.condition_max, one.quality, one.maker)
+        };
+        assert_eq!(has(inventory(&mut db, 7).await.unwrap()), (92.0, 92.0, 50.0, None));
+        let made = Made { maker: (8, "Remi B".into()), parts: vec![], masterwork: false };
+        remake(&mut db, hammer as i64, 61.0, &made).await.unwrap();
+        assert_eq!(
+            has(inventory(&mut db, 7).await.unwrap()),
+            (100.0, 100.0, 61.0, Some("Remi B".into())),
+        );
+    })
+    .await;
+}
+
+/// A forge and a hut of wood: a forgotten one closes, loses its pieces, and is restored.
+#[tokio::test]
+async fn a_forgotten_building_falls_to_ruin() {
+    on_new_database("ruin", BEFORE, |pool| async move {
+        let sql = "
+            INSERT INTO buildings.building_categories (id, name) VALUES (3, 'Metal') ON CONFLICT DO NOTHING;
+            INSERT INTO buildings.building_specific_types (id, name) VALUES (1, 'A') ON CONFLICT DO NOTHING;
+            INSERT INTO buildings.building_types (id, name, category_id, specific_type_id) VALUES (240, 'Forge', 3, 1) ON CONFLICT DO NOTHING;
+            INSERT INTO buildings.buildings_base
+                (id, building_type_id, category_id, chunk_x, chunk_y, cell_q, cell_r, created_at, is_built, computed_at)
+            VALUES (1, 240, 3, 0, 0, 0, 0, 0, true, now() - interval '10 days'),
+                   (2, 240, 3, 0, 0, 1, 0, 0, true, now()),
+                   (3, 240, 3, 0, 0, 2, 0, 0, false, now() - interval '10 days');
+            INSERT INTO buildings.building_cells (building_id, cell_q, cell_r, x, y, angle, side, largest)
+            VALUES (1, 0, 0, 0, 0, 0, 1, 3);
+            INSERT INTO buildings.building_tiers (building_id, tier, wall, roof, started_at, ends_at)
+            VALUES (1, 1, 'bois', 'chaume', 0, 0);";
+        sqlx::raw_sql(sql).execute(&pool).await.unwrap();
+        let table = BuildingsTable::new(pool.clone());
+        let used = |lived_in| move |all: &[(&shared::BuildingData, &Life)]| -> Vec<Outside> {
+            all.iter().map(|_| Outside { lived_in, winter: false }).collect()
+        };
+        let here = GridCell { q: 0, r: 0 };
+        let state = || async { table.load_on(&here).await.unwrap().unwrap().base_data };
+
+        // Ten days at 0.348 a day. The one just built and the site do not change.
+        let changed = table.wear_out(1.0, used(true)).await.unwrap();
+        assert_eq!(changed.iter().map(|one| (one.cell, one.closed)).collect::<Vec<_>>(), [(here, false)]);
+        assert!((state().await.condition - 96.52).abs() < 0.01, "{}", state().await.condition);
+        // Nothing more until an hour has gone by.
+        assert!(table.wear_out(1.0, used(true)).await.unwrap().is_empty());
+
+        let later = |days: i32| format!(
+            "UPDATE buildings.buildings_base SET computed_at = computed_at - interval '{days} days',
+                 closed_at = closed_at - interval '{days} days' WHERE id = 1");
+        sqlx::query("UPDATE buildings.buildings_base SET condition = 3 WHERE id = 1").execute(&pool).await.unwrap();
+        sqlx::query(&later(10)).execute(&pool).await.unwrap();
+        let changed = table.wear_out(1.0, used(false)).await.unwrap();
+        assert!(changed.len() == 1 && changed[0].closed);
+        assert_eq!((state().await.condition, state().await.lost), (0.0, 0));
+        sqlx::query(&later(15)).execute(&pool).await.unwrap();
+        table.wear_out(1.0, used(false)).await.unwrap();
+        assert_eq!(state().await.lost, 2);
+
+        let mut db = pool.acquire().await.unwrap();
+        BuildingsTable::restore(&mut db, 1).await.unwrap();
+        assert_eq!((state().await.condition, state().await.lost), (100.0, 0));
     })
     .await;
 }

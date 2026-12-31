@@ -19,7 +19,7 @@ use crate::action_processor::ActionProcessor;
 use crate::database::tables::{Place, Worker, load_kin, load_stories, load_workers, quality_ahead};
 use crate::networking::server::bridge::BridgeEvent;
 use crate::population::{OpenDomain, open_domain};
-use crate::work::{Post, best_of, failed, gathering, speed_of, tool_of, workshop_quality};
+use crate::work::{Post, best_of, ease_of, failed, gathering, speed_of, tool_of, workshop_quality};
 
 /// Events of a life sent to the player.
 const EVENTS: i64 = 12;
@@ -182,6 +182,8 @@ impl ActionProcessor {
         // The skill, the time for a speed of 1, and what the quality comes from, when there is one.
         let standing = self.db_tables.buildings.load_on(&asked.cell).await?;
         let workshop = workshop_quality(standing.as_ref());
+        // Closed, the order itself will be refused: the time is that of an open one.
+        let ease = Some(ease_of(standing.as_ref())).filter(|ease| *ease > 0.0).unwrap_or(1.0);
         let (skill, seconds, making) = match asked.order {
             WorkOrder::Craft { recipe, quantity, pace, least } => {
                 let recipe = self.recipe(recipe)?;
@@ -204,6 +206,7 @@ impl ActionProcessor {
                 (skill, settings::TRAINING_HOURS * HOURS, None)
             }
         };
+        let seconds = seconds / ease;
         let trains = matches!(asked.order, WorkOrder::Train(_));
         let quality_of = |level: f64, one: &Worker| {
             let tool = kind.and_then(|kind| tool_of(one, kind));

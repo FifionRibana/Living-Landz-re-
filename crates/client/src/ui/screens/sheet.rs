@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use hexx::HexLayout;
-use shared::goods::{Pace, stars};
+use shared::goods::{Pace, building_level, stars};
 use shared::grid::{GridCell, GridConfig};
 use shared::kit::{BUILDINGS, Manner};
 use shared::land::{NoRoom, choose};
@@ -86,6 +86,8 @@ pub struct CellSheet {
     pub shore: Key,
     /// Quality and state of the building, out of 5.
     pub levels: Option<[f32; 2]>,
+    /// Its condition and what it is called, when it is not in good repair.
+    pub poor: Option<(i32, &'static str)>,
     /// One for each line of production of the building.
     pub lines: Vec<Option<Task>>,
     /// Other works on the cell: a building site, a harvest.
@@ -294,7 +296,12 @@ pub(super) fn update(
             },
             levels: building.map(|b| {
                 let b = &b.base_data;
-                [stars(b.quality), (b.durability - b.damage) * 5.0]
+                [stars(b.quality), stars(b.condition)]
+            }),
+            poor: building.and_then(|b| {
+                let condition = b.base_data.condition;
+                let state = building_level(condition.into());
+                (state.speed < 1.0).then_some((condition as i32, state.name_fr.as_str()))
             }),
             lines,
             works,
@@ -693,6 +700,10 @@ impl CellSheet {
             ));
         }
         self.state(p, theme);
+        if let Some((left, name)) = self.poor {
+            let color = if left < 25 { theme::BAD } else { theme::TEXT };
+            p.spawn(theme.bold(Key::PoorState.with(name).replacen("{}", &left.to_string(), 1), 15.0, color));
+        }
         if let Some([size, largest]) = self.size {
             let words = Key::SizeHere.with(size).replacen("{}", &largest.to_string(), 1);
             p.spawn(theme.text(words, theme::MUTED));

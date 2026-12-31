@@ -170,6 +170,8 @@ pub struct InventoryItemData {
     pub weight_kg: f32,
     /// What is left of it after use, from 0 to 100.
     pub condition: f32,
+    /// What a repair can give back: less and less.
+    pub condition_max: f32,
     /// Who made it, and out of what: items and their quality.
     pub maker: Option<String>,
     pub made_of: Vec<(i32, f32)>,

@@ -236,6 +236,20 @@ impl SpecificActionData for TrainUnitAction {
     }
 }
 
+/// An object or a building is repaired. The craftsmen find these works by themselves.
+#[derive(Clone, Copy, Debug, Encode, Decode)]
+pub struct RepairAction {
+    pub target: RepairTarget,
+    /// The work they were at, whose next round comes after.
+    pub then: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Encode, Decode)]
+pub enum RepairTarget {
+    Object(u64),
+    Building(u64),
+}
+
 // ============ ENUM UNIFIÉ ============
 #[derive(Clone, Debug, Encode, Decode)]
 pub enum SpecificAction {
@@ -247,6 +261,7 @@ pub enum SpecificAction {
     HarvestResource(HarvestResourceAction),
     CraftResource(CraftResourceAction),
     TrainUnit(TrainUnitAction),
+    Repair(RepairAction),
 }
 
 impl SpecificAction {
@@ -259,6 +274,7 @@ impl SpecificAction {
             Self::HarvestResource(_) => 5,
             Self::CraftResource(_) => 6,
             Self::TrainUnit(_) => 7,
+            Self::Repair(_) => 8,
             Self::Unknown() => 0,
         }
     }
@@ -272,6 +288,7 @@ impl SpecificAction {
             Self::HarvestResource(a) => a.action_type(),
             Self::CraftResource(a) => a.action_type(),
             Self::TrainUnit(a) => a.action_type(),
+            Self::Repair(_) => ActionTypeEnum::Repair,
             Self::Unknown() => ActionTypeEnum::Unknown,
         }
     }
@@ -285,7 +302,8 @@ impl SpecificAction {
             Self::HarvestResource(a) => a.duration_ms(context),
             Self::CraftResource(a) => a.duration_ms(context),
             Self::TrainUnit(a) => a.duration_ms(context),
-            Self::Unknown() => 5_000,
+            // Counted by the server, from what is missing.
+            Self::Repair(_) | Self::Unknown() => 5_000,
         }
     }
 }

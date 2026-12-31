@@ -132,6 +132,8 @@ pub struct Object {
     pub name: String,
     pub quality: f32,
     pub condition: f32,
+    /// How far it can be repaired, once it was.
+    pub best: Option<i32>,
     pub maker: String,
     /// Its materials, and their quality.
     pub made_of: String,
@@ -285,6 +287,7 @@ fn object(
         name: facts.item(item.item_id),
         quality: goods::stars(item.quality),
         condition: goods::stars(item.condition),
+        best: (item.condition_max < 100.0).then_some(item.condition_max as i32),
         maker: item
             .masterwork
             .then(|| Key::Masterwork.into())
@@ -315,6 +318,9 @@ impl Object {
                 p.spawn(theme.bold(self.name.clone(), 15.0, theme::TEXT));
                 for words in [&self.maker, &self.made_of].into_iter().filter(|words| !words.is_empty()) {
                     p.spawn(theme.text(words.clone(), theme::MUTED));
+                }
+                if let Some(best) = self.best {
+                    p.spawn(theme.text(Key::RepairedUpTo.with(best), theme::MUTED));
                 }
                 if let Some(name) = &self.with {
                     p.spawn(theme.text(Key::WithSomeone.with(name), theme::TEXT));

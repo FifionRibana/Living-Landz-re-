@@ -1,5 +1,5 @@
 //! The goods, by piles: `resources.item_instances`. Only `transfer` writes there, so nothing is
-//! made or lost on the way, and `wear_out` for the condition of the objects.
+//! made or lost on the way, and `wear_out`, `mend` and `remake` for the state of an object.
 
 use std::collections::HashMap;
 
@@ -288,6 +288,87 @@ pub async fn wear_out(db: &mut PgConnection, used: &[(u64, f64)]) -> Result<(), 
     Ok(())
 }
 
+/// An object that wears out, as far as its repair goes.
+#[derive(Debug, Clone, FromRow)]
+pub struct Worn {
+    pub id: i64,
+    pub item_id: i32,
+    pub condition: f32,
+    pub condition_max: f32,
+}
+
+const WORN: &str = "SELECT x.id, x.item_id, x.condition, x.condition_max
+    FROM resources.item_instances x JOIN resources.items i ON i.id = x.item_id
+    WHERE i.wear_class IS NOT NULL";
+
+/// The objects of someone under a condition, the worst first. Not those being repaired.
+pub async fn worn_objects(
+    db: &mut PgConnection,
+    owner: u64,
+    below: f64,
+) -> Result<Vec<Worn>, sqlx::Error> {
+    sqlx::query_as(&format!(
+        "{WORN} AND x.owner_unit_id = $1 AND x.condition < $2 AND NOT EXISTS (
+             SELECT FROM actions.repair_actions r
+             JOIN actions.scheduled_actions a ON a.id = r.action_id
+             WHERE r.item_instance_id = x.id AND a.status_id IN (1, 2))
+         ORDER BY x.condition, x.id",
+    ))
+    .bind(owner as i64)
+    .bind(below as f32)
+    .fetch_all(db)
+    .await
+}
+
+/// One of them, if someone still has it.
+pub async fn worn_object(
+    db: &mut PgConnection,
+    owner: u64,
+    id: u64,
+) -> Result<Option<Worn>, sqlx::Error> {
+    sqlx::query_as(&format!("{WORN} AND x.owner_unit_id = $1 AND x.id = $2"))
+        .bind(owner as i64)
+        .bind(id as i64)
+        .fetch_optional(db)
+        .await
+}
+
+/// Give an object a new condition, which is the best it will have from now on.
+pub async fn mend(db: &mut PgConnection, id: i64, condition: f64) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE resources.item_instances SET condition = $2, condition_max = $2 WHERE id = $1",
+    )
+    .bind(id)
+    .bind(condition as f32)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Make an object again, as new: the one who has it keeps it.
+pub async fn remake(
+    db: &mut PgConnection,
+    id: i64,
+    quality: f64,
+    made: &Made,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE resources.item_instances
+         SET condition = 100, condition_max = 100, quality = $2, computed_at = now(),
+             maker_id = $3, maker_name = $4, made_of = $5::jsonb, masterwork = $6
+         WHERE id = $1",
+    )
+    .bind(id)
+    .bind(quality as f32)
+    .bind(made.maker.0 as i64)
+    .bind(&made.maker.1)
+    .bind(serde_json::to_string(&made.parts).unwrap())
+    .bind(made.masterwork)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 /// How many of each item are at a place, of this quality at least.
 pub async fn stock(
     db: &mut PgConnection,
@@ -341,6 +422,7 @@ struct Object {
     freshness: f32,
     weight: f64,
     condition: f32,
+    condition_max: f32,
     maker_name: Option<String>,
     made_of: String,
     masterwork: bool,
@@ -355,7 +437,7 @@ pub async fn inventory(
 ) -> Result<Vec<InventoryItemData>, sqlx::Error> {
     let rows: Vec<Object> = sqlx::query_as(
         "SELECT x.id, x.item_id, x.quantity, x.quality, x.freshness,
-                i.weight_kg::float8 AS weight, x.condition, x.maker_name,
+                i.weight_kg::float8 AS weight, x.condition, x.condition_max, x.maker_name,
                 x.made_of::text AS made_of, x.masterwork, e.unit_id AS wearer,
                 e.equipment_slot_id AS slot
          FROM resources.item_instances x JOIN resources.items i ON i.id = x.item_id
@@ -373,6 +455,7 @@ pub async fn inventory(
         freshness: row.freshness,
         weight_kg: row.weight as f32,
         condition: row.condition,
+        condition_max: row.condition_max,
         maker: row.maker_name,
         made_of: serde_json::from_str::<Vec<Part>>(&row.made_of)
             .unwrap_or_default()

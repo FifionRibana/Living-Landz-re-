@@ -1,7 +1,7 @@
 //! The domain: its summary, buildings, money, offices, emblem and power.
 
 use bevy::prelude::*;
-use shared::OrganizationType;
+use shared::{OrganizationType, UpkeepRule};
 use shared::goods::stars;
 use shared::grid::GridCell;
 
@@ -44,6 +44,10 @@ const COLUMNS: [(Key, f32); 8] = [
     (Key::Upkeep, 80.0),
 ];
 
+/// The conditions under which things are repaired, as the player may choose. 0 for never.
+const REPAIR_BELOW: [f32; 4] = [0.0, 30.0, 50.0, 70.0];
+const UPKEEP_BELOW: [f32; 4] = [0.0, 50.0, 70.0, 85.0];
+
 #[derive(PartialEq)]
 pub struct DomainScreen {
     pub tab: usize,
@@ -63,6 +67,7 @@ pub struct Domain {
     pub people: i32,
     pub room: i32,
     pub named: i32,
+    pub upkeep: UpkeepRule,
 }
 
 #[derive(PartialEq)]
@@ -104,6 +109,7 @@ pub(super) fn update(
                 people: domain.population,
                 room: domain.population_capacity,
                 named: domain.named_unit_count,
+                upkeep: domain.upkeep,
             }),
             busy: people.len() - free,
             free,
@@ -129,7 +135,7 @@ fn buildings(facts: &Facts, sort: usize) -> Vec<Building> {
                 name: facts.building_name(kind),
                 image: facts.building_image(kind),
                 quality: stars(base.quality),
-                state: (base.durability - base.damage) * 5.0,
+                state: stars(base.condition),
                 lines: (busy.min(lines), lines),
                 people: people
                     .iter()
@@ -307,6 +313,7 @@ impl DomainScreen {
             );
             note(p, theme, Key::ConditionsLater);
         }
+        upkeep(p, theme, domain.upkeep);
         spacer(p);
         if self.dissolving {
             p.spawn(theme.bold(Key::ReallyDissolve, 15.0, theme::TEXT));
@@ -404,6 +411,36 @@ impl DomainScreen {
             main(p).with_children(|p| {
                 block(p, 0.0).with_children(|p| note(p, theme, Key::EmblemLater));
             });
+        });
+    }
+}
+
+/// When the craftsmen repair by themselves.
+fn upkeep(p: &mut ChildSpawnerCommands, theme: &Theme, rule: UpkeepRule) {
+    heading(p, theme, "marteau", Key::Upkeep);
+    note(p, theme, Key::UpkeepAlone);
+    for (what, now, choices, ask) in [
+        (
+            Key::RepairObjects,
+            rule.objects,
+            REPAIR_BELOW,
+            (|rule, objects| UpkeepRule { objects, ..rule }) as fn(UpkeepRule, f32) -> _,
+        ),
+        (Key::RepairBuildings, rule.buildings, UPKEEP_BELOW, |rule, buildings| UpkeepRule {
+            buildings,
+            ..rule
+        }),
+    ] {
+        p.spawn(theme.text(what, theme::TEXT));
+        p.spawn(row(6.0)).with_children(|p| {
+            for below in choices {
+                let look = if below == now { ButtonLook::Active } else { ButtonLook::Quiet };
+                let (icon, word) = match below {
+                    0.0 => (None, Key::Never.into()),
+                    _ => (Some("hexagone"), format!("{below:.0}")),
+                };
+                button(p, theme, look, icon, &word, 0.0).insert(Order::Upkeep(ask(rule, below)));
+            }
         });
     }
 }

@@ -638,6 +638,7 @@ impl OrganizationsTable {
                 named_unit_count: 0,
                 population_capacity: 0,
                 emblem_url: row.get("emblem_url"),
+                upkeep: Default::default(),
             });
         }
 

@@ -13,6 +13,7 @@ pub mod outlook;
 pub mod population;
 pub mod road;
 pub mod units;
+pub mod upkeep;
 pub mod utils;
 pub mod work;
 pub mod world;

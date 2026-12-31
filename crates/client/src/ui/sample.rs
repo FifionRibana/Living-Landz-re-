@@ -516,6 +516,7 @@ pub fn object(name: &str, quality: f32, condition: f32) -> Object {
         name: name.into(),
         quality,
         condition,
+        best: Some(84),
         maker: "par Aude Meunier".into(),
         made_of: "Lingot de fer 62 · Bois 50".into(),
         ..default()

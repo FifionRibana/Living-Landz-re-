@@ -1,6 +1,7 @@
 //! The people of a domain live: they eat, they feel better or worse, they come and go. Time is
 //! counted by the hours gone by, so a stop of the server is made up for.
 
+use shared::goods::building_level;
 use shared::people::{
     Catalogue, Domain, Dweller, Home, NeedRule, Satisfaction, Trait, comforts, lacks, settings,
     soothes,
@@ -40,17 +41,19 @@ pub(super) struct News {
     pub beds: i32,
 }
 
-fn home(rank: i16, month: u32, buildings: &[(BuildingTypeEnum, i64)]) -> (Home, bool) {
+/// `buildings`: those that are open, with their condition.
+fn home(rank: i16, month: u32, buildings: &[(BuildingTypeEnum, f32)]) -> (Home, bool) {
     let mut home = Home {
         rank,
         cold: month >= settings::COLD_MONTHS.0 || month <= settings::COLD_MONTHS.1,
         ..Default::default()
     };
     let mut soothed = false;
-    for &(kind, count) in buildings {
+    for &(kind, condition) in buildings {
         let comfort = if kind == BuildingTypeEnum::Campement { settings::TENT } else { 1.0 };
-        home.beds.push((kind.housing_capacity() * count as u32, comfort));
-        let [faith, care, leisure] = comforts(kind).map(|worth| worth * count as f64);
+        let comfort = comfort * building_level(condition.into()).comfort;
+        home.beds.push((kind.housing_capacity(), comfort));
+        let [faith, care, leisure] = comforts(kind);
         home.faith += faith;
         home.care += care;
         home.leisure += leisure;
@@ -241,17 +244,17 @@ pub(crate) async fn open_domain(
     .bind(domain)
     .fetch_one(&mut *db)
     .await?;
-    let buildings: Vec<(i32, i64)> = sqlx::query_as(
-        "SELECT b.building_type_id, count(*) FROM buildings.buildings_base b
+    let buildings: Vec<(i32, f32)> = sqlx::query_as(
+        "SELECT b.building_type_id, b.condition FROM buildings.buildings_base b
          JOIN organizations.territory_cells t ON t.cell_q = b.cell_q AND t.cell_r = b.cell_r
-         WHERE t.organization_id = $1 AND b.is_built GROUP BY 1",
+         WHERE t.organization_id = $1 AND b.is_built AND b.condition >= 1",
     )
     .bind(domain)
     .fetch_all(&mut *db)
     .await?;
     let buildings: Vec<_> = buildings
         .into_iter()
-        .filter_map(|(kind, count)| Some((BuildingTypeEnum::from_id(kind as i16)?, count)))
+        .filter_map(|(kind, condition)| Some((BuildingTypeEnum::from_id(kind as i16)?, condition)))
         .collect();
     let rank = row.get::<i16, _>("organization_type_id") - OrganizationType::Hamlet.to_id();
     let (home, soothed) = home(rank, row.get::<i32, _>("month") as u32, &buildings);

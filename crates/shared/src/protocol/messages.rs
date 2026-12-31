@@ -10,7 +10,7 @@ use crate::protocol::{
 use crate::{
     ActionStatusEnum, ActionTypeEnum, BuildingData, BuildingTypeEnum, Manner, OrganizationSummary, ProfessionEnum,
     ResourceSpecificTypeEnum, RoadChunkSdfData, SlotPosition, StreetData, TerritoryBorderChunkSdfData,
-    TerrainChunkId, UnitData,
+    TerrainChunkId, UnitData, UpkeepRule,
 };
 
 // ─── Client → Server Messages ───────────────────────────────────────
@@ -423,6 +423,10 @@ pub struct EquipItemMsg {
     pub slot: EquipmentSlotEnum,
     pub instance_id: Option<u64>,
 }
+
+/// The player says when craftsmen repair by themselves, in the domain they lead.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+pub struct SetUpkeepMsg(pub UpkeepRule);
 
 /// Client plays with the time of actions. The server listens in dev mode only.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

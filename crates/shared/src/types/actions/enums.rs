@@ -115,12 +115,17 @@ pub enum ActionTypeEnum {
     CraftResource = 6,
     TrainUnit = 7,
     FoundHamlet = 8,
+    Repair = 9,
 }
 
 impl ActionTypeEnum {
-    /// Crafting, harvesting, learning: these repeat by themselves until another order.
+    /// Crafting, harvesting, learning: these repeat by themselves until another order. Repairs
+    /// come by themselves between two rounds.
+    pub const WORKS: [Self; 4] =
+        [Self::CraftResource, Self::HarvestResource, Self::TrainUnit, Self::Repair];
+
     pub fn is_work(self) -> bool {
-        matches!(self, Self::CraftResource | Self::HarvestResource | Self::TrainUnit)
+        Self::WORKS.contains(&self)
     }
 
     pub fn to_id(self) -> i16 {
@@ -138,6 +143,7 @@ impl ActionTypeEnum {
             6 => Some(Self::CraftResource),
             7 => Some(Self::TrainUnit),
             8 => Some(Self::FoundHamlet),
+            9 => Some(Self::Repair),
             _ => None,
         }
     }
@@ -153,6 +159,7 @@ impl ActionTypeEnum {
             Self::CraftResource => "Fabrication",
             Self::TrainUnit => "Formation",
             Self::FoundHamlet => "Fondation",
+            Self::Repair => "Réparation",
         }
     }
 }
@@ -166,6 +173,7 @@ pub enum ActionSpecificTypeEnum {
     HarvestResource = 5,
     CraftResource = 6,
     TrainUnit = 7,
+    Repair = 8,
 }
 
 impl ActionSpecificTypeEnum {
@@ -182,6 +190,7 @@ impl ActionSpecificTypeEnum {
             5 => Some(Self::HarvestResource),
             6 => Some(Self::CraftResource),
             7 => Some(Self::TrainUnit),
+            8 => Some(Self::Repair),
             _ => None,
         }
     }

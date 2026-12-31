@@ -2,7 +2,8 @@
 //! people eat, drink and heat from the lord's belongings. The day a warehouse exists, only this
 //! file changes.
 
-use shared::people::{Catalogue, Need, Stores};
+use shared::goods::draw;
+use shared::people::{Catalogue, Need, Stores, settings};
 use sqlx::PgConnection;
 
 use crate::database::tables::{Goods, Place, stock, transfer};
@@ -70,4 +71,51 @@ pub async fn close_stores(
     .execute(db)
     .await?;
     Ok(())
+}
+
+/// Take parts of materials for a repair: the last item begun waits for the next one. Gives the
+/// quality of each, with the item and the number of whole ones taken, or nothing, and then nothing has
+/// changed, when some are missing. Without `take`, only says so.
+pub async fn take_parts(
+    db: &mut PgConnection,
+    domain: i64,
+    lord: u64,
+    needs: &[(i32, f64)],
+    take: bool,
+) -> Result<Option<Vec<(i32, i32, f64)>>, sqlx::Error> {
+    let from = Place::Person(lord);
+    let there = stock(db, from, 0.0).await?;
+    let started: Vec<(i32, f64)> = sqlx::query_as(
+        "SELECT item_id, parts FROM organizations.started_materials WHERE organization_id = $1",
+    )
+    .bind(domain)
+    .fetch_all(&mut *db)
+    .await?;
+    let mut drawn = Vec::new();
+    for &(item, needed) in needs {
+        let begun = started.iter().find(|one| one.0 == item).map_or(0.0, |one| one.1);
+        let (whole, left) = draw(begun, needed);
+        if there.get(&item).copied().unwrap_or(0) < i64::from(whole) {
+            return Ok(None);
+        }
+        drawn.push((item, whole, left));
+    }
+    let mut taken = Vec::new();
+    for (item, quantity, left) in drawn.into_iter().filter(|_| take) {
+        let goods = Goods::Some { from, item, quantity, least: 0.0 };
+        // The quality of the one begun before is not kept.
+        let quality = if quantity > 0 { transfer(db, goods, None).await? } else { None };
+        taken.push((item, quantity, quality.unwrap_or(settings::ORDINARY_QUALITY)));
+        sqlx::query(
+            "INSERT INTO organizations.started_materials (organization_id, item_id, parts)
+             VALUES ($1, $2, $3)
+             ON CONFLICT (organization_id, item_id) DO UPDATE SET parts = EXCLUDED.parts",
+        )
+        .bind(domain)
+        .bind(item)
+        .bind(left)
+        .execute(&mut *db)
+        .await?;
+    }
+    Ok(Some(taken))
 }

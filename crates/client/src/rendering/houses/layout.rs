@@ -269,15 +269,9 @@ pub struct Look {
 }
 
 impl Look {
-    /// The server knows neither the materials nor the seed yet. Once it does, this is the only
-    /// place to change.
+    /// The server does not know the seed yet. Once it does, this is the only place to change.
     pub fn of(building: u64, level: usize) -> Self {
-        let (wall, roof) = match level {
-            ..=3 => (Wall::Wood, Roof::Thatch),
-            4..=6 => (Wall::HalfTimber, Roof::Tile),
-            7..=9 => (Wall::Sandstone, Roof::Tile),
-            _ => (Wall::Limestone, Roof::Slate),
-        };
+        let (wall, roof) = shared::dwelling_materials(level);
         Look { wall, roof, seed: building as i64 }
     }
 }

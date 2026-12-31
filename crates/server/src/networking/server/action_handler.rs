@@ -145,6 +145,9 @@ pub fn start_action_rpc_handler(
                         .order_work(post, Order::Train(target_profession), vec![unit_id], manner)
                         .await;
                 }
+                ActionRequest::SetUpkeep { player_id, rule } => {
+                    action_processor.set_upkeep(player_id, rule).await;
+                }
                 ActionRequest::EquipItem { player_id, asked } => {
                     action_processor.equip(player_id, asked).await;
                 }
@@ -781,6 +784,7 @@ async fn handle_load_organization_at_cell(
                         named_unit_count: 0,
                         population_capacity: 0,
                         emblem_url: org_data.emblem_url,
+                        upkeep: Default::default(),
                     };
                     bridge_sender.send(BridgeEvent::SendOrganizationAtCell {
                         player_id,
@@ -982,17 +986,17 @@ async fn handle_load_player_data(
     }
 
     let organization = if let Some(ref lord_data) = lord {
-        match sqlx::query_as::<_, (i64, String, i16, Option<i64>, i32, Option<String>)>(
-            "SELECT o.id, o.name, o.organization_type_id, o.leader_unit_id, o.population, o.emblem_url FROM organizations.organizations o WHERE o.leader_unit_id = $1 LIMIT 1",
+        match sqlx::query_as::<_, (i64, String, i16, Option<i64>, i32, Option<String>, f32, f32)>(
+            "SELECT o.id, o.name, o.organization_type_id, o.leader_unit_id, o.population, o.emblem_url, o.repair_below, o.upkeep_below FROM organizations.organizations o WHERE o.leader_unit_id = $1 LIMIT 1",
         ).bind(lord_data.id as i64).fetch_optional(&db_tables.pool).await {
-            Ok(Some((id, name, type_id, leader_id, pop, emblem))) => {
+            Ok(Some((id, name, type_id, leader_id, pop, emblem, objects, buildings))) => {
                 let org_id = id;
                 let named_count: i64 = sqlx::query_scalar(
                     "SELECT COUNT(*) FROM units.units u INNER JOIN organizations.territory_cells tc ON u.current_cell_q = tc.cell_q AND u.current_cell_r = tc.cell_r WHERE tc.organization_id = $1 AND u.is_lord = false"
                 ).bind(org_id).fetch_one(&db_tables.pool).await.unwrap_or(0);
 
                 let building_rows = sqlx::query(
-                    "SELECT building_type_id FROM buildings.buildings_base b INNER JOIN organizations.territory_cells tc ON b.cell_q = tc.cell_q AND b.cell_r = tc.cell_r WHERE tc.organization_id = $1 AND b.is_built = true"
+                    "SELECT building_type_id FROM buildings.buildings_base b INNER JOIN organizations.territory_cells tc ON b.cell_q = tc.cell_q AND b.cell_r = tc.cell_r WHERE tc.organization_id = $1 AND b.is_built AND b.condition >= 1"
                 ).bind(org_id).fetch_all(&db_tables.pool).await.unwrap_or_default();
 
                 let pop_capacity: i32 = building_rows.iter()
@@ -1011,6 +1015,7 @@ async fn handle_load_player_data(
                     named_unit_count: named_count as i32,
                     population_capacity: pop_capacity,
                     emblem_url: emblem,
+                    upkeep: shared::UpkeepRule { objects, buildings },
                 })
             },
             _ => None,
@@ -1369,8 +1374,8 @@ async fn finish_hamlet(
             worked: false,
             chunk,
             quality: shared::people::settings::ORDINARY_QUALITY as f32,
-            durability: 1.0,
-            damage: 0.0,
+            condition: 100.0,
+            lost: 0,
             created_at: now,
         },
     };
@@ -1765,7 +1770,7 @@ async fn calculate_housing_capacity_for_org(db_tables: &DatabaseTables, org_id: 
         r#"SELECT b.building_type_id FROM buildings.buildings_base b
            INNER JOIN organizations.territory_cells tc
                ON b.cell_q = tc.cell_q AND b.cell_r = tc.cell_r
-           WHERE tc.organization_id = $1 AND b.is_built = true"#,
+           WHERE tc.organization_id = $1 AND b.is_built AND b.condition >= 1"#,
     )
     .bind(org_id as i64)
     .fetch_all(&db_tables.pool)
