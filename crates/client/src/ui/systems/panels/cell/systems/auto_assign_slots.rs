@@ -40,7 +40,7 @@ pub fn auto_assign_unslotted_units(
 
     // Get slot configuration for this cell based on building type or terrain
     let cell_data = world_cache.get_cell(&viewed_cell);
-    let building = world_cache.get_building(&viewed_cell);
+    let building = world_cache.building_in_use(&viewed_cell);
 
     let biome = cell_data
         .map(|c| c.biome)

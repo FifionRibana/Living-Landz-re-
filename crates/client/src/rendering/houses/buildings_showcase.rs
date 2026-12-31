@@ -1,4 +1,5 @@
-//! The 47 buildings, small and large, then a forge at twelve angles, without a server.
+//! The 47 buildings, small and large, then a forge at twelve angles, then as it is built and
+//! grows, without a server.
 //!
 //! `cargo vitrine -- --buildings` shows them; the wheel zooms, the left and right arrows
 //! change page.
@@ -6,16 +7,17 @@
 
 use bevy::prelude::*;
 use bevy::sprite_render::Material2dPlugin;
-use shared::BuildingTypeEnum;
 use shared::constants::METRES_PER_UNIT;
 use shared::ground::to_world;
+use shared::grid::GridCell;
 use shared::kit::{BUILDINGS, Roof, Wall};
-use shared::land::Land;
+use shared::land::{Land, Place};
+use shared::{BuildingBaseData, BuildingData, BuildingTypeEnum, Stage, TerrainChunkId, Tier};
 
 use super::atlas::{self, HouseAtlas};
 use super::fold::{Fold, shadows};
 use super::material::{HouseMaterial, ShadowMaterial, YardMaterial};
-use super::pieces::{Laid, Skin, yards_mesh};
+use super::pieces::{Laid, yards_mesh};
 use super::showcase::{CurrentImage, Images, app, asked, save_images};
 
 /// World units per pixel.
@@ -32,6 +34,7 @@ const IMAGES: Images = Images(&[
     ("buildings_5", ZOOM),
     ("buildings_6", ZOOM),
     ("buildings_7_forge", ZOOM),
+    ("buildings_8_chantier", ZOOM),
 ]);
 
 /// The page shown, from 0.
@@ -40,10 +43,36 @@ struct Page(usize);
 
 /// One building on a page.
 struct Shown {
-    kind: BuildingTypeEnum,
-    size: usize,
+    name: String,
+    stages: Vec<Stage>,
     degrees: f32,
     side: f32,
+}
+
+/// A building of size 1 to 3, the last one maybe under way; 0 for its main body alone.
+fn building(kind: BuildingTypeEnum, size: usize, percent: u64) -> BuildingData {
+    let place = Place { x: 0.0, y: 0.0, angle: 0.0, side: 1, largest: if size == 0 { 0 } else { 3 } };
+    // All of them in half-timber, as in the captures.
+    let tier = |site| Some(Tier { wall: Wall::HalfTimber, roof: Roof::Tile, site });
+    let mut tiers = [None; 3];
+    tiers[..size.max(1)].fill(tier(None));
+    if percent < 100 {
+        tiers[size.max(1) - 1] = tier(Some([0, 100]));
+    }
+    let base_data = BuildingBaseData {
+        id: 0,
+        category: kind.category(),
+        building_type_id: kind.to_id(),
+        chunk: TerrainChunkId { x: 0, y: 0 },
+        cell: GridCell { q: 0, r: 0 },
+        place: Some(place),
+        tiers,
+        created_at: 0,
+        quality: 1.0,
+        durability: 1.0,
+        damage: 0.0,
+    };
+    BuildingData { base_data }
 }
 
 pub fn run() {
@@ -94,23 +123,33 @@ fn center(place: usize) -> Vec2 {
 }
 
 fn shown() -> Vec<Shown> {
+    let shown = |name, kind, size, percent, degrees, side| Shown {
+        name,
+        stages: building(kind, size, percent).stages(percent),
+        degrees,
+        side,
+    };
     let kinds = BuildingTypeEnum::iter().filter(|kind| BUILDINGS.contains_key(kind));
     // As in the captures of docs/batiments.
     let mut all: Vec<_> = kinds
-        .flat_map(|kind| [1, 3].map(|size| Shown { kind, size, degrees: -55.0, side: -1.0 }))
+        .flat_map(|kind| [1, 3].map(|size| shown(format!("{kind:?} {size}"), kind, size, 100, -55.0, -1.0)))
         .collect();
     let forges = (0..12).map(|i| {
         let degrees = i as f32 * 30.0 + 5.0;
         let (sin, cos) = degrees.to_radians().sin_cos();
-        Shown { kind: BuildingTypeEnum::Forge, size: 2, degrees, side: if cos < sin { 1.0 } else { -1.0 } }
+        let side = if cos < sin { 1.0 } else { -1.0 };
+        shown("Forge 2".into(), BuildingTypeEnum::Forge, 2, 100, degrees, side)
     });
-    all.resize_with((IMAGES.0.len() - 1) * COLUMNS * ROWS, || Shown {
-        kind: BuildingTypeEnum::Palissade,
-        size: 0,
-        degrees: 0.0,
-        side: 1.0,
+    let whole = [0, 1, 2, 3].map(|size| (size, 100)).into_iter();
+    let sites = [1, 2, 3].into_iter().flat_map(|size| [15, 40, 60, 85].map(|percent| (size, percent)));
+    let sites = whole.chain(sites).map(|(size, percent)| {
+        shown(format!("Forge {size}, {percent} %"), BuildingTypeEnum::Forge, size, percent, -55.0, -1.0)
     });
+    let nothing = || Shown { name: String::new(), stages: vec![], degrees: 0.0, side: 1.0 };
+    all.resize_with((IMAGES.0.len() - 2) * COLUMNS * ROWS, nothing);
     all.extend(forges);
+    all.resize_with((IMAGES.0.len() - 1) * COLUMNS * ROWS, nothing);
+    all.extend(sites);
     all
 }
 
@@ -122,23 +161,17 @@ fn buildings(
     mut shadow_materials: ResMut<Assets<ShadowMaterial>>,
     mut yard_materials: ResMut<Assets<YardMaterial>>,
 ) {
-    let skin = Skin {
-        wall: Wall::HalfTimber,
-        roof: Roof::Tile,
-        // Grassland.
-        ground: [5.0 / 15.0, 5.0 / 15.0, 0.0],
-        seed: 3,
-    };
+    let grassland = [5.0 / 15.0, 5.0 / 15.0, 0.0];
     let house_material = materials.add(HouseMaterial::new(atlas.0.clone()));
     let shadow_material = shadow_materials.add(ShadowMaterial::default());
     let yard_material = yard_materials.add(YardMaterial::default());
-    for (i, Shown { kind, size, degrees, side }) in shown().into_iter().enumerate() {
-        if size == 0 {
+    for (i, Shown { name, stages, degrees, side }) in shown().into_iter().enumerate() {
+        if stages.is_empty() {
             continue;
         }
         let land = Land { origin: Vec2::ZERO, angle: degrees.to_radians(), side };
         let mut fold = Fold::default();
-        let Laid { shadows: cast, yards } = fold.building(kind, size, land, skin);
+        let Laid { shadows: cast, yards } = fold.building(&stages, land, grassland, 3);
         let foot = center(i) - Vec2::Y * 0.2 * CELL.y - to_world(land.at(0.0, 6.0));
         commands.spawn((
             Mesh2d(meshes.add(fold.into_mesh())),
@@ -156,7 +189,7 @@ fn buildings(
             Transform::from_translation(foot.extend(-350.0)),
         ));
         commands.spawn((
-            Text2d::new(format!("{kind:?} {size}")),
+            Text2d::new(name),
             TextFont { font_size: 13.0, ..default() },
             TextColor(Color::BLACK),
             Transform::from_translation((center(i) + Vec2::Y * 0.45 * CELL.y).extend(1.0))

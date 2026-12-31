@@ -21,7 +21,7 @@ use bevy::sprite_render::Material2dPlugin;
 use hexx::{Hex, HexLayout};
 use shared::constants::CHUNK_SIZE;
 use shared::grid::{GridCell, GridConfig};
-use shared::{BuildingTypeEnum, StreetData, TerrainChunkId};
+use shared::{BuildingTypeEnum, Stage, StreetData, TerrainChunkId};
 
 use crate::camera::MainCamera;
 use crate::networking::client::game_client::world_name;
@@ -30,6 +30,7 @@ use crate::rendering::terrain::systems::biome_at;
 use crate::rendering::weather::Weather;
 use crate::state::resources::WorldCache;
 use crate::states::AppState;
+use crate::ui::screens::facts::now;
 use crate::ui::debug::layer_state::{DebugLayer, DebugLayerVisibility};
 use atlas::HouseAtlas;
 use fold::{Fold, House, shadows};
@@ -37,7 +38,7 @@ use layout::{Look, Street};
 use shared::land::{Place, Rect};
 use shared::ground::{in_water, to_ground, to_world};
 use material::HouseMaterial;
-use pieces::{Laid, Skin, yards_mesh};
+use pieces::{Laid, yards_mesh};
 pub use material::ShadowMaterial;
 use material::YardMaterial;
 
@@ -78,12 +79,14 @@ pub fn level(building_type_id: i16) -> Option<usize> {
 }
 
 /// Something built on a cell. Without a place, a dwelling: its houses find theirs.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 struct Built {
     cell: GridCell,
     id: u64,
     kind: BuildingTypeEnum,
     place: Option<Place>,
+    /// What stands of it: a site puts up its pieces one after the other.
+    stages: Vec<Stage>,
 }
 
 impl Built {
@@ -140,6 +143,7 @@ pub fn build_chunks(
     mut ground: ResMut<BuiltGround>,
     weather: Res<Weather>,
     mut snowed: Local<bool>,
+    mut last_look: Local<u64>,
     chunks: Query<(Entity, &HouseChunk)>,
     mut materials: Local<Option<(Handle<HouseMaterial>, Handle<ShadowMaterial>, Handle<YardMaterial>)>>,
 ) {
@@ -148,6 +152,14 @@ pub fn build_chunks(
     if *snowed != snow {
         *snowed = snow;
         cache.mark_buildings_dirty();
+    }
+    // Once a second, the sites may have grown.
+    let now = now();
+    if *last_look != now {
+        *last_look = now;
+        if cache.loaded_buildings().any(|building| building.site().is_some()) {
+            cache.mark_buildings_dirty();
+        }
     }
     if !cache.is_buildings_dirty() {
         return;
@@ -158,9 +170,10 @@ pub fn build_chunks(
     for building in cache.loaded_buildings() {
         let base = &building.base_data;
         let Some(kind) = building.to_building_type() else { continue };
-        let built = Built { cell: base.cell, id: base.id, kind, place: base.place };
+        let stages = building.stages(now);
+        let built = Built { cell: base.cell, id: base.id, kind, place: base.place, stages };
         if built.place.is_some() {
-            lands.insert(built.cell, (base.chunk, built));
+            lands.insert(built.cell, (base.chunk, built.clone()));
         }
         if built.place.is_some() || level(base.building_type_id).is_some() {
             wanted.entry(base.chunk).or_default().push(built);
@@ -172,7 +185,7 @@ pub fn build_chunks(
     let around = |id: &TerrainChunkId, built: &[Built]| {
         let dwellings = built.iter().filter(|b| b.place.is_none());
         let near = dwellings.flat_map(|b| b.cell.neighbors()).filter_map(|cell| lands.get(&cell));
-        let mut near: Vec<Built> = near.filter(|(chunk, _)| chunk != id).map(|(_, b)| *b).collect();
+        let mut near: Vec<Built> = near.filter(|(chunk, _)| chunk != id).map(|(_, b)| Built { stages: vec![], ..b.clone() }).collect();
         near.sort_unstable_by_key(|b| (b.cell.q, b.cell.r));
         near.dedup();
         near
@@ -223,15 +236,13 @@ pub fn build_chunks(
         let mut fold = Fold::default();
         houses.iter().for_each(|house| fold.house(house));
         let mut laid = Laid::default();
-        for Built { cell, id: building, kind, place } in &here {
+        for Built { cell, id: building, kind, place, stages } in &here {
             let Some(place) = place else { continue };
             let center = grid.layout.hex_to_world_pos(cell.to_hex());
             let mut land = place.land();
             land.origin += to_ground(center - origin);
             let ground = biome_at(cache, origin + to_world(land.origin));
-            // The smallest size, until the server knows which ones are built.
-            let size = place.largest.min(1).into();
-            let Laid { shadows, yards } = fold.building(*kind, size, land, Skin::of(*kind, *building, ground));
+            let Laid { shadows, yards } = fold.building(stages, land, ground, *building as i64);
             laid.shadows.extend(shadows);
             laid.yards.extend(yards);
             built.push((center, place.kept(*kind)));

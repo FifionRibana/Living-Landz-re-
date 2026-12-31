@@ -37,7 +37,7 @@ use shared::protocol::messages::{
     LoginSuccessMsg, LordCreateErrorMsg, LordCreatedMsg, LordDataMsg, MoveUnitToSlotMsg,
     OrganizationAtCellMsg, OrganizationLiquidatedMsg, PlayerOrganizationDataMsg,
     PopulationChangedMsg, RequestInventoryMsg, RequestOrganizationAtCellMsg,
-    RoadChunkSdfUpdateMsg, StreetsUpdateMsg, TerrainChunkDataMsg, TerritoryBorderSdfUpdateMsg,
+    RoadChunkSdfUpdateMsg, BuildingUpdateMsg, StreetsUpdateMsg, TerrainChunkDataMsg, TerritoryBorderSdfUpdateMsg,
     TerritoryContourUpdateMsg, UnitPositionUpdatedMsg, UnitProfessionChangedMsg,
     UnitSlotUpdatedMsg, UnitWorkStatusUpdateMsg,
 };
@@ -279,7 +279,7 @@ impl Plugin for GameClientPlugin {
             (
                 receive_unit_profession_changed,
                 receive_unit_work_status_update,
-                (receive_road_chunk_sdf_update, receive_streets_update),
+                (receive_road_chunk_sdf_update, receive_streets_update, receive_building_update),
                 receive_territory_contour_update,
                 receive_territory_border_sdf_update,
                 receive_hamlet_founded,
@@ -1567,6 +1567,28 @@ fn receive_streets_update(
     for mut receiver in receivers.iter_mut() {
         for msg in receiver.receive() {
             cache.insert_streets(msg.chunk_id, msg.streets);
+        }
+    }
+}
+
+/// Something was built, grows or was removed, by anyone.
+fn receive_building_update(
+    mut receivers: Query<&mut MessageReceiver<BuildingUpdateMsg>>,
+    mut cache: Option<ResMut<WorldCache>>,
+) {
+    let Some(cache) = &mut cache else { return };
+    for mut receiver in receivers.iter_mut() {
+        for BuildingUpdateMsg { cell, building } in receiver.receive() {
+            let Some(building) = building else {
+                cache.remove_building(&cell);
+                continue;
+            };
+            // The houses of the chunk beside may have to make way.
+            let TerrainChunkId { x, y } = building.base_data.chunk;
+            let mut around = (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| TerrainChunkId { x: x + dx, y: y + dy }));
+            if around.any(|chunk| cache.get_terrain(&world_name(), &chunk).is_some()) {
+                cache.insert_buildings(&[building]);
+            }
         }
     }
 }

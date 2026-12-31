@@ -10,8 +10,8 @@ use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use shared::ground::to_world;
-use shared::kit::{BUILDINGS, Cover, Manner, Matter, Piece, PieceKind, Rgb, Roof, Top, Wall, pieces};
-use shared::BuildingTypeEnum;
+use shared::Stage;
+use shared::kit::{BUILDINGS, Cover, Matter, Piece, PieceKind, Rgb, Roof, Top, Wall};
 use shared::land::{Land, Rect};
 
 use super::atlas::{has, size, uv};
@@ -45,16 +45,6 @@ pub struct Skin {
     /// The biomes under it, see `biome_at`.
     pub ground: Rgb,
     pub seed: i64,
-}
-
-impl Skin {
-    /// The server does not know the materials yet. Once it does, this is the only place to
-    /// change.
-    pub fn of(kind: BuildingTypeEnum, building: u64, ground: Rgb) -> Self {
-        let public = BUILDINGS.get(&kind).is_some_and(|b| b.manner == Manner::Public);
-        let wall = if public { Wall::Sandstone } else { Wall::HalfTimber };
-        Skin { wall, roof: Roof::Tile, ground, seed: building as i64 }
-    }
 }
 
 /// What a building leaves on the ground.
@@ -177,13 +167,18 @@ fn house(piece: &'static Piece, rank: usize, land: &Land, skin: &Skin) -> House 
 }
 
 impl Fold {
-    /// A building of size 1 to 3, or its main body for 0.
-    pub fn building(&mut self, kind: BuildingTypeEnum, size: usize, land: Land, skin: Skin) -> Laid {
+    /// A building, or what stands of it. `ground`: the biomes under it, see `biome_at`.
+    pub fn building(&mut self, stages: &[Stage], land: Land, ground: Rgb, seed: i64) -> Laid {
         let mut laid = Laid::default();
-        for (i, piece) in pieces(kind, size).enumerate() {
-            self.building_piece(piece, i, &land, &skin, &mut laid);
+        let mut rank = 0;
+        for Stage { wall, roof, pieces } in stages {
+            let skin = Skin { wall: *wall, roof: *roof, ground, seed };
+            for piece in *pieces {
+                self.building_piece(piece, rank, &land, &skin, &mut laid);
+                rank += 1;
+            }
         }
-        self.stand_on(skin.ground);
+        self.stand_on(ground);
         laid
     }
 
@@ -680,6 +675,8 @@ struct Sheet {
 #[cfg(test)]
 mod tests {
     use serde::Deserialize;
+    use shared::BuildingTypeEnum;
+    use shared::kit::pieces;
 
     use super::*;
 
@@ -769,9 +766,11 @@ mod tests {
                         angle: step as f32 * TAU / 24.0 + 0.01,
                         side: if step % 2 == 0 { 1.0 } else { -1.0 },
                     };
-                    let skin = Skin { wall: Wall::Sandstone, roof: Roof::Tile, ground: GROUND, seed: step };
+                    let sizes = BUILDINGS[kind].sizes[..size].iter();
+                    let stages: Vec<_> =
+                        sizes.map(|pieces| Stage { wall: Wall::Sandstone, roof: Roof::Tile, pieces }).collect();
                     let mut fold = Fold::default();
-                    fold.building(*kind, size, land, skin);
+                    fold.building(&stages, land, GROUND, step);
                     assert!(fold.triangles() <= 320, "{kind:?}: {}", fold.triangles());
                     all += fold.triangles();
                     count += 1;

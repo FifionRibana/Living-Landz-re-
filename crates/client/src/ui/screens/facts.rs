@@ -201,9 +201,9 @@ impl Facts<'_> {
             .collect()
     }
 
-    /// The building of a cell, or its land.
+    /// The building of a cell, a site included, or its land.
     pub fn place(&self, cell: &GridCell) -> String {
-        match self.building(cell) {
+        match self.world.get_building(cell).and_then(|b| b.to_building_type()) {
             Some(kind) => self.building_name(kind),
             None => self.land(cell),
         }
@@ -225,9 +225,9 @@ impl Facts<'_> {
         text::list(forest.species.iter().filter_map(|id| self.game.tree_name(*id, FRENCH)))
     }
 
-    /// What people built there.
+    /// What people built there, once it is finished.
     pub fn building(&self, cell: &GridCell) -> Option<BuildingTypeEnum> {
-        self.world.get_building(cell).and_then(|b| b.to_building_type())
+        self.world.get_building(cell).and_then(|b| b.in_use())
     }
 
     /// Land seen, dry, with nothing on it.
