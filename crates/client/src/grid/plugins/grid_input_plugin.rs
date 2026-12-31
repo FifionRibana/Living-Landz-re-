@@ -15,6 +15,7 @@ impl Plugin for GridInputPlugin {
             .add_systems(
                 Update,
                 (
+                    input::handlers::paint_fields,
                     input::handlers::handle_hexagon_selection,
                     input::handlers::handle_cell_view_entry,
                     input::handlers::handle_map_right_click,

@@ -324,6 +324,8 @@ pub(super) fn ask(
         GameView::Map | GameView::Cell if *overlay.get() == Overlay::None => {
             chosen.primary().map(|id| vec![id])
         }
+        // The forecast of the fields depends on the farmers.
+        GameView::Map if *overlay.get() == Overlay::Works && nav.paints_fields() => Some(vec![]),
         _ => None,
     };
     let fresh = |at: f32| now - at < FRESH;

@@ -19,6 +19,8 @@ pub struct GameDataCache {
     pub tree_species: Vec<shared::TreeSpecies>,
     /// Skills, trades, needs and traits.
     pub people: shared::people::Catalogue,
+    /// What can be grown.
+    pub farming: shared::farming::Farming,
     /// Translations indexed by (entity_type, entity_id, language_id, field) → value
     translations: HashMap<(String, i32, i16, String), String>,
     pub loaded: bool,
@@ -37,6 +39,7 @@ impl GameDataCache {
         self.harvest_yields = payload.harvest_yields;
         self.tree_species = payload.tree_species;
         self.people = payload.people;
+        self.farming = payload.farming;
 
         self.translations.clear();
         for t in payload.translations {

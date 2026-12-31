@@ -16,7 +16,7 @@ use super::resources::{CellState, UnitSelectionState};
 use super::theme::Theme;
 use super::widgets::{TokenMaterial, WheelMaterial};
 use crate::camera::MainCamera;
-use crate::grid::resources::SelectedHexes;
+use crate::grid::resources::{FieldBrush, SelectedHexes};
 use crate::state::resources::{GameDataCache, WorldCache};
 use crate::states::{AppState, GameView, Overlay};
 
@@ -27,6 +27,7 @@ pub mod domain;
 pub mod events;
 pub mod facts;
 pub mod families;
+pub mod fields;
 pub mod frame;
 pub mod header;
 pub mod map;
@@ -62,6 +63,7 @@ impl Plugin for ScreensPlugin {
         app.insert_resource(nav)
             .init_resource::<facts::Portraits>()
             .init_resource::<question::Question>()
+            .init_resource::<fields::Fields>()
             .configure_sets(
                 Update,
                 ScreenSet
@@ -82,7 +84,7 @@ impl Plugin for ScreensPlugin {
                         person::update,
                     ),
                     (
-                        works::update,
+                        (fields::follow, works::update).chain(),
                         todo::update,
                         time::update,
                         events::update,
@@ -156,6 +158,10 @@ impl Nav {
 
     pub fn draws_streets(&self) -> bool {
         self.at(Group::Works) == works::STREETS
+    }
+
+    pub fn paints_fields(&self) -> bool {
+        self.at(Group::Works) == works::FIELDS
     }
 
     pub fn pace(&self) -> Pace {
@@ -243,6 +249,10 @@ pub enum Group {
     Messages,
     Works,
     Home,
+    /// Crops, or orchards.
+    PlantKind,
+    /// The one being painted: see `fields`.
+    Plant,
     Todo,
     Region,
     Event,
@@ -287,7 +297,7 @@ pub enum Go {
     Tab(Group, usize),
     /// Another page, chosen in the list of the encyclopedia.
     Entry(Subject),
-    /// Forget the street drawn.
+    /// Forget the street or the fields drawn.
     Erase,
 }
 
@@ -362,6 +372,7 @@ fn follow_clicks(
     mut selected: ResMut<SelectedHexes>,
     mut inside: ResMut<CellState>,
     mut camera: Single<&mut Transform, With<MainCamera>>,
+    mut brush: ResMut<FieldBrush>,
 ) {
     // Touching a cell of the map opens its sheet again.
     if selected.is_changed() && !selected.ids.is_empty() && nav.closed {
@@ -459,7 +470,10 @@ fn follow_clicks(
                 }
             }
             Go::Entry(subject) => nav.entry = Some(*subject),
-            Go::Erase => selected.clear(),
+            Go::Erase => {
+                selected.clear();
+                brush.cells.clear();
+            }
         }
     }
 }

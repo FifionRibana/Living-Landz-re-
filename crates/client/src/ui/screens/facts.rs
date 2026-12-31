@@ -9,6 +9,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use shared::atlas::BuildingAtlas;
+use shared::farming::Plant;
 use shared::grid::GridCell;
 use shared::{
     ActionStatusEnum, BiomeTypeEnum, BuildingTypeEnum, ProfessionEnum, UnitData,
@@ -205,11 +206,19 @@ impl Facts<'_> {
             .collect()
     }
 
-    /// The building of a cell, a site included, or its land.
+    /// Whether what the server says of the land or of the people has just changed.
+    pub fn changed(&self) -> bool {
+        self.world.is_changed() || self.game.is_changed() || self.outlook.is_changed()
+    }
+
+    /// The building of a cell, a site included, its field, or its land.
     pub fn place(&self, cell: &GridCell) -> String {
         match self.world.get_building(cell).and_then(|b| b.to_building_type()) {
             Some(kind) => self.building_name(kind),
-            None => self.land(cell),
+            None => match self.world.field(cell).and_then(|field| field.crop) {
+                Some(plant) => Key::FieldOf.with(self.plant_name(plant)),
+                None => self.land(cell),
+            },
         }
     }
 
@@ -222,7 +231,7 @@ impl Facts<'_> {
 
     /// The species of the forest, the main one first.
     pub fn trees(&self, cell: &GridCell) -> Option<String> {
-        if self.world.get_building(cell).is_some() {
+        if self.world.get_building(cell).is_some() || self.world.field(cell).is_some() {
             return None;
         }
         let forest = self.world.get_cell(cell)?.forest.filter(|forest| forest.density > 0.0)?;
@@ -238,6 +247,7 @@ impl Facts<'_> {
     pub fn can_build(&self, cell: &GridCell) -> bool {
         use BiomeTypeEnum::*;
         self.world.get_building(cell).is_none()
+            && self.world.field(cell).is_none()
             && self.world.get_cell(cell).is_some_and(|data| {
                 !matches!(data.biome, Undefined | Ocean | DeepOcean | Lake | River)
             })
@@ -267,6 +277,15 @@ impl Facts<'_> {
 
     pub fn building_image(&self, kind: BuildingTypeEnum) -> Option<Handle<Image>> {
         self.atlas.get_sprite(kind, 0).cloned()
+    }
+
+    /// A crop, or fruit trees.
+    pub fn plant_name(&self, id: i16) -> String {
+        let name = match self.game.farming.plant(id) {
+            Some(Plant::Orchard(orchard)) => self.game.tree_name(orchard.params.tree_type_id, FRENCH),
+            _ => self.game.name("crop", id.into(), FRENCH),
+        };
+        name.unwrap_or_else(|| Key::Unknown.into())
     }
 
     pub fn item(&self, id: i32) -> String {

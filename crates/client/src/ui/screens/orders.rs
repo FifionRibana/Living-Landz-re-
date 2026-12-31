@@ -4,13 +4,13 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use shared::constants::CHUNK_SIZE;
 use shared::grid::{GridCell, GridConfig};
-use shared::protocol::messages::{DebugTimeMsg, EquipItemMsg};
+use shared::protocol::messages::{DebugTimeMsg, EquipItemMsg, PaintFieldsMsg};
 use shared::{BuildingTypeEnum, Manner, ProfessionEnum, ResourceSpecificTypeEnum, TerrainChunkId, UpkeepRule};
 
 use super::question::{Question, Work};
 use super::sheet::Page;
 use super::{Group, Nav, facts::Facts};
-use crate::grid::resources::SelectedHexes;
+use crate::grid::resources::{FieldBrush, SelectedHexes, Tool, Verdicts};
 use crate::networking::client::game_client::*;
 use crate::states::{GameView, Overlay};
 use crate::ui::resources::{CellState, UnitSelectionState};
@@ -30,6 +30,8 @@ pub enum Order {
     Explore,
     /// Along the preview, from the first cell chosen to the last.
     Street,
+    /// The cells painted, with the plant chosen or back to the grass.
+    Fields,
     /// The chosen person learns a trade, where they are.
     Train(ProfessionEnum),
     Dissolve,
@@ -58,6 +60,7 @@ pub(super) struct Orders<'w> {
     gathers: MessageWriter<'w, SendActionHarvestResource>,
     explores: MessageWriter<'w, SendActionExplore>,
     streets: MessageWriter<'w, SendActionBuildRoad>,
+    fields: MessageWriter<'w, SendPaintFields>,
     trainings: MessageWriter<'w, SendActionTrainUnit>,
     ends: MessageWriter<'w, SendLiquidateOrganization>,
     debug: MessageWriter<'w, SendDebugTime>,
@@ -76,6 +79,8 @@ pub(super) fn send(
     chosen: Res<UnitSelectionState>,
     mut nav: ResMut<Nav>,
     mut orders: Orders,
+    mut brush: ResMut<FieldBrush>,
+    verdicts: Res<Verdicts>,
 ) {
     for (interaction, order) in &clicked {
         if *interaction != Interaction::Pressed {
@@ -90,6 +95,16 @@ pub(super) fn send(
                     });
                     selected.clear();
                 }
+                continue;
+            }
+            Order::Fields => {
+                let plant = match brush.tool {
+                    Some(Tool::Plant(id)) => Some(id),
+                    Some(Tool::Grass) => None,
+                    None => continue,
+                };
+                orders.fields.write(SendPaintFields(PaintFieldsMsg { plant, cells: verdicts.accepted() }));
+                brush.cells.clear();
                 continue;
             }
             Order::Train(target_profession) => {
@@ -200,6 +215,7 @@ pub(super) fn send(
                 });
             }
             Order::Street
+            | Order::Fields
             | Order::Train(_)
             | Order::Dissolve
             | Order::Speed(_)

@@ -1,9 +1,10 @@
-//! Works: streets, houses, and later extensions and repairs.
+//! Works: streets, houses, fields, and later extensions and repairs.
 
 use bevy::prelude::*;
 use shared::grid::{GridCell, GridConfig};
 
 use super::facts::Facts;
+use super::fields::Fields;
 use super::frame::*;
 use super::orders::Order;
 use super::sheet::{HOMES, Offer, build_offer, costs, picture, time_left};
@@ -14,15 +15,17 @@ use crate::ui::text::Key;
 use crate::ui::theme;
 use crate::ui::widgets::*;
 
-const TABS: [(&str, Key); 4] = [
+const TABS: [(&str, Key); 5] = [
     ("route", Key::Streets),
     ("maison", Key::Homes),
+    ("epi", Key::Fields),
     ("monte", Key::Extend),
     ("marteau", Key::Repair),
 ];
 /// The tab where streets are drawn.
 pub const STREETS: usize = 0;
 pub const HOMES_TAB: usize = 1;
+pub const FIELDS: usize = 2;
 
 #[derive(PartialEq)]
 pub struct Works {
@@ -34,6 +37,7 @@ pub struct Works {
     /// A home can be built on the chosen cell.
     pub free: bool,
     pub sites: usize,
+    pub fields: Fields,
 }
 
 pub(super) fn update(
@@ -46,6 +50,7 @@ pub(super) fn update(
     selected: Res<SelectedHexes>,
     road: Res<RoadPreview>,
     grid: Res<GridConfig>,
+    fields: Res<Fields>,
 ) {
     let works = (*overlay.get() == Overlay::Works).then(|| Works {
         tab: nav.at(Group::Works),
@@ -67,6 +72,7 @@ pub(super) fn update(
             .last()
             .is_some_and(|hex| facts.can_build(&GridCell::from_hex(hex))),
         sites: facts.tasks().iter().filter(|task| task.is_site()).count(),
+        fields: fields.clone(),
     });
     show(&mut commands, &mut kit, &drawn, works);
 }
@@ -107,8 +113,9 @@ impl Region for Works {
             rule(p);
             match self.tab {
                 STREETS => self.streets(p, kit),
-                1 => self.homes(p, kit),
-                2 => note(p, &theme, Key::ExtendLater),
+                HOMES_TAB => self.homes(p, kit),
+                FIELDS => self.fields.draw(p, kit),
+                3 => note(p, &theme, Key::ExtendLater),
                 _ => note(p, &theme, Key::RepairLater),
             }
             rule(p);
