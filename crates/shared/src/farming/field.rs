@@ -79,6 +79,11 @@ impl Climate {
 }
 
 impl Field {
+    /// Whether a cell beside is of the same field.
+    pub fn is_same_field(&self, other: &Self) -> bool {
+        !self.is_left() && (self.crop, self.row_angle, self.farm) == (other.crop, other.row_angle, other.farm)
+    }
+
     /// Given back to the grass. The row stays: this land remembers what it was worth.
     pub fn is_left(&self) -> bool {
         self.crop.is_none() && self.farm.is_none() && self.rotation.is_empty()

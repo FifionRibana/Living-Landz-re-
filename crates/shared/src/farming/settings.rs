@@ -3,7 +3,7 @@ use std::sync::LazyLock;
 
 use serde::Deserialize;
 
-use super::Stage;
+use super::{Stage, Task};
 use crate::BiomeTypeEnum;
 
 const FILE: &str = include_str!("../../../../tools/game_seed/data/cultures.json");
@@ -50,6 +50,14 @@ pub struct Settings {
     /// A ripe field waits this long, then loses this part of its harvest a day.
     pub spoil_after_days: f64,
     pub spoil_per_day: f64,
+    /// The part of the work of a cycle that each task takes.
+    pub task_shares: HashMap<Task, f64>,
+    /// The stages from which the crop asks for care once more.
+    pub care_from: Vec<Stage>,
+    /// Kilos of a dose of manure.
+    pub manure_kilos: f64,
+    /// Between two pickings of an orchard.
+    pub picking_days: f64,
 }
 
 /// The fertility of a land never worked. Nothing where no plant can live.

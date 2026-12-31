@@ -7,6 +7,7 @@ mod ground;
 mod growth;
 mod settings;
 mod soil;
+mod works;
 
 #[cfg(test)]
 mod tests;
@@ -17,3 +18,4 @@ pub use ground::*;
 pub use growth::*;
 pub use settings::*;
 pub use soil::*;
+pub use works::*;

@@ -16,7 +16,11 @@
     "orchard_full_days": 120,
     "orchard_h": 3.5,
     "spoil_after_days": 6,
-    "spoil_per_day": 0.12
+    "spoil_per_day": 0.12,
+    "task_shares": {"harvest": 0.35, "sow": 0.10, "care": 0.30, "plough": 0.25},
+    "care_from": ["sprout", "green", "flower"],
+    "manure_kilos": 100,
+    "picking_days": 7
   },
   "crops": [
     {"id": 1, "slug": "wheat", "name": "Wheat", "name_fr": "Blé", "kind": "cereal", "temp_min": 3, "temp_best": 14, "frost_kills_below": -12, "water": "any", "item": "wheat", "yield": 180, "soil_cost": 8, "ripe": "#c0a66b", "flower": null, "row_m": 0.9, "pattern": "plein", "height_m": 1.1, "work_h": 10},

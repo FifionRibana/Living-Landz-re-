@@ -6,7 +6,7 @@ use super::{CropParams, CropWater, FARMING, OrchardParams, fertility_effect};
 /// The water of a land where nothing tells it, from 0, dry, to 1, flooded.
 pub const ORDINARY_WATER: f64 = 0.5;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Encode, Decode, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Encode, Decode, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Stage {
     Ploughed,
@@ -74,7 +74,7 @@ pub fn picking(orchard: &OrchardParams, month: u32, age_days: f64, level: f64, f
 }
 
 /// How much longer the work is, `distance` cells away from the farm. The yield does not change.
-fn remoteness(distance: u32) -> f64 {
+pub fn remoteness(distance: u32) -> f64 {
     1.0 + FARMING.travel_per_cell * f64::from(distance.saturating_sub(1))
 }
 

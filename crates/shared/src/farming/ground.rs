@@ -117,7 +117,7 @@ fn roads(new: HashSet<GridCell>, land: &impl Fn(&GridCell) -> Option<Land>) -> H
 }
 
 /// Whether a plant can give anything where the mean of the year is `mean` °C.
-fn suits_climate(plant: Plant, mean: f64) -> Result<(), Refusal> {
+pub fn suits_climate(plant: Plant, mean: f64) -> Result<(), Refusal> {
     match plant {
         Plant::Crop(_) => {
             let climate = Climate { mean, water: super::ORDINARY_WATER, today: 0.0, speed: 1.0 };
@@ -132,8 +132,13 @@ fn suits_climate(plant: Plant, mean: f64) -> Result<(), Refusal> {
 /// The days before a crop is ripe, sown today or after the last frost that would kill it. Nothing
 /// when no year is long enough, nor for an orchard.
 pub fn days_to_harvest(plant: Plant, climate: &Climate) -> Option<f64> {
+    days_from(0.0, plant, climate)
+}
+
+/// The same for a crop that has already grown so much.
+pub fn days_from(growth: f64, plant: Plant, climate: &Climate) -> Option<f64> {
     let Plant::Crop(crop) = plant else { return None };
-    let (mut grown, mut day) = (0.0, 0.0);
+    let (mut grown, mut day) = (growth, 0.0);
     while day < 2.0 * DAYS {
         // The seasons stay those of the calendar.
         let today = temperature(climate.mean, (climate.today + day).floor());
