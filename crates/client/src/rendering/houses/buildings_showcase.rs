@@ -1,5 +1,6 @@
 //! The 47 buildings, small and large, then a forge at twelve angles, then as it is built and
-//! grows, then those that smoke or turn at work, without a server.
+//! grows, then those that smoke or turn at work, then some under the snow, without a
+//! server.
 //!
 //! `cargo vitrine -- --buildings` shows them; the wheel zooms, the left and right arrows
 //! change page.
@@ -36,6 +37,9 @@ const IMAGES: Images = Images(&[
     ("buildings_7_forge", ZOOM),
     ("buildings_8_chantier", ZOOM),
     ("buildings_9_travail", ZOOM),
+    ("buildings_10_neige", ZOOM),
+    ("buildings_11_neige", ZOOM),
+    ("buildings_12_neige", ZOOM),
 ]);
 
 /// The page shown, from 0.
@@ -48,6 +52,7 @@ struct Shown {
     stages: Vec<Stage>,
     degrees: f32,
     side: f32,
+    snow: bool,
 }
 
 /// A building of size 1 to 3, the last one maybe under way; 0 for its main body alone.
@@ -131,6 +136,7 @@ fn shown() -> Vec<Shown> {
         stages: building(kind, size, percent).stages(percent),
         degrees,
         side,
+        snow: false,
     };
     let kinds = BuildingTypeEnum::iter().filter(|kind| BUILDINGS.contains_key(kind));
     // As in the captures of docs/batiments.
@@ -158,13 +164,18 @@ fn shown() -> Vec<Shown> {
         shown.stages.iter_mut().for_each(|stage| stage.worked = true);
         shown
     });
-    let nothing = || Shown { name: String::new(), stages: vec![], degrees: 0.0, side: 1.0 };
-    all.resize_with((IMAGES.0.len() - 3) * COLUMNS * ROWS, nothing);
+    let snowy = BuildingTypeEnum::iter().filter(|kind| BUILDINGS.contains_key(kind)).map(|kind| {
+        Shown { snow: true, ..shown(format!("{kind:?} 3, neige"), kind, 3, 100, -55.0, -1.0) }
+    });
+    let nothing = || Shown { name: String::new(), stages: vec![], degrees: 0.0, side: 1.0, snow: false };
+    all.resize_with(6 * COLUMNS * ROWS, nothing);
     all.extend(forges);
-    all.resize_with((IMAGES.0.len() - 2) * COLUMNS * ROWS, nothing);
+    all.resize_with(7 * COLUMNS * ROWS, nothing);
     all.extend(sites);
-    all.resize_with((IMAGES.0.len() - 1) * COLUMNS * ROWS, nothing);
+    all.resize_with(8 * COLUMNS * ROWS, nothing);
     all.extend(at_work);
+    all.resize_with(9 * COLUMNS * ROWS, nothing);
+    all.extend(snowy);
     all
 }
 
@@ -182,12 +193,12 @@ fn buildings(
     let shadow_material = shadow_materials.add(ShadowMaterial::default());
     let yard_material = yard_materials.add(YardMaterial::default());
     let smoke_material = smoke_materials.add(SmokeMaterial::default());
-    for (i, Shown { name, stages, degrees, side }) in shown().into_iter().enumerate() {
+    for (i, Shown { name, stages, degrees, side, snow }) in shown().into_iter().enumerate() {
         if stages.is_empty() {
             continue;
         }
         let land = Land { origin: Vec2::ZERO, angle: degrees.to_radians(), side };
-        let mut fold = Fold::default();
+        let mut fold = Fold::new(snow);
         let mut laid = Laid::default();
         fold.building(&stages, land, grassland, 3, &mut laid);
         let foot = center(i) - Vec2::Y * 0.2 * CELL.y - to_world(land.at(0.0, 6.0));

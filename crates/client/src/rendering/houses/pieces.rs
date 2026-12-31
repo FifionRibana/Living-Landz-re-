@@ -16,7 +16,7 @@ use shared::kit::{BUILDINGS, Cover, Matter, Piece, PieceKind, Rgb, Roof, Top, Wa
 use shared::land::{Land, Rect};
 
 use super::atlas::{has, size, uv};
-use super::fold::{Fold, House, Paint, Shadow, along, light, scaled, seen, side, wall_light};
+use super::fold::{Fold, House, Paint, SNOW, Shadow, along, light, scaled, seen, side, wall_light};
 
 /// The bare pieces are painted almost white: this is the colour to divide by.
 const NEUTRAL: Rgb = [0.86, 0.84, 0.80];
@@ -90,8 +90,8 @@ fn bare(color: Rgb) -> Rgb {
     std::array::from_fn(|i| color[i] / NEUTRAL[i])
 }
 
-fn roof_cell(roof: Roof) -> String {
-    format!("toit/{}/0", roof.piece())
+fn roof_cell(roof: Roof, snow: bool) -> String {
+    format!("toit/{}/0{}", roof.piece(), if snow { "/neige" } else { "" })
 }
 
 /// The four sides of a volume, as steps along x and y.
@@ -249,7 +249,7 @@ impl Fold {
         let mut casts = (width, depth, z + height);
         match piece.kind {
             PieceKind::House => {
-                let house = house(piece, rank, land, skin);
+                let house = House { snow: self.snow, ..house(piece, rank, land, skin) };
                 self.house(&house);
                 let high = house.walls_height() + width.min(depth) * 0.35;
                 casts = if piece.face % 2 == 0 { (width, depth, high) } else { (depth, width, high) };
@@ -399,9 +399,10 @@ impl Fold {
             _ => None,
         };
         let sheet = Sheet {
-            cell: kit.map_or("nu/plomb".into(), roof_cell),
+            cell: kit.map_or("nu/plomb".into(), |roof| roof_cell(roof, self.snow)),
             tint: match roof {
                 Some(Cover::Roof(_)) => WHITE,
+                _ if self.snow => bare(SNOW),
                 Some(Cover::Matter(matter)) => bare(matter.color()),
                 None => tint,
             },
@@ -458,7 +459,7 @@ impl Fold {
                         let (low, top) = (high + rise - 0.2, high + rise + 0.06);
                         self.plain(
                             &[at(-long, s, low), at(long, s, low), at(long, 0.0, top), at(-long, 0.0, top)],
-                            scaled(roof.color(), 0.8),
+                            if self.snow { SNOW } else { scaled(roof.color(), 0.8) },
                         );
                     }
                 }
@@ -513,6 +514,7 @@ impl Fold {
             }
             _ => {
                 let color = match roof {
+                    _ if self.snow => bare(SNOW),
                     Some(Cover::Matter(matter)) => bare(matter.color()),
                     _ => scaled(tint, 1.06),
                 };
@@ -611,7 +613,7 @@ impl Fold {
                 self.plain(&ring(top_radius, high), [0.2, 0.17, 0.15]);
                 self.plain(&ring(top_radius * 0.7, high + 0.02), [0.13, 0.1, 0.09]);
             }
-            Top::Flat => self.plain(&ring(top_radius, high), scaled(tint, 0.9)),
+            Top::Flat => self.plain(&ring(top_radius, high), if self.snow { SNOW } else { scaled(tint, 0.9) }),
             top => {
                 let (eave, rise, steps): (f32, f32, &[f32]) = if top == Top::Dome {
                     (0.12, 0.85, &[0.0, 0.35, 0.7, 1.05, 1.57])
@@ -621,14 +623,14 @@ impl Fold {
                 let reach = top_radius + eave;
                 let rise = piece.top_height.unwrap_or(reach * rise);
                 let (cell, tint, sheet) = match roof {
-                    Cover::Roof(roof) => (roof_cell(roof), WHITE, 18.0),
+                    Cover::Roof(roof) => (roof_cell(roof, self.snow), WHITE, 18.0),
                     Cover::Matter(matter) => {
                         let cell = match matter {
                             Matter::Earth | Matter::Grass | Matter::Charcoal => "nu/terre",
                             Matter::Canvas => "nu/toile",
                             _ => "nu/plomb",
                         };
-                        (cell.into(), bare(matter.color()), 8.0)
+                        (cell.into(), bare(if self.snow { SNOW } else { matter.color() }), 8.0)
                     }
                 };
                 let width = TAU * reach / SIDES as f32;
@@ -820,6 +822,27 @@ mod tests {
             assert_eq!(busy.smokes.len(), pieces.iter().filter(|p| p.smoke.is_some()).count(), "{kind:?}");
             let sails = pieces.iter().filter(|p| p.kind == PieceKind::Sails).count();
             assert_eq!((busy.sails.triangles(), folds[0] - folds[1]), (8 * sails, 8 * sails), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn snow_changes_only_the_roofs() {
+        let land = Land { origin: Vec2::ZERO, angle: 0.4, side: 1.0 };
+        for (kind, building) in BUILDINGS.iter() {
+            // Without the houses, whose windows are drawn after the roof.
+            let pieces = building.sizes.iter().flatten().filter(|p| p.kind != PieceKind::House);
+            let pieces: Vec<_> = pieces.collect();
+            let [bare, snowy] = [false, true].map(|snow| {
+                let skin = Skin { wall: Wall::Sandstone, roof: Roof::Tile, ground: GROUND, seed: 3 };
+                let mut fold = Fold::new(snow);
+                for piece in &pieces {
+                    fold.building_piece(piece, 0, &land, &skin, false, &mut Laid::default());
+                }
+                fold
+            });
+            assert_eq!(bare.weighted_means()[..3], snowy.weighted_means()[..3], "{kind:?}");
+            let roofs = pieces.iter().any(|p| matches!(p.kind, PieceKind::Hall | PieceKind::Nave | PieceKind::Tower));
+            assert!(!roofs || bare.weighted_means() != snowy.weighted_means(), "{kind:?}");
         }
     }
 

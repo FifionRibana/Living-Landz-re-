@@ -78,6 +78,8 @@ pub(super) enum Paint {
 /// Triangles of many houses. Positions are in metres on the ground.
 #[derive(Default)]
 pub struct Fold {
+    /// Whether snow lies on the roofs of the buildings. A house has its own word.
+    pub snow: bool,
     positions: Vec<Vec3>,
     uvs: Vec<[f32; 2]>,
     colors: Vec<[f32; 4]>,
@@ -86,6 +88,9 @@ pub struct Fold {
     turning: Vec<[f32; 4]>,
     indices: Vec<u32>,
 }
+
+/// The snow where the atlas has no piece for it.
+pub(super) const SNOW: [f32; 3] = [0.86, 0.88, 0.92];
 
 /// The numbers a house draws, one after the other.
 struct Draws {
@@ -242,6 +247,10 @@ impl Fold {
             self.chimney(foot, u, v, walls_height + shape.rise);
         }
         self.stand_on(house.ground);
+    }
+
+    pub fn new(snow: bool) -> Self {
+        Fold { snow, ..default() }
     }
 
     /// The ground under all that was folded since the last call.
@@ -452,7 +461,7 @@ impl Fold {
         );
         if !pointed {
             let z = top - 0.28 * rise / half;
-            let color = if house.snow { [0.86, 0.88, 0.92] } else { scaled(edge, 1.25 * shade) };
+            let color = if house.snow { SNOW } else { scaled(edge, 1.25 * shade) };
             self.plain(
                 &[
                     at(-high, back + 0.28, z),

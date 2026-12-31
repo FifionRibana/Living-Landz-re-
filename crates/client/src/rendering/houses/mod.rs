@@ -238,7 +238,7 @@ pub fn build_chunks(
             house.snow = snow;
             house.ground = biome_at(cache, origin + to_world(house.center));
         }
-        let mut fold = Fold::default();
+        let mut fold = Fold::new(snow);
         houses.iter().for_each(|house| fold.house(house));
         let mut laid = Laid::default();
         for Built { cell, id: building, kind, place, stages } in &here {
