@@ -47,6 +47,9 @@ pub struct Settings {
     pub orchard_full_days: f64,
     /// Hours to plant a cell for someone of level 7, and as much for each week of picking.
     pub orchard_h: f64,
+    /// When the orchards flower, from 1 to 12, and the temperature that then costs them the year.
+    pub bloom_month: u32,
+    pub bloom_frost_below: f64,
     /// A ripe field waits this long, then loses this part of its harvest a day.
     pub spoil_after_days: f64,
     pub spoil_per_day: f64,

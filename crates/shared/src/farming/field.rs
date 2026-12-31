@@ -1,7 +1,7 @@
 use bincode::{Decode, Encode};
 use serde::{Deserialize, Serialize};
 
-use super::{FARMING, Plant, growth_per_day, restore};
+use super::{FARMING, Plant, growth_per_day, month, restore};
 use crate::TerrainChunkId;
 use crate::goods::{day_of_year, temperature};
 use crate::grid::GridCell;
@@ -75,6 +75,13 @@ impl Climate {
     /// Now, by the clock.
     pub fn now(mean: f64, speed: f64) -> Self {
         Self { mean, water: super::ORDINARY_WATER, today: day_of_year(), speed }
+    }
+
+    /// Whether it froze while the orchards were in flower: they give nothing for a year. Every
+    /// year is an ordinary one so far, and none freezes that late where a fruit tree can live.
+    pub fn bloom_froze(&self) -> bool {
+        let mut days = (0..365).map(f64::from).filter(|day| month(*day) == FARMING.bloom_month);
+        days.any(|day| temperature(self.mean, day) < FARMING.bloom_frost_below)
     }
 }
 

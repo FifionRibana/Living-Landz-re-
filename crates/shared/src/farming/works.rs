@@ -38,7 +38,7 @@ impl Field {
             (FieldState::Marked | FieldState::Cut | FieldState::Frozen, _) => Some(Task::Plough),
             (FieldState::Ploughed, _) => Some(Task::Sow),
             (FieldState::Sown, Plant::Orchard(orchard)) => {
-                let fruits = picking(&orchard.params, month(climate.today), self.age_days, 0.0, false) > 0.0;
+                let fruits = picking(&orchard.params, month(climate.today), self.age_days, 0.0, climate.bloom_froze()) > 0.0;
                 (fruits && self.waiting_days >= FARMING.picking_days).then_some(Task::Harvest)
             }
             (FieldState::Sown, Plant::Crop(_)) if self.growth >= 1.0 => Some(Task::Harvest),
@@ -104,7 +104,7 @@ impl Field {
             }
             Plant::Orchard(orchard) => {
                 self.waiting_days = 0.0;
-                Some(picking(&orchard.params, month(climate.today), self.age_days, level, false))
+                Some(picking(&orchard.params, month(climate.today), self.age_days, level, climate.bloom_froze()))
             }
         }
     }
@@ -305,6 +305,15 @@ mod tests {
         assert_eq!(trees.task(Some(plant), &september), None);
         trees.pass(Some(plant), &on(257.5), 7.5);
         assert_eq!(trees.task(Some(plant), &on(257.5)), Some(Task::Harvest));
+        // A late frost took the flowers: no fruit in September.
+        let cold = Climate { mean: 2.0, ..on(257.5) };
+        assert!(cold.bloom_froze() && !on(257.5).bloom_froze());
+        assert!(trees.task(Some(plant), &cold).is_none() && trees.reap(plant, &cold, 9.0).is_none());
+        // Never in an ordinary year, where it is warm enough to plant one.
+        let coldest = farming.orchards.iter().map(|one| one.params.temp_min).fold(f64::MAX, f64::min);
+        assert!(!Climate { mean: coldest, ..cold }.bloom_froze());
+        // Two months before the first fruits.
+        assert!(Field { age_days: 59.0, ..trees.clone() }.task(Some(plant), &on(257.5)).is_none());
         assert_eq!([month(0.0), month(30.9), month(31.0), month(250.0), month(365.0)], [1, 1, 2, 9, 12]);
     }
 

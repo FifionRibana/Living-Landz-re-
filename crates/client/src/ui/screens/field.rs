@@ -90,7 +90,7 @@ pub fn read(facts: &Facts, grid: &GridConfig, cell: &GridCell, choosing: bool) -
         }
         Plant::Orchard(orchard) => {
             let age = field.age_days.max(FARMING.orchard_first_days);
-            let kilos = picking(&orchard.params, orchard.params.months[0], age, level, false);
+            let kilos = picking(&orchard.params, orchard.params.months[0], age, level, climate.bloom_froze());
             (Key::Kilos.with(thousands(kilos)), vec![])
         }
     });
