@@ -55,12 +55,6 @@ impl DatabaseClient {
         tracing::info!("✓ Database connected");
 
         // === TYPES ===
-        let building_types_db = tables::types::BuildingTypesTable::new(pool.clone());
-        building_types_db
-            .initialize_buildings()
-            .await
-            .expect("Failed to init building types database table");
-
         let resource_types_db = tables::types::ResourceTypesTable::new(pool.clone());
         resource_types_db
             .initialize_resources()
