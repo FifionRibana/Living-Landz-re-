@@ -69,13 +69,6 @@ impl UnitData {
     }
 }
 
-// ============ INVENTORY ITEM (Item dans l'inventaire) ============
-#[derive(Debug, Clone, Encode, Decode, Serialize, Deserialize)]
-pub struct InventoryItem {
-    pub item_id: i32,
-    pub quantity: i32,
-}
-
 // ============ EQUIPPED ITEM (Item équipé) ============
 #[derive(Debug, Clone, Copy, Encode, Decode, Serialize, Deserialize)]
 pub struct EquippedItem {

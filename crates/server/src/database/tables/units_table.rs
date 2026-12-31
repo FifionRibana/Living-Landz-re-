@@ -1,7 +1,7 @@
 use bevy::prelude::*;
 use shared::people::{Character, Stats, hours_for, settings};
 use shared::{
-    EquipmentSlotEnum, EquippedItem, InventoryItem, ProfessionEnum, TerrainChunkId, UnitData,
+    EquipmentSlotEnum, EquippedItem, ProfessionEnum, TerrainChunkId, UnitData,
     grid::GridCell,
 };
 use sqlx::{PgPool, Row};
@@ -321,115 +321,6 @@ impl UnitsTable {
         Ok(())
     }
 
-
-    // ============ INVENTORY ============
-
-    /// Charge l'inventaire d'une unité
-    pub async fn load_inventory(&self, unit_id: u64) -> Result<Vec<InventoryItem>, String> {
-        let rows = sqlx::query(
-            r#"
-            SELECT item_id, quantity
-            FROM units.unit_inventory
-            WHERE unit_id = $1
-            "#,
-        )
-        .bind(unit_id as i64)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(|e| format!("Failed to load inventory: {}", e))?;
-
-        Ok(rows
-            .iter()
-            .map(|row| InventoryItem {
-                item_id: row.get("item_id"),
-                quantity: row.get("quantity"),
-            })
-            .collect())
-    }
-
-    /// Ajoute un item à l'inventaire (ou augmente la quantité)
-    pub async fn add_to_inventory(
-        &self,
-        unit_id: u64,
-        item_id: i32,
-        quantity: i32,
-    ) -> Result<(), String> {
-        sqlx::query(
-            r#"
-            INSERT INTO units.unit_inventory (unit_id, item_id, quantity)
-            VALUES ($1, $2, $3)
-            ON CONFLICT (unit_id, item_id)
-            DO UPDATE SET quantity = units.unit_inventory.quantity + $3
-            "#,
-        )
-        .bind(unit_id as i64)
-        .bind(item_id)
-        .bind(quantity)
-        .execute(&self.pool)
-        .await
-        .map_err(|e| format!("Failed to add to inventory: {}", e))?;
-
-        Ok(())
-    }
-
-    /// Retire un item de l'inventaire
-    pub async fn remove_from_inventory(
-        &self,
-        unit_id: u64,
-        item_id: i32,
-        quantity: i32,
-    ) -> Result<(), String> {
-        // Vérifier la quantité disponible
-        let current_quantity: Option<i32> = sqlx::query_scalar(
-            r#"
-            SELECT quantity FROM units.unit_inventory
-            WHERE unit_id = $1 AND item_id = $2
-            "#,
-        )
-        .bind(unit_id as i64)
-        .bind(item_id)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(|e| format!("Failed to check inventory: {}", e))?;
-
-        match current_quantity {
-            Some(qty) if qty > quantity => {
-                // Réduire la quantité
-                sqlx::query(
-                    r#"
-                    UPDATE units.unit_inventory
-                    SET quantity = quantity - $3
-                    WHERE unit_id = $1 AND item_id = $2
-                    "#,
-                )
-                .bind(unit_id as i64)
-                .bind(item_id)
-                .bind(quantity)
-                .execute(&self.pool)
-                .await
-                .map_err(|e| format!("Failed to remove from inventory: {}", e))?;
-            }
-            Some(qty) if qty == quantity => {
-                // Supprimer l'entrée
-                sqlx::query(
-                    r#"
-                    DELETE FROM units.unit_inventory
-                    WHERE unit_id = $1 AND item_id = $2
-                    "#,
-                )
-                .bind(unit_id as i64)
-                .bind(item_id)
-                .execute(&self.pool)
-                .await
-                .map_err(|e| format!("Failed to delete from inventory: {}", e))?;
-            }
-            _ => {
-                return Err("Not enough items in inventory".to_string());
-            }
-        }
-
-        Ok(())
-    }
 
     // ============ EQUIPMENT ============
 
