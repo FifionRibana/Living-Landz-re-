@@ -7,7 +7,7 @@ use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
 };
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 
 use crate::road::{RoadSegment, street_path};
 use crate::database::client::DatabaseTables;
@@ -64,6 +64,8 @@ pub struct ActionProcessor {
     pub(crate) dev_config: Arc<DevConfig>,
     // Cache des actions actives en mémoire pour éviter les requêtes DB constantes
     pub(crate) active_actions: Arc<RwLock<HashMap<u64, ActionInfo>>>,
+    /// The cells where people work, as everyone was last told.
+    worked: Mutex<HashSet<GridCell>>,
     pub(crate) bridge_sender: Arc<BridgeSender>,
     map_name: String,
     world: Arc<WorldGlobalState>,
@@ -85,6 +87,7 @@ impl ActionProcessor {
             grid_config,
             dev_config,
             active_actions: Arc::new(RwLock::new(HashMap::new())),
+            worked: Mutex::default(),
             bridge_sender,
             map_name,
             world,
@@ -141,6 +144,22 @@ impl ActionProcessor {
 
         // Traiter les actions terminées InProgress -> Completed
         self.process_completed_actions(current_time).await;
+
+        self.show_work().await;
+    }
+
+    /// Tells everyone in which buildings people started or stopped working.
+    async fn show_work(&self) {
+        let here: HashSet<GridCell> = {
+            let actions = self.active_actions.read().await;
+            let works = actions.values().filter(|info| info.action_type.is_work() && info.is_active());
+            works.map(|info| info.cell).collect()
+        };
+        let mut told = self.worked.lock().await;
+        for cell in here.symmetric_difference(&told) {
+            show_building(&self.db_tables, &self.bridge_sender, *cell).await;
+        }
+        *told = here;
     }
 
     /// Traite les actions Pending qui doivent passer à InProgress
@@ -540,6 +559,7 @@ impl ActionProcessor {
                     cell: info.cell,
                     place,
                     tiers: [place.map(|_| tier), None, None],
+                    worked: false,
                     created_at: info.start_time,
                     quality: 1.0,
                     durability: 1.0,

@@ -1,5 +1,5 @@
 //! The 47 buildings, small and large, then a forge at twelve angles, then as it is built and
-//! grows, without a server.
+//! grows, then those that smoke or turn at work, without a server.
 //!
 //! `cargo vitrine -- --buildings` shows them; the wheel zooms, the left and right arrows
 //! change page.
@@ -10,14 +10,14 @@ use bevy::sprite_render::Material2dPlugin;
 use shared::constants::METRES_PER_UNIT;
 use shared::ground::to_world;
 use shared::grid::GridCell;
-use shared::kit::{BUILDINGS, Roof, Wall};
+use shared::kit::{BUILDINGS, PieceKind, Roof, Wall};
 use shared::land::{Land, Place};
 use shared::{BuildingBaseData, BuildingData, BuildingTypeEnum, Stage, TerrainChunkId, Tier};
 
 use super::atlas::{self, HouseAtlas};
 use super::fold::{Fold, shadows};
-use super::material::{HouseMaterial, ShadowMaterial, YardMaterial};
-use super::pieces::{Laid, yards_mesh};
+use super::material::{HouseMaterial, ShadowMaterial, SmokeMaterial, YardMaterial};
+use super::pieces::{Laid, smokes_mesh, yards_mesh};
 use super::showcase::{CurrentImage, Images, app, asked, save_images};
 
 /// World units per pixel.
@@ -35,6 +35,7 @@ const IMAGES: Images = Images(&[
     ("buildings_6", ZOOM),
     ("buildings_7_forge", ZOOM),
     ("buildings_8_chantier", ZOOM),
+    ("buildings_9_travail", ZOOM),
 ]);
 
 /// The page shown, from 0.
@@ -67,6 +68,7 @@ fn building(kind: BuildingTypeEnum, size: usize, percent: u64) -> BuildingData {
         cell: GridCell { q: 0, r: 0 },
         place: Some(place),
         tiers,
+        worked: false,
         created_at: 0,
         quality: 1.0,
         durability: 1.0,
@@ -81,6 +83,7 @@ pub fn run() {
         Material2dPlugin::<HouseMaterial>::default(),
         Material2dPlugin::<ShadowMaterial>::default(),
         Material2dPlugin::<YardMaterial>::default(),
+        Material2dPlugin::<SmokeMaterial>::default(),
     ))
     .init_resource::<Page>()
     .add_systems(Startup, (atlas::load, camera))
@@ -145,11 +148,23 @@ fn shown() -> Vec<Shown> {
     let sites = whole.chain(sites).map(|(size, percent)| {
         shown(format!("Forge {size}, {percent} %"), BuildingTypeEnum::Forge, size, percent, -55.0, -1.0)
     });
+    let lively = BUILDINGS.iter().filter(|(_, building)| {
+        building.sizes.iter().flatten().any(|piece| piece.smoke.is_some() || piece.kind == PieceKind::Sails)
+    });
+    let mut lively: Vec<_> = lively.map(|(kind, _)| *kind).collect();
+    lively.sort_by_key(|kind| kind.to_id());
+    let at_work = lively.into_iter().map(|kind| {
+        let mut shown = shown(format!("{kind:?} 3, au travail"), kind, 3, 100, -55.0, -1.0);
+        shown.stages.iter_mut().for_each(|stage| stage.worked = true);
+        shown
+    });
     let nothing = || Shown { name: String::new(), stages: vec![], degrees: 0.0, side: 1.0 };
-    all.resize_with((IMAGES.0.len() - 2) * COLUMNS * ROWS, nothing);
+    all.resize_with((IMAGES.0.len() - 3) * COLUMNS * ROWS, nothing);
     all.extend(forges);
-    all.resize_with((IMAGES.0.len() - 1) * COLUMNS * ROWS, nothing);
+    all.resize_with((IMAGES.0.len() - 2) * COLUMNS * ROWS, nothing);
     all.extend(sites);
+    all.resize_with((IMAGES.0.len() - 1) * COLUMNS * ROWS, nothing);
+    all.extend(at_work);
     all
 }
 
@@ -160,18 +175,21 @@ fn buildings(
     mut materials: ResMut<Assets<HouseMaterial>>,
     mut shadow_materials: ResMut<Assets<ShadowMaterial>>,
     mut yard_materials: ResMut<Assets<YardMaterial>>,
+    mut smoke_materials: ResMut<Assets<SmokeMaterial>>,
 ) {
     let grassland = [5.0 / 15.0, 5.0 / 15.0, 0.0];
     let house_material = materials.add(HouseMaterial::new(atlas.0.clone()));
     let shadow_material = shadow_materials.add(ShadowMaterial::default());
     let yard_material = yard_materials.add(YardMaterial::default());
+    let smoke_material = smoke_materials.add(SmokeMaterial::default());
     for (i, Shown { name, stages, degrees, side }) in shown().into_iter().enumerate() {
         if stages.is_empty() {
             continue;
         }
         let land = Land { origin: Vec2::ZERO, angle: degrees.to_radians(), side };
         let mut fold = Fold::default();
-        let Laid { shadows: cast, yards } = fold.building(&stages, land, grassland, 3);
+        let mut laid = Laid::default();
+        fold.building(&stages, land, grassland, 3, &mut laid);
         let foot = center(i) - Vec2::Y * 0.2 * CELL.y - to_world(land.at(0.0, 6.0));
         commands.spawn((
             Mesh2d(meshes.add(fold.into_mesh())),
@@ -179,15 +197,29 @@ fn buildings(
             Transform::from_translation(foot.extend(-200.0)),
         ));
         commands.spawn((
-            Mesh2d(meshes.add(shadows(cast))),
+            Mesh2d(meshes.add(shadows(laid.shadows))),
             MeshMaterial2d(shadow_material.clone()),
             Transform::from_translation(foot.extend(-300.0)),
         ));
         commands.spawn((
-            Mesh2d(meshes.add(yards_mesh(yards))),
+            Mesh2d(meshes.add(yards_mesh(laid.yards))),
             MeshMaterial2d(yard_material.clone()),
             Transform::from_translation(foot.extend(-350.0)),
         ));
+        if !laid.sails.is_empty() {
+            commands.spawn((
+                Mesh2d(meshes.add(laid.sails.into_mesh())),
+                MeshMaterial2d(house_material.clone()),
+                Transform::from_translation(foot.extend(-200.0)),
+            ));
+        }
+        if !laid.smokes.is_empty() {
+            commands.spawn((
+                Mesh2d(meshes.add(smokes_mesh(&laid.smokes))),
+                MeshMaterial2d(smoke_material.clone()),
+                Transform::from_translation(foot.extend(-190.0)),
+            ));
+        }
         commands.spawn((
             Text2d::new(name),
             TextFont { font_size: 13.0, ..default() },

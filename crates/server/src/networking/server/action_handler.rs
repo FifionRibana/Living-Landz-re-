@@ -1425,6 +1425,7 @@ async fn finish_hamlet(
             cell,
             place,
             tiers: [place.map(|_| shared::Tier::new(camp_type, None)), None, None],
+            worked: false,
             chunk,
             quality: 1.0,
             durability: 1.0,

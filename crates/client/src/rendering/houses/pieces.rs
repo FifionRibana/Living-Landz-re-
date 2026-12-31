@@ -9,7 +9,8 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
-use shared::ground::to_world;
+use shared::constants::METRES_PER_UNIT;
+use shared::ground::{chance, to_world};
 use shared::Stage;
 use shared::kit::{BUILDINGS, Cover, Matter, Piece, PieceKind, Rgb, Roof, Top, Wall};
 use shared::land::{Land, Rect};
@@ -47,12 +48,23 @@ pub struct Skin {
     pub seed: i64,
 }
 
-/// What a building leaves on the ground.
+/// What the buildings have apart from the mesh of their pieces.
 #[derive(Default)]
 pub struct Laid {
     pub shadows: Vec<Shadow>,
     /// The yards: "terre" or "pave".
     pub yards: Vec<(&'static str, Rect)>,
+    pub smokes: Vec<Smoke>,
+    /// The sails of the mills at work.
+    pub sails: Fold,
+}
+
+/// Smoke, in metres.
+pub struct Smoke {
+    /// Where it comes out.
+    from: Vec3,
+    /// A point on the ground in front of its building, which never hides it.
+    front: Vec2,
 }
 
 /// Walls covered by one piece of the atlas, with a top.
@@ -127,8 +139,32 @@ pub fn yards_mesh(mut yards: Vec<(&'static str, Rect)>) -> Mesh {
         uvs.extend(corners(rect).map(|p| p.to_array()));
         colors.extend([[rect.half.x, rect.half.y, (*what != "terre") as u8 as f32, 1.0]; 4]);
     }
-    let quads = (0..yards.len() as u32).map(|i| 4 * i);
-    let indices = quads.flat_map(|i| [0, 1, 2, 0, 2, 3].map(|k| i + k)).collect();
+    quads(positions, uvs, colors)
+}
+
+/// The smokes, see smoke.wgsl. Each has its place in time from its place on the map.
+pub fn smokes_mesh(smokes: &[Smoke]) -> Mesh {
+    // All that its puffs reach, in metres from where it comes out.
+    let reach = [(-1.0, -1.0), (4.5, -1.0), (4.5, 6.5), (-1.0, 6.5)];
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut uvs: Vec<[f32; 2]> = Vec::new();
+    let mut colors: Vec<[f32; 4]> = Vec::new();
+    for Smoke { from, front } in smokes {
+        let out = to_world(from.truncate()) + Vec2::Y * from.z / METRES_PER_UNIT;
+        let foot = to_world(*front).y;
+        for (right, up) in reach {
+            let p = out + Vec2::new(right, up) / METRES_PER_UNIT;
+            positions.push([p.x, p.y, foot - p.y]);
+            uvs.push([right, up]);
+        }
+        colors.extend([[chance(&[from.x as i64, from.y as i64, 60]), 0.0, 0.0, 1.0]; 4]);
+    }
+    quads(positions, uvs, colors)
+}
+
+fn quads(positions: Vec<[f32; 3]>, uvs: Vec<[f32; 2]>, colors: Vec<[f32; 4]>) -> Mesh {
+    let first = (0..positions.len() as u32).step_by(4);
+    let indices = first.flat_map(|i| [0, 1, 2, 0, 2, 3].map(|k| i + k)).collect();
     Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
@@ -168,21 +204,26 @@ fn house(piece: &'static Piece, rank: usize, land: &Land, skin: &Skin) -> House 
 
 impl Fold {
     /// A building, or what stands of it. `ground`: the biomes under it, see `biome_at`.
-    pub fn building(&mut self, stages: &[Stage], land: Land, ground: Rgb, seed: i64) -> Laid {
-        let mut laid = Laid::default();
+    pub fn building(&mut self, stages: &[Stage], land: Land, ground: Rgb, seed: i64, laid: &mut Laid) {
         let mut rank = 0;
-        for Stage { wall, roof, pieces } in stages {
+        let (first_shadow, first_smoke) = (laid.shadows.len(), laid.smokes.len());
+        for Stage { wall, roof, pieces, worked } in stages {
             let skin = Skin { wall: *wall, roof: *roof, ground, seed };
             for piece in *pieces {
-                self.building_piece(piece, rank, &land, &skin, &mut laid);
+                self.building_piece(piece, rank, &land, &skin, *worked, laid);
                 rank += 1;
             }
         }
         self.stand_on(ground);
-        laid
+        laid.sails.stand_on(ground);
+        let feet = laid.shadows[first_shadow..].iter().flat_map(|shadow| shadow.foot.corners(0.0));
+        let front = feet.max_by(|a, b| a.element_sum().total_cmp(&b.element_sum()));
+        for smoke in &mut laid.smokes[first_smoke..] {
+            smoke.front = front.unwrap_or(smoke.front);
+        }
     }
 
-    fn building_piece(&mut self, piece: &'static Piece, rank: usize, land: &Land, skin: &Skin, laid: &mut Laid) {
+    fn building_piece(&mut self, piece: &'static Piece, rank: usize, land: &Land, skin: &Skin, worked: bool, laid: &mut Laid) {
         let Piece { x, y, z, width, depth, height, .. } = *piece;
         let wall = piece.wall.unwrap_or(skin.wall);
         let roof = piece.roof.unwrap_or(Cover::Roof(skin.roof));
@@ -269,11 +310,18 @@ impl Fold {
                 casts = (wide, wide, 1.0);
             }
             PieceKind::Fence => return self.fence(land, &piece.points),
-            PieceKind::Sails => return self.sails(land, piece),
+            PieceKind::Sails => {
+                let fold = if worked { &mut laid.sails } else { self };
+                return fold.sails(land, piece, worked);
+            },
             PieceKind::Ground => {
                 laid.yards.push((&piece.what, land.rect(x, y, width, depth)));
                 return;
             }
+        }
+        if let Some(up) = piece.smoke.filter(|_| worked) {
+            let from = land.at(x, y);
+            laid.smokes.push(Smoke { from: from.extend(up), front: from });
         }
         if z < 0.5 {
             laid.shadows.push(Shadow { foot: land.rect(x, y, casts.0, casts.1), height: casts.2 });
@@ -649,7 +697,7 @@ impl Fold {
     }
 
     /// The four sails of a mill, in the plane of its front.
-    fn sails(&mut self, land: &Land, piece: &Piece) {
+    fn sails(&mut self, land: &Land, piece: &Piece, turning: bool) {
         const AT_REST: f32 = 0.5;
         let street = land.turn(0.0, -1.0);
         let n = if street.x + street.y > 0.0 { street } else { -street };
@@ -659,8 +707,13 @@ impl Fold {
         for i in 0..4 {
             let (sin, cos) = (AT_REST + i as f32 * FRAC_PI_2).sin_cos();
             let points = [(0.0, -0.7), (long, -0.7), (long, high - 0.7), (0.0, high - 0.7)]
-                .map(|(q, e)| hub + (along(n) * (q * cos - e * sin)).extend(q * sin + e * cos));
-            self.face(&points, &uvs, &[WHITE; 4], Paint::Wall);
+                .map(|(q, e)| Vec2::new(q * cos - e * sin, q * sin + e * cos));
+            if turning {
+                self.turning_face(hub, along(n), &points, &uvs);
+            } else {
+                let points = points.map(|p| hub + (along(n) * p.x).extend(p.y));
+                self.face(&points, &uvs, &[WHITE; 4], Paint::Wall);
+            }
         }
     }
 }
@@ -730,7 +783,7 @@ mod tests {
                     houses.push([house.center.x, house.center.y, front.x, front.y]);
                 }
                 let fold = if is_house { &mut unused } else { &mut fold };
-                fold.building_piece(piece, i, &land, &skin, &mut laid);
+                fold.building_piece(piece, i, &land, &skin, false, &mut laid);
             }
 
             let what = format!("{kind:?}, size {}, {} rad", row.size, row.angle);
@@ -747,6 +800,26 @@ mod tests {
             assert!(close(houses.as_flattened(), row.houses.as_flattened(), 1e-3), "{what}");
             let shadows = shadow_mean(&laid.shadows);
             assert!(close(&shadows, &row.shadows, 2e-3), "{what}: {shadows:?}, not {:?}", row.shadows);
+        }
+    }
+
+    #[test]
+    fn fires_smoke_and_sails_turn_only_at_work() {
+        let land = Land { origin: Vec2::ZERO, angle: 0.4, side: 1.0 };
+        for (kind, building) in BUILDINGS.iter() {
+            let pieces = &building.sizes[0];
+            let mut laid = [Laid::default(), Laid::default()];
+            let folds = [false, true].map(|worked| {
+                let mut fold = Fold::default();
+                let stage = Stage { wall: Wall::Sandstone, roof: Roof::Tile, pieces, worked };
+                fold.building(&[stage], land, GROUND, 1, &mut laid[worked as usize]);
+                fold.triangles()
+            });
+            let [still, busy] = laid;
+            assert!(still.smokes.is_empty() && still.sails.is_empty(), "{kind:?}");
+            assert_eq!(busy.smokes.len(), pieces.iter().filter(|p| p.smoke.is_some()).count(), "{kind:?}");
+            let sails = pieces.iter().filter(|p| p.kind == PieceKind::Sails).count();
+            assert_eq!((busy.sails.triangles(), folds[0] - folds[1]), (8 * sails, 8 * sails), "{kind:?}");
         }
     }
 
@@ -768,9 +841,9 @@ mod tests {
                     };
                     let sizes = BUILDINGS[kind].sizes[..size].iter();
                     let stages: Vec<_> =
-                        sizes.map(|pieces| Stage { wall: Wall::Sandstone, roof: Roof::Tile, pieces }).collect();
+                        sizes.map(|pieces| Stage { wall: Wall::Sandstone, roof: Roof::Tile, pieces, worked: false }).collect();
                     let mut fold = Fold::default();
-                    fold.building(&stages, land, GROUND, step);
+                    fold.building(&stages, land, GROUND, step, &mut Laid::default());
                     assert!(fold.triangles() <= 320, "{kind:?}: {}", fold.triangles());
                     all += fold.triangles();
                     count += 1;

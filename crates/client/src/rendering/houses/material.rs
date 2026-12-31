@@ -94,6 +94,40 @@ impl Material2d for YardMaterial {
     }
 }
 
+/// Same fields as in smoke.wgsl.
+#[derive(Clone, Copy, ShaderType)]
+pub struct SmokeParams {
+    pub shown: f32,
+    _pad: Vec3,
+}
+
+/// One for the smokes of all the buildings.
+#[derive(Asset, TypePath, AsBindGroup, Clone)]
+pub struct SmokeMaterial {
+    #[uniform(0)]
+    pub params: SmokeParams,
+}
+
+impl Default for SmokeMaterial {
+    fn default() -> Self {
+        Self { params: SmokeParams { shown: 1.0, _pad: Vec3::ZERO } }
+    }
+}
+
+impl Material2d for SmokeMaterial {
+    fn vertex_shader() -> ShaderRef {
+        "shaders/smoke.wgsl".into()
+    }
+
+    fn fragment_shader() -> ShaderRef {
+        "shaders/smoke.wgsl".into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode2d {
+        AlphaMode2d::Blend
+    }
+}
+
 /// One for all their shadows, see house_shadow.wgsl.
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
 pub struct ShadowMaterial {

@@ -22,7 +22,7 @@ Les maisons sont décrites dans `docs/maisons/regles.md`, les bâtiments dans `d
 | `cargo vitrine` | Montre l'interface sans serveur, flèches pour changer d'écran |
 | `cargo vitrine -- --images` | Enregistre chaque écran dans `target/vitrine` |
 | `cargo vitrine -- --houses` | Montre douze maisons du kit, la molette zoome (`--images` les enregistre) |
-| `cargo vitrine -- --buildings` | Montre les 47 bâtiments et une forge sous douze angles, les flèches changent de page (`--images` les enregistre) |
+| `cargo vitrine -- --buildings` | Montre les 47 bâtiments et une forge sous douze angles, les chantiers et les fumées, les flèches changent de page (`--images` les enregistre) |
 | `cargo vitrine -- --trees` | Montre les arbres de neuf paysages, la molette zoome, les flèches changent la saison (`--images` les enregistre) |
 
 `clear` efface les cases, les arbres et l'exploration de **toutes** les cartes.

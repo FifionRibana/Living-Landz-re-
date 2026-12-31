@@ -1,6 +1,6 @@
 //! Houses and buildings folded from an atlas of flat pieces, see docs/maisons/regles.md and
 //! docs/batiments/regles.md. They are not entities: one mesh holds all those of a chunk,
-//! another their shadows, a third the yards.
+//! another their shadows, others the yards, the smokes and the sails that turn.
 
 mod atlas;
 mod fold;
@@ -37,10 +37,9 @@ use fold::{Fold, House, shadows};
 use layout::{Look, Street};
 use shared::land::{Place, Rect};
 use shared::ground::{in_water, to_ground, to_world};
-use material::HouseMaterial;
-use pieces::{Laid, yards_mesh};
+use material::{HouseMaterial, SmokeMaterial, YardMaterial};
+use pieces::{Laid, smokes_mesh, yards_mesh};
 pub use material::ShadowMaterial;
-use material::YardMaterial;
 
 /// Chunks built in one frame, at most: a full one takes about 10 ms.
 const PER_FRAME: usize = 1;
@@ -57,6 +56,7 @@ impl Plugin for HousesPlugin {
             Material2dPlugin::<HouseMaterial>::default(),
             Material2dPlugin::<ShadowMaterial>::default(),
             Material2dPlugin::<YardMaterial>::default(),
+            Material2dPlugin::<SmokeMaterial>::default(),
         ))
         .init_resource::<BuiltGround>()
         .add_systems(Startup, atlas::load)
@@ -96,7 +96,8 @@ impl Built {
     }
 }
 
-/// The houses and the buildings of a chunk. Their shadows and the yards are its children.
+/// The houses and the buildings of a chunk. Their shadows, the yards, the smokes
+/// and the sails that turn are its children.
 #[derive(Component)]
 pub struct HouseChunk {
     id: TerrainChunkId,
@@ -129,6 +130,8 @@ impl BuiltGround {
     }
 }
 
+type Materials = (Handle<HouseMaterial>, Handle<ShadowMaterial>, Handle<YardMaterial>, Handle<SmokeMaterial>);
+
 /// Folds again the chunks where something was built or removed, or whose streets changed.
 #[allow(clippy::too_many_arguments)]
 pub fn build_chunks(
@@ -140,12 +143,13 @@ pub fn build_chunks(
     mut house_materials: ResMut<Assets<HouseMaterial>>,
     mut shadow_materials: ResMut<Assets<ShadowMaterial>>,
     mut yard_materials: ResMut<Assets<YardMaterial>>,
+    mut smoke_materials: ResMut<Assets<SmokeMaterial>>,
     mut ground: ResMut<BuiltGround>,
     weather: Res<Weather>,
     mut snowed: Local<bool>,
     mut last_look: Local<u64>,
     chunks: Query<(Entity, &HouseChunk)>,
-    mut materials: Local<Option<(Handle<HouseMaterial>, Handle<ShadowMaterial>, Handle<YardMaterial>)>>,
+    mut materials: Local<Option<Materials>>,
 ) {
     let Some(cache) = cache.as_mut().map(|c| c.bypass_change_detection()) else { return };
     let snow = weather.snows();
@@ -205,12 +209,13 @@ pub fn build_chunks(
         }
     }
 
-    let (house_material, shadow_material, yard_material) = materials
+    let (house_material, shadow_material, yard_material, smoke_material) = materials
         .get_or_insert_with(|| {
             (
                 house_materials.add(HouseMaterial::new(atlas.0.clone())),
                 shadow_materials.add(ShadowMaterial::default()),
                 yard_materials.add(YardMaterial::default()),
+                smoke_materials.add(SmokeMaterial::default()),
             )
         })
         .clone();
@@ -242,9 +247,7 @@ pub fn build_chunks(
             let mut land = place.land();
             land.origin += to_ground(center - origin);
             let ground = biome_at(cache, origin + to_world(land.origin));
-            let Laid { shadows, yards } = fold.building(stages, land, ground, *building as i64);
-            laid.shadows.extend(shadows);
-            laid.yards.extend(yards);
+            fold.building(stages, land, ground, *building as i64, &mut laid);
             built.push((center, place.kept(*kind)));
         }
         let triangles = fold.triangles();
@@ -273,6 +276,17 @@ pub fn build_chunks(
                 Mesh2d(meshes.add(yards_mesh(laid.yards))),
                 MeshMaterial2d(yard_material.clone()),
                 Transform::from_xyz(0.0, 0.0, -150.0),
+            ));
+        }
+        if !laid.sails.is_empty() {
+            chunk.with_child((Mesh2d(meshes.add(laid.sails.into_mesh())), MeshMaterial2d(house_material.clone())));
+        }
+        if !laid.smokes.is_empty() {
+            // Over the houses and the trees.
+            chunk.with_child((
+                Mesh2d(meshes.add(smokes_mesh(&laid.smokes))),
+                MeshMaterial2d(smoke_material.clone()),
+                Transform::from_xyz(0.0, 0.0, 10.0),
             ));
         }
         if ground.0.get(&id) != Some(&built) {
@@ -334,6 +348,7 @@ fn fade(
     mut houses: ResMut<Assets<HouseMaterial>>,
     mut shadows: ResMut<Assets<ShadowMaterial>>,
     mut yards: ResMut<Assets<YardMaterial>>,
+    mut smokes: ResMut<Assets<SmokeMaterial>>,
     mut chunks: Query<&mut Visibility, With<HouseChunk>>,
 ) {
     let Ok(Projection::Orthographic(view)) = camera.single() else { return };
@@ -342,6 +357,7 @@ fn fade(
         houses.iter_mut().for_each(|(_, material)| material.params.shown = shown);
         shadows.iter_mut().for_each(|(_, material)| material.color.alpha = ShadowMaterial::ALPHA * shown);
         yards.iter_mut().for_each(|(_, material)| material.params.shown = shown);
+        smokes.iter_mut().for_each(|(_, material)| material.params.shown = shown);
     }
     let visible = shown > 0.0 && layers.is_visible(DebugLayer::Buildings);
     let wanted = if visible { Visibility::Inherited } else { Visibility::Hidden };

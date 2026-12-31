@@ -16,6 +16,8 @@ pub struct BuildingBaseData {
     pub place: Option<Place>,
     /// The sizes built so far, the last one maybe under way. Nothing for a dwelling.
     pub tiers: [Option<Tier>; 3],
+    /// Someone crafts, harvests or learns there now.
+    pub worked: bool,
 
     pub created_at: u64,
 
@@ -56,6 +58,8 @@ pub struct Stage {
     pub wall: Wall,
     pub roof: Roof,
     pub pieces: &'static [Piece],
+    /// Finished, and people work there: its fires smoke and its sails turn.
+    pub worked: bool,
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Encode, Decode, Serialize, Deserialize)]
@@ -110,7 +114,8 @@ impl BuildingData {
             };
             let up = (pieces.len() as f32 * tier.progress(now)) as usize;
             let up = up.max(1).min(pieces.len());
-            Stage { wall: tier.wall, roof: tier.roof, pieces: &pieces[..up] }
+            let worked = base.worked && self.in_use().is_some() && tier.site.is_none();
+            Stage { wall: tier.wall, roof: tier.roof, pieces: &pieces[..up], worked }
         };
         base.tiers.iter().flatten().zip(sizes).map(stage).collect()
     }
@@ -132,6 +137,7 @@ mod tests {
             cell: GridCell { q: 0, r: 0 },
             place: Some(place),
             tiers,
+            worked: false,
             created_at: 0,
             quality: 1.0,
             durability: 1.0,
@@ -161,6 +167,18 @@ mod tests {
         assert_eq!(stages[0].pieces, &sizes[0][..]);
         assert_eq!(stages[1].pieces, &sizes[1][..1]);
         assert_eq!((second.size(), second.in_use(), second.next_size()), (1, Some(KIND), None));
+    }
+
+    #[test]
+    fn a_site_is_still_while_people_work_beside_it() {
+        let (done, site) = (Some(Tier::new(KIND, None)), Some(Tier::new(KIND, Some([1000, 2000]))));
+        let mut forge = forge(3, [done, site, None]);
+        let worked = |forge: &BuildingData| forge.stages(1500).iter().map(|s| s.worked).collect::<Vec<_>>();
+        assert_eq!(worked(&forge), [false, false]);
+        forge.base_data.worked = true;
+        assert_eq!(worked(&forge), [true, false]);
+        forge.base_data.tiers = [site, None, None];
+        assert_eq!(worked(&forge), [false]);
     }
 
     #[test]

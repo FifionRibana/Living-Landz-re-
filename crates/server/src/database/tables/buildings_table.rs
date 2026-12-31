@@ -14,8 +14,13 @@ use sqlx::{PgConnection, PgPool, Row};
 use crate::world::placement::is_near;
 
 /// A building and its place, before its sizes.
+/// `worked`: a craft, a harvest or a training is under way there, see `ActionTypeEnum::is_work`.
 const SELECT: &str = "SELECT b.id, b.building_type_id, b.category_id, b.cell_q, b.cell_r, b.chunk_x, b.chunk_y,
-    b.quality, b.durability, b.damage, b.created_at, c.x, c.y, c.angle, c.side, c.largest
+    b.quality, b.durability, b.damage, b.created_at, c.x, c.y, c.angle, c.side, c.largest,
+    EXISTS (SELECT 1 FROM actions.scheduled_actions a
+        WHERE a.status_id IN (1, 2) AND a.action_type_id IN (5, 6, 7)
+        AND a.chunk_x = b.chunk_x AND a.chunk_y = b.chunk_y
+        AND a.cell_q = b.cell_q AND a.cell_r = b.cell_r) AS worked
     FROM buildings.buildings_base b LEFT JOIN buildings.building_cells c ON c.building_id = b.id";
 
 #[derive(Resource, Clone)]
@@ -243,6 +248,7 @@ impl BuildingsTable {
             cell: GridCell { q: r.get("cell_q"), r: r.get("cell_r") },
             place: Self::read_place(r),
             tiers: [None; 3],
+            worked: r.get("worked"),
             chunk: TerrainChunkId { x: r.get("chunk_x"), y: r.get("chunk_y") },
             quality: r.get::<f64, &str>("quality") as f32,
             durability: r.get::<f64, &str>("durability") as f32,

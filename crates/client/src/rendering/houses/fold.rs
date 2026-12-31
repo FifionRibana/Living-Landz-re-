@@ -82,6 +82,8 @@ pub struct Fold {
     uvs: Vec<[f32; 2]>,
     colors: Vec<[f32; 4]>,
     grounds: Vec<[f32; 3]>,
+    /// Only for the sails that turn, see house.wgsl. Nothing otherwise.
+    turning: Vec<[f32; 4]>,
     indices: Vec<u32>,
 }
 
@@ -149,6 +151,21 @@ impl Fold {
         for i in 1..points.len() as u32 - 1 {
             self.indices.extend([first, first + i, first + i + 1]);
         }
+    }
+
+    /// A face that turns around a hub, along `t` and up. `from_hub`: its corners, in metres.
+    pub(super) fn turning_face(&mut self, hub: Vec3, t: Vec2, from_hub: &[Vec2], uvs: &[[f32; 2]]) {
+        let points: Vec<Vec3> = from_hub.iter().map(|p| hub + (t * p.x).extend(p.y)).collect();
+        self.face(&points, uvs, &vec![[1.0; 3]; points.len()], Paint::Wall);
+        let along = to_world(t) * METRES_PER_UNIT;
+        self.turning.extend(from_hub.iter().map(|p| {
+            let p = *p / METRES_PER_UNIT;
+            [p.x, p.y, along.x, along.y]
+        }));
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.indices.is_empty()
     }
 
     /// A face of one colour, from the white piece of the atlas.
@@ -533,13 +550,17 @@ impl Fold {
                 [ground.x, ground.y + height, -height]
             })
             .collect();
-        Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
+        let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uvs)
             .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, self.colors)
             // Not a normal: a flat map has no use for one, and the ground needs a place.
             .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.grounds)
-            .with_inserted_indices(Indices::U32(self.indices))
+            .with_inserted_indices(Indices::U32(self.indices));
+        if self.turning.is_empty() {
+            return mesh;
+        }
+        mesh.with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, self.turning)
     }
 }
 
