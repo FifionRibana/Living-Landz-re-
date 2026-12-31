@@ -9,4 +9,5 @@ assets/maps
 *.one
 docs/direction/**/captures
 docs/maisons/captures
+docs/batiments/captures
 .env

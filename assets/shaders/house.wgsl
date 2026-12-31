@@ -39,7 +39,12 @@ fn vertex(in: House) -> VertexOutput {
 
 @fragment
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
-    let piece = textureSample(atlas, atlas_sampler, in.uv).rgb;
+    let sampled = textureSample(atlas, atlas_sampler, in.uv);
+    // Fences, sails, posts and objects have holes. Not a mask material: it would not fade.
+    if sampled.a < 0.5 {
+        discard;
+    }
+    let piece = sampled.rgb;
     let own = piece * in.color.rgb;
 
     let ground = mix(

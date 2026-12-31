@@ -141,7 +141,7 @@ mod tests {
 
     #[test]
     fn pieces_stay_inside_the_atlas() {
-        assert_eq!(PIECES.cells.len(), 198);
+        assert_eq!(PIECES.cells.len(), 242);
         for (name, cell) in &PIECES.cells {
             for [u, v] in [uv(name, 0.0, 0.0), uv(name, cell.width, cell.height)] {
                 assert!((0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v), "{name}");
