@@ -98,8 +98,9 @@ class TestLoadSeedData:
     def test_needs(self) -> None:
         data = load_seed_data(DATA_DIR)
         assert sum(n.weight for n in data.needs) == 100
-        # Eleven kinds of food, three drinks, wood for heating, cloth and leather.
-        assert len(data.item_needs) == 17
+        # Eleven kinds of food, three drinks, wood for heating, cloth and leather, then what the
+        # fields give and people eat raw: twenty-one fruits and three vegetables.
+        assert len(data.item_needs) == 41
         food = next(n.id for n in data.needs if n.slug == "food")
         assert all(bool(g.food_group) == (g.need_id == food) for g in data.item_needs)
 
