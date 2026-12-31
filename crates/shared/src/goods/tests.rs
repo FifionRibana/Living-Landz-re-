@@ -69,6 +69,94 @@ fn the_figures_of_the_rules_are_met() {
         (1..).find(|&day| wear("tool", 100.0, quality, f64::from(day) * 15.0, material) == 0.0)
     };
     assert_eq!([days(50.0, "iron"), days(80.0, "steel")], [Some(40), Some(87)]);
+
+    // The same iron pickaxe, repaired at half of its condition by an ordinary smith.
+    let (mut condition, mut max, mut days) = (100.0, 100.0, 0);
+    while max >= WEAR.repair.retire_below {
+        days += 1;
+        condition = wear("tool", condition, 50.0, 15.0, "iron");
+        if condition < WEAR.repair.auto_below {
+            condition = repair(condition, max, 9.0, 5.0).unwrap().condition;
+            max = condition;
+        }
+    }
+    assert_eq!(days, 99);
+
+    // Never maintained: worn, leaking, closed.
+    let closing = |materials| {
+        let (mut condition, mut found) = (100.0, vec![]);
+        for day in 1.. {
+            let winter = is_winter(10.0, f64::from(day));
+            let before = building_level(condition).from;
+            condition = weather(condition, materials, 1.0, true, winter, 0);
+            if building_level(condition).from != before {
+                found.push(day);
+            }
+            if condition == 0.0 {
+                return found;
+            }
+        }
+        unreachable!()
+    };
+    use crate::kit::{Roof::*, Wall::*};
+    assert_eq!(closing((Wood, Thatch)), [125, 197, 266]);
+    assert_eq!(closing((HalfTimber, Tile)), [259, 384, 503]);
+    assert_eq!(closing((Granite, Slate)), [474, 725, 955]);
+}
+
+#[test]
+fn repairs_are_those_of_the_reference() {
+    for case in file()["repairing"].as_array().unwrap() {
+        let number = |i: usize| case["in"][i].as_f64().unwrap();
+        match repair(number(0), number(1), number(2), number(3)) {
+            Some(done) => {
+                same(done.condition, &case["out"][0]);
+                same(done.time, &case["out"][2][0]);
+                same(done.material, &case["out"][2][1]);
+            }
+            None => assert!(case["out"].is_null()),
+        }
+    }
+}
+
+#[test]
+fn buildings_wear_out_as_in_the_reference() {
+    use crate::kit::{Roof, Wall};
+    for case in file()["buildings"].as_array().unwrap() {
+        let number = |key: &str| case[key].as_f64().unwrap();
+        let (word, yes) = (|key: &str| case[key].as_str().unwrap(), |key: &str| case[key] == true);
+        let materials = (Wall::named(word("wall")).unwrap(), Roof::named(word("roof")).unwrap());
+        let (condition, days) = (number("condition"), number("days"));
+        let storms = number("storms") as u32;
+        let left = weather(condition, materials, days, yes("lived_in"), yes("winter"), storms);
+        same(left, &case["left"]);
+        assert_eq!(building_level(condition).slug, word("level"));
+        assert_eq!(f64::from(ruin(days)), number("lost"));
+    }
+    for (day, winter) in file()["winters"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(is_winter(10.0, day as f64), *winter, "{day}");
+    }
+}
+
+#[test]
+fn an_object_is_not_repaired_for_nothing() {
+    // As long as it is worth it, the wish of the player is all that counts.
+    assert!(needs_repair(49.0, WEAR.repair.retire_below, WEAR.repair.auto_below));
+    assert!(!needs_repair(50.0, 100.0, 50.0));
+    assert!(!needs_repair(44.0, 45.0, 50.0));
+    assert!(!needs_repair(0.0, 100.0, 0.0));
+}
+
+#[test]
+fn a_part_of_a_good_leaves_the_rest_for_the_next_time() {
+    let near = |(whole, left): (i32, f64), wanted: (i32, f64)| {
+        assert!(whole == wanted.0 && (left - wanted.1).abs() < 1e-6, "{whole} {left}");
+    };
+    near(draw(0.0, 0.25), (1, 0.75));
+    near(draw(0.75, 0.25), (0, 0.5));
+    near(draw(0.5, 2.2), (2, 0.3));
+    near(draw(0.3, 0.3), (0, 0.0));
+    near(draw(0.0, 0.0), (0, 0.0));
 }
 
 #[test]

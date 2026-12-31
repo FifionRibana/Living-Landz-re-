@@ -8,6 +8,7 @@ import random
 import sys
 
 sys.path.insert(0, sys.argv[1])
+import essai
 import qualite
 
 random.seed(11)
@@ -44,6 +45,25 @@ for _ in range(80):
                   "effect": qualite.effet(quality, condition),
                   "left": qualite.use(kind, condition, quality, amount, material)})
 
+repairing = []
+for _ in range(60):
+    condition, best = sorted(r6(random.uniform(0, 100)) for _ in range(2))
+    given = [condition, best, r6(random.uniform(0, 18)), random.randint(0, 9)]
+    repairing.append({"in": given, "out": qualite.reparer(*given)})
+
+buildings = []
+for _ in range(80):
+    condition, days = r6(random.uniform(0, 100)), r6(random.uniform(0, 200))
+    wall, roof = [random.choice(list(qualite.B[key])) for key in ("wall_per_day", "roof_per_day")]
+    lived_in, winter, storms = random.random() < .5, random.random() < .5, random.randint(0, 3)
+    buildings.append({"condition": condition, "wall": wall, "roof": roof, "days": days,
+                      "lived_in": lived_in, "winter": winter, "storms": storms,
+                      "left": qualite.batiment_use(condition, wall, roof, days, lived_in, winter, storms),
+                      "level": qualite.batiment_etat(condition)["slug"],
+                      "lost": qualite.ruine(days)})
+winters = [essai.temperature(day) < 5 for day in range(365)]
+
 with open(os.path.join(os.path.dirname(__file__), "goods.json"), "w") as out:
-    json.dump({"piles": steps, "making": making, "using": using}, out, separators=(",", ":"))
+    json.dump({"piles": steps, "making": making, "using": using, "repairing": repairing,
+               "buildings": buildings, "winters": winters}, out, separators=(",", ":"))
     out.write("\n")

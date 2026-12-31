@@ -19,6 +19,8 @@ pub struct Settings {
     pub wear: HashMap<String, Wear>,
     pub wear_quality: Span,
     pub material_wear: HashMap<String, f64>,
+    pub repair: RepairRule,
+    pub buildings: Buildings,
     pub stack: Stack,
 }
 
@@ -75,4 +77,51 @@ pub struct Wear {
 pub struct Span {
     pub at_0: f64,
     pub at_100: f64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RepairRule {
+    /// The condition under which an object is repaired, unless the player says otherwise.
+    pub auto_below: f64,
+    /// A craftsman repairs what is this many levels above what they can make.
+    pub threshold_ease: f64,
+    /// Shares of a new one, for an object with nothing left.
+    pub time_share: f64,
+    pub material_share: f64,
+    /// Points of the best condition lost by a repair at half of it.
+    pub max_lost: f64,
+    pub max_lost_master: f64,
+    /// Under this best condition, a new one is made.
+    pub retire_below: f64,
+    /// Levels above the threshold that make a master.
+    pub master_margin: f64,
+    /// Share of the materials saved from an object made again.
+    pub scrap_share: f64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Buildings {
+    /// Points lost a day, by the name of the material.
+    pub wall_per_day: HashMap<String, f64>,
+    pub roof_per_day: HashMap<String, f64>,
+    pub empty_factor: f64,
+    pub winter_factor: f64,
+    pub storm_points: f64,
+    pub repair_material_share: f64,
+    pub repair_time_share: f64,
+    pub auto_below: f64,
+    /// From the best to the worst.
+    pub levels: Vec<BuildingLevel>,
+    pub ruin_days_per_piece: f64,
+}
+
+/// What a building is worth from some condition on.
+#[derive(Debug, Deserialize)]
+pub struct BuildingLevel {
+    pub from: f64,
+    pub slug: String,
+    pub name_fr: String,
+    /// Factors of the work done there and of the comfort of those who live there.
+    pub speed: f64,
+    pub comfort: f64,
 }

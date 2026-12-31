@@ -5,6 +5,7 @@ mod making;
 mod piles;
 mod settings;
 mod tools;
+mod upkeep;
 mod using;
 
 #[cfg(test)]
@@ -14,6 +15,7 @@ pub use making::*;
 pub use piles::*;
 pub use settings::*;
 pub use tools::*;
+pub use upkeep::*;
 pub use using::*;
 
 /// Five stars, by halves.
