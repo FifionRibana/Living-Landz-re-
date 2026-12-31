@@ -6,13 +6,16 @@
 
 use std::f32::consts::{FRAC_PI_2, TAU};
 
+use bevy::asset::RenderAssetUsages;
+use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
-use shared::kit::{BUILDINGS, Cover, Matter, Piece, PieceKind, Rgb, Roof, Top, Wall, pieces};
+use shared::ground::to_world;
+use shared::kit::{BUILDINGS, Cover, Manner, Matter, Piece, PieceKind, Rgb, Roof, Top, Wall, pieces};
 use shared::BuildingTypeEnum;
+use shared::land::{Land, Rect};
 
 use super::atlas::{has, size, uv};
 use super::fold::{Fold, House, Paint, Shadow, along, light, scaled, seen, side, wall_light};
-use super::layout::Rect;
 
 /// The bare pieces are painted almost white: this is the colour to divide by.
 const NEUTRAL: Rgb = [0.86, 0.84, 0.80];
@@ -34,36 +37,6 @@ const SAIL: &str = "claire/aile";
 const MOUTH: &str = "bouche";
 const PORTAL: &str = "portail";
 
-/// The land of a building: its origin is in the middle of the edge along the street.
-#[derive(Clone, Copy, Debug)]
-pub struct Land {
-    /// Metres on the ground.
-    pub origin: Vec2,
-    /// Of the street, in radians.
-    pub angle: f32,
-    /// The side of the street it is on: 1 or -1.
-    pub side: f32,
-}
-
-impl Land {
-    fn turn(&self, x: f32, y: f32) -> Vec2 {
-        let u = Vec2::from_angle(self.angle);
-        u * x + u.perp() * self.side * y
-    }
-
-    pub fn at(&self, x: f32, y: f32) -> Vec2 {
-        self.origin + self.turn(x, y)
-    }
-
-    fn rect(&self, x: f32, y: f32, width: f32, depth: f32) -> Rect {
-        Rect {
-            center: self.at(x, y),
-            axis: Vec2::from_angle(self.angle),
-            half: Vec2::new(width, depth) / 2.0,
-        }
-    }
-}
-
 /// What a building is made with.
 #[derive(Clone, Copy, Debug)]
 pub struct Skin {
@@ -72,6 +45,16 @@ pub struct Skin {
     /// The biomes under it, see `biome_at`.
     pub ground: Rgb,
     pub seed: i64,
+}
+
+impl Skin {
+    /// The server does not know the materials yet. Once it does, this is the only place to
+    /// change.
+    pub fn of(kind: BuildingTypeEnum, building: u64, ground: Rgb) -> Self {
+        let public = BUILDINGS.get(&kind).is_some_and(|b| b.manner == Manner::Public);
+        let wall = if public { Wall::Sandstone } else { Wall::HalfTimber };
+        Skin { wall, roof: Roof::Tile, ground, seed: building as i64 }
+    }
 }
 
 /// What a building leaves on the ground.
@@ -140,6 +123,29 @@ pub fn check() -> Result<(), String> {
     Ok(())
 }
 
+/// The yards, flat: see yard.wgsl. The earth first, then the paving.
+pub fn yards_mesh(mut yards: Vec<(&'static str, Rect)>) -> Mesh {
+    /// The uneven edge goes past the yard.
+    const EDGE: f32 = 1.2;
+    yards.sort_by_key(|(what, _)| *what != "terre");
+    let corners = |rect: &Rect| CORNERS.map(|(i, j)| Vec2::new(i, j) * (rect.half + EDGE));
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut uvs: Vec<[f32; 2]> = Vec::new();
+    let mut colors: Vec<[f32; 4]> = Vec::new();
+    for (what, rect) in &yards {
+        positions.extend(rect.corners(EDGE).map(|p| to_world(p).extend(0.0).to_array()));
+        uvs.extend(corners(rect).map(|p| p.to_array()));
+        colors.extend([[rect.half.x, rect.half.y, (*what != "terre") as u8 as f32, 1.0]; 4]);
+    }
+    let quads = (0..yards.len() as u32).map(|i| 4 * i);
+    let indices = quads.flat_map(|i| [0, 1, 2, 0, 2, 3].map(|k| i + k)).collect();
+    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+        .with_inserted_indices(Indices::U32(indices))
+}
+
 /// The house of the kit that a piece is.
 fn house(piece: &'static Piece, rank: usize, land: &Land, skin: &Skin) -> House {
     let front = match piece.face {
@@ -171,7 +177,7 @@ fn house(piece: &'static Piece, rank: usize, land: &Land, skin: &Skin) -> House 
 }
 
 impl Fold {
-    /// A building of size 1 to 3.
+    /// A building of size 1 to 3, or its main body for 0.
     pub fn building(&mut self, kind: BuildingTypeEnum, size: usize, land: Land, skin: Skin) -> Laid {
         let mut laid = Laid::default();
         for (i, piece) in pieces(kind, size).enumerate() {

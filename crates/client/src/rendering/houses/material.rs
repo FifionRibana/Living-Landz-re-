@@ -6,6 +6,8 @@ use bevy::render::render_resource::{
 use bevy::shader::ShaderRef;
 use bevy::sprite_render::{AlphaMode2d, Material2d, Material2dKey};
 
+use shared::constants::METRES_PER_UNIT;
+
 use crate::rendering::river::ART_METRES_PER_UNIT;
 
 /// Same fields as in house.wgsl.
@@ -58,6 +60,37 @@ impl Material2d for HouseMaterial {
             depth.depth_write_enabled = true;
         }
         Ok(())
+    }
+}
+
+/// Same fields as in yard.wgsl.
+#[derive(Clone, Copy, ShaderType)]
+pub struct YardParams {
+    metres_per_unit: f32,
+    pub shown: f32,
+    _pad: Vec2,
+}
+
+/// One for the yards of all the buildings.
+#[derive(Asset, TypePath, AsBindGroup, Clone)]
+pub struct YardMaterial {
+    #[uniform(0)]
+    pub params: YardParams,
+}
+
+impl Default for YardMaterial {
+    fn default() -> Self {
+        Self { params: YardParams { metres_per_unit: METRES_PER_UNIT, shown: 1.0, _pad: Vec2::ZERO } }
+    }
+}
+
+impl Material2d for YardMaterial {
+    fn fragment_shader() -> ShaderRef {
+        "shaders/yard.wgsl".into()
+    }
+
+    fn alpha_mode(&self) -> AlphaMode2d {
+        AlphaMode2d::Blend
     }
 }
 

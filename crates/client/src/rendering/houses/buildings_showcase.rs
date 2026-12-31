@@ -10,11 +10,12 @@ use shared::BuildingTypeEnum;
 use shared::constants::METRES_PER_UNIT;
 use shared::ground::to_world;
 use shared::kit::{BUILDINGS, Roof, Wall};
+use shared::land::Land;
 
 use super::atlas::{self, HouseAtlas};
 use super::fold::{Fold, shadows};
-use super::material::{HouseMaterial, ShadowMaterial};
-use super::pieces::{Laid, Land, Skin};
+use super::material::{HouseMaterial, ShadowMaterial, YardMaterial};
+use super::pieces::{Laid, Skin, yards_mesh};
 use super::showcase::{CurrentImage, Images, app, asked, save_images};
 
 /// World units per pixel.
@@ -50,6 +51,7 @@ pub fn run() {
     app.add_plugins((
         Material2dPlugin::<HouseMaterial>::default(),
         Material2dPlugin::<ShadowMaterial>::default(),
+        Material2dPlugin::<YardMaterial>::default(),
     ))
     .init_resource::<Page>()
     .add_systems(Startup, (atlas::load, camera))
@@ -118,7 +120,7 @@ fn buildings(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<HouseMaterial>>,
     mut shadow_materials: ResMut<Assets<ShadowMaterial>>,
-    mut colors: ResMut<Assets<ColorMaterial>>,
+    mut yard_materials: ResMut<Assets<YardMaterial>>,
 ) {
     let skin = Skin {
         wall: Wall::HalfTimber,
@@ -129,9 +131,7 @@ fn buildings(
     };
     let house_material = materials.add(HouseMaterial::new(atlas.0.clone()));
     let shadow_material = shadow_materials.add(ShadowMaterial::default());
-    // Flat colours: the map will paint its own.
-    let earth = colors.add(Color::srgb_u8(186, 172, 148));
-    let paving = colors.add(Color::srgb_u8(178, 176, 168));
+    let yard_material = yard_materials.add(YardMaterial::default());
     for (i, Shown { kind, size, degrees, side }) in shown().into_iter().enumerate() {
         if size == 0 {
             continue;
@@ -150,13 +150,11 @@ fn buildings(
             MeshMaterial2d(shadow_material.clone()),
             Transform::from_translation(foot.extend(-300.0)),
         ));
-        for (ground, rect) in yards {
-            commands.spawn((
-                Mesh2d(meshes.add(ConvexPolygon::new(rect.corners(0.0).map(to_world)).expect("a rectangle"))),
-                MeshMaterial2d(if ground == "terre" { earth.clone() } else { paving.clone() }),
-                Transform::from_translation(foot.extend(-900.0)),
-            ));
-        }
+        commands.spawn((
+            Mesh2d(meshes.add(yards_mesh(yards))),
+            MeshMaterial2d(yard_material.clone()),
+            Transform::from_translation(foot.extend(-350.0)),
+        ));
         commands.spawn((
             Text2d::new(format!("{kind:?} {size}")),
             TextFont { font_size: 13.0, ..default() },

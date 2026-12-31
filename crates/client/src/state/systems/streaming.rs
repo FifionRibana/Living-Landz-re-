@@ -9,7 +9,7 @@ use shared::{
 use crate::camera::MainCamera;
 use crate::networking::client::game_client::PendingTerrainChunks;
 use crate::networking::client::http_client::{HttpBulkClient, HttpTerrainSender};
-use crate::rendering::terrain::components::{Biome, Building, Terrain};
+use crate::rendering::terrain::components::{Biome, Terrain};
 use crate::rendering::trees::TreeChunk;
 use crate::state::resources::streaming_config::MAX_IN_FLIGHT_CHUNKS;
 use crate::state::resources::{StreamingConfig, WorldCache};
@@ -170,7 +170,6 @@ pub fn unload_distant_chunks(
     camera: Query<&Transform, With<MainCamera>>,
     terrain_entities: Query<(Entity, &Terrain)>,
     biome_entities: Query<(Entity, &Biome)>,
-    building_entities: Query<(Entity, &Building)>,
     tree_mesh_entities: Query<(Entity, &TreeChunk)>,
     world_cache_opt: Option<ResMut<WorldCache>>,
     mut streaming_config: ResMut<StreamingConfig>,
@@ -238,19 +237,5 @@ pub fn unload_distant_chunks(
         }
     }
 
-    let (removed_building_keys, _) =
-        world_cache.unload_distant_building(terrain_chunk_id, streaming_config.unload_distance);
-
-    if !removed_building_keys.is_empty() {
-        let mut count = 0;
-        for (entity, building) in building_entities.iter() {
-            if removed_building_keys.contains(&building.id) {
-                commands.entity(entity).despawn();
-                count += 1;
-            }
-        }
-        if count > 0 {
-            info!("Despawned {} building entities", count);
-        }
-    }
+    world_cache.unload_distant_building(terrain_chunk_id, streaming_config.unload_distance);
 }

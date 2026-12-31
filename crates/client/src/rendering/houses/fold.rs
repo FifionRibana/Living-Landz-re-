@@ -10,9 +10,9 @@ use bevy::prelude::*;
 use shared::constants::METRES_PER_UNIT;
 use shared::ground::{chance, to_world};
 use shared::kit::{Front, Rgb, Ridge, Roof, Wall};
+use shared::land::Rect;
 
 use super::atlas::{size, uv};
-use super::layout::Rect;
 
 const BAY: f32 = 2.5;
 const GROUND_FLOOR: f32 = 3.0;

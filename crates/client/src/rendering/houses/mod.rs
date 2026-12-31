@@ -1,5 +1,6 @@
-//! Houses folded from an atlas of flat pieces, see docs/maisons/regles.md. They are not
-//! entities: one mesh holds all those of a chunk, another their shadows.
+//! Houses and buildings folded from an atlas of flat pieces, see docs/maisons/regles.md and
+//! docs/batiments/regles.md. They are not entities: one mesh holds all those of a chunk,
+//! another their shadows, a third the yards.
 
 mod atlas;
 mod fold;
@@ -17,25 +18,28 @@ use std::collections::{HashMap, HashSet};
 
 use bevy::prelude::*;
 use bevy::sprite_render::Material2dPlugin;
-use hexx::HexLayout;
+use hexx::{Hex, HexLayout};
 use shared::constants::CHUNK_SIZE;
 use shared::grid::{GridCell, GridConfig};
-use shared::{StreetData, TerrainChunkId};
+use shared::{BuildingTypeEnum, StreetData, TerrainChunkId};
 
 use crate::camera::MainCamera;
 use crate::networking::client::game_client::world_name;
 use crate::rendering::cliff::is_steep;
-use crate::rendering::terrain::systems::{biome_at, in_water};
+use crate::rendering::terrain::systems::biome_at;
 use crate::rendering::weather::Weather;
 use crate::state::resources::WorldCache;
 use crate::states::AppState;
 use crate::ui::debug::layer_state::{DebugLayer, DebugLayerVisibility};
 use atlas::HouseAtlas;
 use fold::{Fold, House, shadows};
-use layout::{Look, Rect, Street};
-use shared::ground::{to_ground, to_world};
+use layout::{Look, Street};
+use shared::land::{Place, Rect};
+use shared::ground::{in_water, to_ground, to_world};
 use material::HouseMaterial;
+use pieces::{Laid, Skin, yards_mesh};
 pub use material::ShadowMaterial;
+use material::YardMaterial;
 
 /// Chunks built in one frame, at most: a full one takes about 10 ms.
 const PER_FRAME: usize = 1;
@@ -51,6 +55,7 @@ impl Plugin for HousesPlugin {
         app.add_plugins((
             Material2dPlugin::<HouseMaterial>::default(),
             Material2dPlugin::<ShadowMaterial>::default(),
+            Material2dPlugin::<YardMaterial>::default(),
         ))
         .init_resource::<BuiltGround>()
         .add_systems(Startup, atlas::load)
@@ -72,14 +77,29 @@ pub fn level(building_type_id: i16) -> Option<usize> {
     (building_type_id >= 1310 && tier < 4 && step < 3).then(|| (tier * 3 + step + 1) as usize)
 }
 
-/// A dwelling: cell, building, type.
-type Dwelling = (GridCell, u64, i16);
+/// Something built on a cell. Without a place, a dwelling: its houses find theirs.
+#[derive(Clone, Copy, PartialEq)]
+struct Built {
+    cell: GridCell,
+    id: u64,
+    kind: BuildingTypeEnum,
+    place: Option<Place>,
+}
 
-/// The houses of a chunk. Its shadows are its child.
+impl Built {
+    /// The ground of a building, from the centre of its cell.
+    fn land(&self) -> Option<(Hex, Rect)> {
+        self.place.map(|place| (self.cell.to_hex(), place.kept(self.kind)))
+    }
+}
+
+/// The houses and the buildings of a chunk. Their shadows and the yards are its children.
 #[derive(Component)]
 pub struct HouseChunk {
     id: TerrainChunkId,
-    dwellings: Vec<Dwelling>,
+    built: Vec<Built>,
+    /// What stands past the edge of the chunk and makes its houses give way.
+    around: Vec<Built>,
     streets: Vec<StreetData>,
     snow: bool,
 }
@@ -106,7 +126,7 @@ impl BuiltGround {
     }
 }
 
-/// Rebuilds the houses of the chunks whose dwellings or streets changed.
+/// Folds again the chunks where something was built or removed, or whose streets changed.
 #[allow(clippy::too_many_arguments)]
 pub fn build_chunks(
     mut commands: Commands,
@@ -116,11 +136,12 @@ pub fn build_chunks(
     mut meshes: ResMut<Assets<Mesh>>,
     mut house_materials: ResMut<Assets<HouseMaterial>>,
     mut shadow_materials: ResMut<Assets<ShadowMaterial>>,
+    mut yard_materials: ResMut<Assets<YardMaterial>>,
     mut ground: ResMut<BuiltGround>,
     weather: Res<Weather>,
     mut snowed: Local<bool>,
     chunks: Query<(Entity, &HouseChunk)>,
-    mut materials: Local<Option<(Handle<HouseMaterial>, Handle<ShadowMaterial>)>>,
+    mut materials: Local<Option<(Handle<HouseMaterial>, Handle<ShadowMaterial>, Handle<YardMaterial>)>>,
 ) {
     let Some(cache) = cache.as_mut().map(|c| c.bypass_change_detection()) else { return };
     let snow = weather.snows();
@@ -132,20 +153,34 @@ pub fn build_chunks(
         return;
     }
 
-    let mut wanted: HashMap<TerrainChunkId, Vec<Dwelling>> = HashMap::new();
+    let mut wanted: HashMap<TerrainChunkId, Vec<Built>> = HashMap::new();
+    let mut lands: HashMap<GridCell, (TerrainChunkId, Built)> = HashMap::new();
     for building in cache.loaded_buildings() {
         let base = &building.base_data;
-        if level(base.building_type_id).is_some() {
-            wanted.entry(base.chunk).or_default().push((base.cell, base.id, base.building_type_id));
+        let Some(kind) = building.to_building_type() else { continue };
+        let built = Built { cell: base.cell, id: base.id, kind, place: base.place };
+        if built.place.is_some() {
+            lands.insert(built.cell, (base.chunk, built));
+        }
+        if built.place.is_some() || level(base.building_type_id).is_some() {
+            wanted.entry(base.chunk).or_default().push(built);
         }
     }
-    for dwellings in wanted.values_mut() {
-        dwellings.sort_unstable_by_key(|(cell, ..)| (cell.q, cell.r));
+    for built in wanted.values_mut() {
+        built.sort_unstable_by_key(|b| (b.cell.q, b.cell.r));
     }
+    let around = |id: &TerrainChunkId, built: &[Built]| {
+        let dwellings = built.iter().filter(|b| b.place.is_none());
+        let near = dwellings.flat_map(|b| b.cell.neighbors()).filter_map(|cell| lands.get(&cell));
+        let mut near: Vec<Built> = near.filter(|(chunk, _)| chunk != id).map(|(_, b)| *b).collect();
+        near.sort_unstable_by_key(|b| (b.cell.q, b.cell.r));
+        near.dedup();
+        near
+    };
 
     let mut changed: HashSet<TerrainChunkId> = HashSet::new();
     for (entity, chunk) in &chunks {
-        if wanted.get(&chunk.id) == Some(&chunk.dwellings)
+        if wanted.get(&chunk.id).is_some_and(|built| *built == chunk.built && around(&chunk.id, built) == chunk.around)
             && cache.streets_for_chunk(&chunk.id) == chunk.streets
             && chunk.snow == snow
         {
@@ -157,24 +192,29 @@ pub fn build_chunks(
         }
     }
 
-    let (house_material, shadow_material) = materials
+    let (house_material, shadow_material, yard_material) = materials
         .get_or_insert_with(|| {
             (
                 house_materials.add(HouseMaterial::new(atlas.0.clone())),
                 shadow_materials.add(ShadowMaterial::default()),
+                yard_materials.add(YardMaterial::default()),
             )
         })
         .clone();
     // A chunk comes with its buildings: without its terrain, it is on its way out.
     wanted.retain(|id, _| cache.get_terrain(&world_name(), id).is_some());
     let left = wanted.len().saturating_sub(PER_FRAME);
-    for (id, dwellings) in wanted.into_iter().take(PER_FRAME) {
+    for (id, here) in wanted.into_iter().take(PER_FRAME) {
         let Some(terrain) = cache.get_terrain(&world_name(), &id) else { continue };
         let started = std::time::Instant::now();
         let streets = cache.streets_for_chunk(&id).to_vec();
         let origin = Vec2::new(id.x as f32, id.y as f32) * CHUNK_SIZE;
         let steep = |p| cache.get_terrain_global().is_some_and(|map| is_steep(map, p));
-        let (mut houses, built) = chunk_houses(&grid.layout, origin, &dwellings, &streets, |p| !in_water(terrain, p) && !steep(p));
+        let around = around(&id, &here);
+        let lands: Vec<_> = here.iter().chain(&around).filter_map(Built::land).collect();
+        let (mut houses, mut built) = chunk_houses(&grid.layout, origin, &here, &streets, &lands, |p| {
+            !in_water(&terrain.sdf_data, &id, p) && !steep(p)
+        });
 
         for house in &mut houses {
             house.snow = snow;
@@ -182,37 +222,58 @@ pub fn build_chunks(
         }
         let mut fold = Fold::default();
         houses.iter().for_each(|house| fold.house(house));
+        let mut laid = Laid::default();
+        for Built { cell, id: building, kind, place } in &here {
+            let Some(place) = place else { continue };
+            let center = grid.layout.hex_to_world_pos(cell.to_hex());
+            let mut land = place.land();
+            land.origin += to_ground(center - origin);
+            let ground = biome_at(cache, origin + to_world(land.origin));
+            // The smallest size, until the server knows which ones are built.
+            let size = place.largest.min(1).into();
+            let Laid { shadows, yards } = fold.building(*kind, size, land, Skin::of(*kind, *building, ground));
+            laid.shadows.extend(shadows);
+            laid.yards.extend(yards);
+            built.push((center, place.kept(*kind)));
+        }
         let triangles = fold.triangles();
         for (entity, chunk) in &chunks {
             if chunk.id == id {
                 commands.entity(entity).despawn();
             }
         }
-        let shadow = shadows(houses.iter().map(House::shadow));
-        commands
-            .spawn((
-                Name::new(format!("Houses_{}_{}", id.x, id.y)),
-                HouseChunk { id, dwellings, streets, snow },
-                Mesh2d(meshes.add(fold.into_mesh())),
-                MeshMaterial2d(house_material.clone()),
-                // Under the pictures of the buildings, which are drawn after and look at the depth.
-                Transform::from_translation(origin.extend(-200.0)),
-            ))
-            // Drawn before the other see-through things that stand on the ground.
-            .with_child((
-                Mesh2d(meshes.add(shadow)),
-                MeshMaterial2d(shadow_material.clone()),
-                Transform::from_xyz(0.0, 0.0, -100.0),
+        let shadow = shadows(houses.iter().map(House::shadow).chain(laid.shadows));
+        let mut chunk = commands.spawn((
+            Name::new(format!("Houses_{}_{}", id.x, id.y)),
+            HouseChunk { id, built: here, around, streets, snow },
+            Mesh2d(meshes.add(fold.into_mesh())),
+            MeshMaterial2d(house_material.clone()),
+            Transform::from_translation(origin.extend(-200.0)),
+        ));
+        // Drawn before the other see-through things that stand on the ground.
+        chunk.with_child((
+            Mesh2d(meshes.add(shadow)),
+            MeshMaterial2d(shadow_material.clone()),
+            Transform::from_xyz(0.0, 0.0, -100.0),
+        ));
+        if !laid.yards.is_empty() {
+            // Under all the shadows, over the rivers and the cliffs.
+            chunk.with_child((
+                Mesh2d(meshes.add(yards_mesh(laid.yards))),
+                MeshMaterial2d(yard_material.clone()),
+                Transform::from_xyz(0.0, 0.0, -150.0),
             ));
+        }
         if ground.0.get(&id) != Some(&built) {
             ground.0.insert(id, built);
             changed.insert(id);
         }
         info!(
-            "Houses of chunk ({},{}): {} houses, {triangles} triangles in {:.1} ms",
+            "Houses of chunk ({},{}): {} houses, {} buildings, {triangles} triangles in {:.1} ms",
             id.x,
             id.y,
             houses.len(),
+            lands.len(),
             started.elapsed().as_secs_f32() * 1000.0
         );
     }
@@ -233,17 +294,18 @@ pub fn build_chunks(
 fn chunk_houses(
     layout: &HexLayout,
     origin: Vec2,
-    dwellings: &[Dwelling],
+    built_here: &[Built],
     streets: &[StreetData],
+    lands: &[(Hex, Rect)],
     buildable: impl Fn(Vec2) -> bool,
 ) -> (Vec<House>, Vec<(Vec2, Rect)>) {
     let streets: Vec<Street> = streets.iter().map(|street| Street::new(layout, street)).collect();
     let (mut houses, mut built) = (Vec::new(), Vec::new());
-    for (cell, id, building_type) in dwellings {
-        let Some(level) = level(*building_type) else { continue };
+    for Built { cell, id, kind, .. } in built_here {
+        let Some(level) = level(kind.to_id()) else { continue };
         let center = layout.hex_to_world_pos(cell.to_hex());
         let offset = to_ground(center - origin);
-        for house in layout::houses(layout, &streets, cell.to_hex(), level, Look::of(*id, level), |plot| {
+        for house in layout::houses(layout, &streets, lands, cell.to_hex(), level, Look::of(*id, level), |plot| {
             plot.corners(0.0).iter().all(|p| buildable(center + to_world(*p)))
         }) {
             built.push((center, house.foot()));
@@ -260,6 +322,7 @@ fn fade(
     camera: Query<&Projection, With<MainCamera>>,
     mut houses: ResMut<Assets<HouseMaterial>>,
     mut shadows: ResMut<Assets<ShadowMaterial>>,
+    mut yards: ResMut<Assets<YardMaterial>>,
     mut chunks: Query<&mut Visibility, With<HouseChunk>>,
 ) {
     let Ok(Projection::Orthographic(view)) = camera.single() else { return };
@@ -267,6 +330,7 @@ fn fade(
     if houses.iter().any(|(_, material)| material.params.shown != shown) {
         houses.iter_mut().for_each(|(_, material)| material.params.shown = shown);
         shadows.iter_mut().for_each(|(_, material)| material.color.alpha = ShadowMaterial::ALPHA * shown);
+        yards.iter_mut().for_each(|(_, material)| material.params.shown = shown);
     }
     let visible = shown > 0.0 && layers.is_visible(DebugLayer::Buildings);
     let wanted = if visible { Visibility::Inherited } else { Visibility::Hidden };
