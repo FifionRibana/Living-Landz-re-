@@ -21,6 +21,8 @@ fn main() {
         rendering::houses::buildings_showcase::run();
     } else if std::env::args().any(|arg| arg == "--trees") {
         rendering::trees::showcase::run();
+    } else if std::env::args().any(|arg| arg == "--fields") {
+        rendering::terrain::fields_showcase::run();
     } else {
         ui::showcase::run();
     }
