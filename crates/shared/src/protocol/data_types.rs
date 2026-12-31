@@ -1,7 +1,7 @@
 use bincode::{Decode, Encode};
 use serde::{Deserialize, Serialize};
 use crate::{
-    ContourSegmentData, EquipmentSlotEnum, ItemTypeEnum, OrganizationSummary,
+    ContourSegmentData, EquipmentSlotEnum, OrganizationSummary,
     TerrainChunkId, UnitData, grid::GridCell,
 };
 
@@ -157,15 +157,17 @@ pub struct TranslationEntry {
 // INVENTORY
 // =============================================================================
 
-#[derive(Debug, Clone, Encode, Decode, Serialize, Deserialize)]
+/// A pile of goods, or an object that wears out: then it is alone.
+#[derive(Debug, Clone, PartialEq, Encode, Decode, Serialize, Deserialize)]
 pub struct InventoryItemData {
     pub instance_id: u64,
     pub item_id: i32,
-    pub name: String,
-    pub item_type: ItemTypeEnum,
-    pub quality: f32,
-    pub weight_kg: f32,
     pub quantity: i32,
+    /// From 0 to 100, as the freshness.
+    pub quality: f32,
+    pub freshness: f32,
+    /// Of one of them.
+    pub weight_kg: f32,
     pub is_equipped: bool,
     pub equipment_slot: Option<EquipmentSlotEnum>,
 }

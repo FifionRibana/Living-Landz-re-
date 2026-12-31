@@ -10,7 +10,8 @@ use sqlx::{PgConnection, Row};
 use super::PopulationSystem;
 use super::life::{FRENCH, News};
 use crate::database::tables::{
-    Worker, birth_of, give_traits, load_workers, remember, write_birth,
+    Goods, Place, Worker, birth_of, give_traits, hold, load_workers, remember, transfer,
+    write_birth,
 };
 use crate::units::PortraitGenerator;
 
@@ -56,6 +57,7 @@ impl PopulationSystem {
         }
 
         let mut tx = self.db_tables.pool.begin().await?;
+        hold(&mut tx, &[Place::Person(lord)]).await?;
         for one in &dead {
             bury(&mut tx, domain, lord, one, &people, news).await?;
         }
@@ -348,26 +350,9 @@ async fn bury(
     .bind(id)
     .fetch_all(&mut *db)
     .await?;
-    let inherited: Vec<(i32, i64)> = sqlx::query_as(
-        "WITH moved AS (UPDATE resources.item_instances SET owner_unit_id = $2
-                        WHERE owner_unit_id = $1 RETURNING item_id)
-         SELECT item_id, count(*) FROM moved GROUP BY item_id",
-    )
-    .bind(id)
-    .bind(lord as i64)
-    .fetch_all(&mut *db)
-    .await?;
-    for (item, count) in inherited {
-        let there: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM resources.item_instances
-             WHERE owner_unit_id = $1 AND item_id = $2",
-        )
-        .bind(lord as i64)
-        .bind(item)
-        .fetch_one(&mut *db)
-        .await?;
-        news.used.push((item, -count, there));
-    }
+    let from = Place::Person(dead.id() as u64);
+    transfer(db, Goods::All { from }, Some(Place::Person(lord))).await?;
+    news.stock_changed = true;
     for change in [
         "UPDATE units.mentorships SET ended_at = now()
          WHERE ended_at IS NULL AND $1 IN (master_id, apprentice_id)",

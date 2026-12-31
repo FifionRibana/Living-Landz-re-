@@ -2,6 +2,7 @@
 
 use bevy::prelude::*;
 use shared::OrganizationType;
+use shared::goods::stars;
 use shared::grid::GridCell;
 
 use super::facts::Facts;
@@ -127,7 +128,7 @@ fn buildings(facts: &Facts, sort: usize) -> Vec<Building> {
                 cell: base.cell,
                 name: facts.building_name(kind),
                 image: facts.building_image(kind),
-                quality: base.quality * 5.0,
+                quality: stars(base.quality),
                 state: (base.durability - base.damage) * 5.0,
                 lines: (busy.min(lines), lines),
                 people: people

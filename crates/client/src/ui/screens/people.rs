@@ -1,6 +1,6 @@
 //! The people: one in detail, all in a list, what they need, their families, their training.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use bevy::prelude::*;
 use shared::people::{Need, Stat, StressLevel, settings};
@@ -213,7 +213,11 @@ pub(super) fn update(
             carried: items
                 .iter()
                 .filter(|item| !item.is_equipped)
-                .map(|item| (facts.item(item.item_id), item.quantity))
+                .fold(BTreeMap::new(), |mut all, pile| {
+                    *all.entry(facts.item(pile.item_id)).or_default() += pile.quantity;
+                    all
+                })
+                .into_iter()
                 .collect(),
             weight: items
                 .iter()
@@ -704,7 +708,7 @@ impl People {
                                 Some((name, quality)) => {
                                     p.spawn(theme.bold(name.clone(), 15.0, theme::TEXT));
                                     spacer(p);
-                                    level(p, theme, Scale::Quality, quality * 5.0);
+                                    level(p, theme, Scale::Quality, shared::goods::stars(*quality));
                                 }
                                 None => {
                                     p.spawn(theme.icon("plus", 14.0, theme::MUTED));

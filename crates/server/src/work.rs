@@ -6,6 +6,7 @@
 
 use std::collections::HashSet;
 
+use shared::goods::{Pile, mean};
 use shared::grid::GridCell;
 use shared::people::{
     Character, Master, Skill, StressLevel, Trait, settings, speed_at_work, work_quality,
@@ -21,7 +22,7 @@ use shared::{
 
 use crate::action_processor::{ActionInfo, ActionProcessor};
 use crate::database::tables::{
-    Worker, consume_items, create_items, feel, load_workers, practise, remember,
+    Goods, Place, Worker, feel, hold, load_workers, practise, remember, stock, transfer,
 };
 use crate::networking::server::bridge::BridgeEvent;
 use crate::units::PortraitGenerator;
@@ -476,12 +477,13 @@ impl ActionProcessor {
         if self.dev_config.skip_resource_check() || recipe.ingredients.is_empty() {
             return Ok(());
         }
-        let stock = self.db_tables.resources.load_inventory_summary(lord).await?;
+        let mut db = self.db_tables.pool.acquire().await.map_err(failed)?;
+        let stock = stock(&mut db, Place::Person(lord)).await.map_err(failed)?;
         let missing: Vec<String> = recipe
             .ingredients
             .iter()
             .filter_map(|ingredient| {
-                let needed = ingredient.quantity * quantity as i32;
+                let needed = i64::from(ingredient.quantity) * i64::from(quantity);
                 let have = stock.get(&ingredient.item_id).copied().unwrap_or(0);
                 let name = self.game_state.item_name(ingredient.item_id, FRENCH);
                 (have < needed).then(|| format!("{name} ({have}/{needed})"))
@@ -503,6 +505,8 @@ impl ActionProcessor {
         let order = self.load_order(info).await?;
         let lord = self.find_lord_unit_id(info.player_id).await?.ok_or("Aucun seigneur trouvé")?;
         let mut tx = self.db_tables.pool.begin().await.map_err(failed)?;
+        let lords = Place::Person(lord);
+        hold(&mut tx, &[lords]).await.map_err(failed)?;
         // Before the status changes: until now, they were at work.
         let speed = self.dev_config.speed_factor();
         feel(&mut tx, &info.unit_ids, speed).await.map_err(failed)?;
@@ -516,8 +520,6 @@ impl ActionProcessor {
         .map_err(failed)?;
         let mut workers = load_workers(&mut tx, catalogue, &info.unit_ids).await.map_err(failed)?;
 
-        // Item, and how many more or fewer.
-        let mut moved: Vec<(i32, i32)> = Vec::new();
         let mut master = None;
         let mut masterpiece = None;
         let skill = match order {
@@ -526,21 +528,21 @@ impl ActionProcessor {
                 let skill = self.skill(recipe.required_skill_id)?;
                 let mut material = settings::ORDINARY_QUALITY;
                 if !self.dev_config.skip_resource_check() && !recipe.ingredients.is_empty() {
-                    let (mut sum, mut count) = (0.0, 0);
+                    let mut parts = Vec::new();
                     for ingredient in &recipe.ingredients {
+                        let item = ingredient.item_id;
                         let needed = ingredient.quantity * quantity as i32;
-                        let quality = consume_items(&mut tx, lord, ingredient.item_id, needed)
+                        let goods = Goods::Some { from: lords, item, quantity: needed, least: 0.0 };
+                        let quality = transfer(&mut tx, goods, None)
                             .await
                             .map_err(failed)?
                             .ok_or_else(|| {
-                                let name = self.game_state.item_name(ingredient.item_id, FRENCH);
+                                let name = self.game_state.item_name(item, FRENCH);
                                 format!("Il manque : {name}")
                             })?;
-                        sum += quality * f64::from(needed);
-                        count += needed;
-                        moved.push((ingredient.item_id, -needed));
+                        parts.push((needed, quality));
                     }
-                    material = 100.0 * sum / f64::from(count);
+                    material = mean(parts);
                 }
                 let threshold = f64::from(recipe.required_skill_level);
                 // They had the level when they began.
@@ -552,10 +554,9 @@ impl ActionProcessor {
                     masterpiece = Some((maker.id, maker.name.clone(), recipe.result_item_id, quality));
                 }
                 let made = recipe.result_quantity * quantity as i32;
-                create_items(&mut tx, lord, recipe.result_item_id, made, quality / 100.0)
-                    .await
-                    .map_err(failed)?;
-                moved.push((recipe.result_item_id, made));
+                let goods =
+                    Goods::New { item: recipe.result_item_id, pile: Pile::fresh(made, quality) };
+                transfer(&mut tx, goods, Some(lords)).await.map_err(failed)?;
                 skill
             }
             Order::Harvest(resource) => {
@@ -566,10 +567,9 @@ impl ActionProcessor {
                 let character = character_of(best_at(&workers, skill));
                 for found in &yields {
                     let quality = harvest_quality(found, best, character);
-                    create_items(&mut tx, lord, found.result_item_id, found.base_quantity, quality)
-                        .await
-                        .map_err(failed)?;
-                    moved.push((found.result_item_id, found.base_quantity));
+                    let pile = Pile::fresh(found.base_quantity, quality);
+                    let goods = Goods::New { item: found.result_item_id, pile };
+                    transfer(&mut tx, goods, Some(lords)).await.map_err(failed)?;
                 }
                 skill
             }
@@ -622,7 +622,7 @@ impl ActionProcessor {
                 reason: format!("{name} signe son premier objet d'exception : {item}, qualité {quality:.0}"),
             });
         }
-        self.show_stock(info.player_id, lord, &moved).await;
+        self.show_stock(info.player_id, lord).await;
         Ok(())
     }
 
@@ -857,10 +857,9 @@ impl ActionProcessor {
     }
 }
 
-/// What nature gives counts as the material; no level is needed to pick it. From 0 to 1.
+/// What nature gives counts as the material; no level is needed to pick it.
 pub(crate) fn harvest_quality(found: &HarvestYield, best: f64, character: Character) -> f64 {
-    let material = 50.0 * f64::from(found.quality_min + found.quality_max);
-    work_quality(best, 0.0, material, character).unwrap_or_default() / 100.0
+    work_quality(best, 0.0, found.material(), character).unwrap_or_default()
 }
 
 fn now() -> u64 {

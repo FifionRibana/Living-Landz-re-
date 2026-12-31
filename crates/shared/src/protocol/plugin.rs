@@ -12,7 +12,7 @@ use crate::protocol::{
         ActionErrorMsg, OrderQuestionMsg, UnitsGoneMsg, ActionExploreMsg, ActionHarvestResourceMsg, ActionMoveUnitMsg,
         ActionStatusMsg, ActionTrainUnitMsg, DebugErrorMsg, DebugOrganizationCreatedMsg,
         DebugOrganizationDeletedMsg, DebugUnitSpawnedMsg, ExplorationPatchMsg,
-        GameDataMsg, HamletFoundErrorMsg, HamletFoundedMsg, InventoryDataMsg, InventoryUpdateMsg,
+        GameDataMsg, HamletFoundErrorMsg, HamletFoundedMsg, InventoryDataMsg,
         LoginSuccessMsg, LordDataMsg,
         OrganizationAtCellMsg, PlayerOrganizationDataMsg, PopulationChangedMsg,
         RequestInventoryMsg,
@@ -113,8 +113,6 @@ impl Plugin for ProtocolPlugin {
         app.register_message::<ForecastMsg>()
             .add_direction(NetworkDirection::ServerToClient);
         app.register_message::<InventoryDataMsg>()
-            .add_direction(NetworkDirection::ServerToClient);
-        app.register_message::<InventoryUpdateMsg>()
             .add_direction(NetworkDirection::ServerToClient);
         app.register_message::<UnitProfessionChangedMsg>()
             .add_direction(NetworkDirection::ServerToClient);

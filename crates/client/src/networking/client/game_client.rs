@@ -33,7 +33,7 @@ use shared::protocol::messages::{
     DebugCreateOrganizationMsg, DebugDeleteOrganizationMsg, DebugErrorMsg,
     DebugOrganizationCreatedMsg, DebugOrganizationDeletedMsg, DebugSpawnUnitMsg,
     DebugUnitSpawnedMsg, DestroyBuildingMsg, ExplorationPatchMsg, FoundHamletMsg, GameDataMsg,
-    HamletFoundedMsg, InventoryDataMsg, InventoryUpdateMsg, DebugTimeMsg, StopWorkMsg, LiquidateOrganizationMsg,
+    HamletFoundedMsg, InventoryDataMsg, DebugTimeMsg, StopWorkMsg, LiquidateOrganizationMsg,
     LoginSuccessMsg, LordCreateErrorMsg, LordCreatedMsg, LordDataMsg, MoveUnitToSlotMsg,
     OrganizationAtCellMsg, OrganizationLiquidatedMsg, PlayerOrganizationDataMsg,
     PopulationChangedMsg, RequestInventoryMsg, RequestOrganizationAtCellMsg,
@@ -270,7 +270,6 @@ impl Plugin for GameClientPlugin {
                 poll_http_global_results,
                 receive_exploration_patch,
                 receive_inventory_data,
-                receive_inventory_update,
             )
                 .run_if(in_state(AppState::InGame)),
         );
@@ -1445,38 +1444,6 @@ fn receive_inventory_data(
             info!(
                 "✓ Received inventory for unit {} via lightyear",
                 msg.unit_id
-            );
-        }
-    }
-}
-
-fn receive_inventory_update(
-    mut receivers: Query<&mut MessageReceiver<InventoryUpdateMsg>>,
-    mut cache: ResMut<InventoryCache>,
-    game_data: Res<GameDataCache>,
-) {
-    for mut receiver in receivers.iter_mut() {
-        for msg in receiver.receive() {
-            let item_info = game_data.get_item(msg.item_id);
-            let item_name = game_data.item_name(msg.item_id, 1);
-            let item_type = item_info
-                .map(|i| {
-                    shared::ItemTypeEnum::from_id(i.item_type_id)
-                        .unwrap_or(shared::ItemTypeEnum::Unknown)
-                })
-                .unwrap_or(shared::ItemTypeEnum::Unknown);
-            let weight = item_info.map(|i| i.weight_kg).unwrap_or(0.0);
-            cache.apply_update_with_info(
-                msg.unit_id,
-                msg.item_id,
-                msg.new_total,
-                &item_name,
-                item_type,
-                weight,
-            );
-            info!(
-                "✓ Inventory update via lightyear: unit {} item {} delta={} total={}",
-                msg.unit_id, item_name, msg.quantity_delta, msg.new_total
             );
         }
     }

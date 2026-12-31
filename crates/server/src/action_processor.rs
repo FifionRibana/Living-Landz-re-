@@ -11,12 +11,12 @@ use tokio::sync::{Mutex, RwLock};
 
 use crate::road::{RoadSegment, street_path};
 use crate::database::client::DatabaseTables;
-use crate::database::tables::{BuildingsTable, consume_items, create_items};
+use crate::database::tables::{BuildingsTable, Goods, Place, inventory, transfer};
 use crate::dev::DevConfig;
 use crate::networking::server::bridge::{BridgeEvent, BridgeSender};
 use crate::world::placement::{can_grow, can_lay_street, choose_place, show_building};
 use crate::world::resources::WorldGlobalState;
-use shared::GameState;
+use shared::{GameState, goods::Pile};
 
 /// Convertit une cellule hexagonale en position monde (en pixels)
 fn cell_to_world_pos(cell: &GridCell) -> Vec2 {
@@ -541,7 +541,8 @@ impl ActionProcessor {
 
         let mut tx = self.db_tables.pool.begin().await.map_err(|e| e.to_string())?;
         for cost in costs {
-            consume_items(&mut tx, lord, cost.item_id, cost.quantity)
+            let (from, item, quantity) = (Place::Person(lord), cost.item_id, cost.quantity);
+            transfer(&mut tx, Goods::Some { from, item, quantity, least: 0.0 }, None)
                 .await
                 .map_err(|e| e.to_string())?
                 .ok_or_else(|| format!("Il manque : {}", self.game_state.item_name(cost.item_id, 1)))?;
@@ -561,7 +562,7 @@ impl ActionProcessor {
                     tiers: [place.map(|_| tier), None, None],
                     worked: false,
                     created_at: info.start_time,
-                    quality: 1.0,
+                    quality: shared::people::settings::ORDINARY_QUALITY as f32,
                     durability: 1.0,
                     damage: 0.0,
                 },
@@ -570,8 +571,7 @@ impl ActionProcessor {
         }
         tx.commit().await.map_err(|e| e.to_string())?;
 
-        let moved: Vec<_> = costs.iter().map(|cost| (cost.item_id, -cost.quantity)).collect();
-        self.show_stock(info.player_id, lord, &moved).await;
+        self.show_stock(info.player_id, lord).await;
         show_building(&self.db_tables, &self.bridge_sender, info.cell).await;
         tracing::info!("Site {action_id} started: {kind:?} on ({},{})", info.cell.q, info.cell.r);
         Ok(())
@@ -1473,30 +1473,30 @@ impl ActionProcessor {
         if let Some(lord) = lord {
             for (item, quantity) in &back {
                 // The quality of what the site took is not kept.
-                let quality = shared::people::settings::ORDINARY_QUALITY / 100.0;
-                create_items(&mut tx, lord, *item, *quantity, quality).await.map_err(failed)?;
+                let quality = shared::people::settings::ORDINARY_QUALITY;
+                let goods = Goods::New { item: *item, pile: Pile::fresh(*quantity, quality) };
+                transfer(&mut tx, goods, Some(Place::Person(lord))).await.map_err(failed)?;
             }
         }
         tx.commit().await.map_err(failed)?;
 
         if let Some(lord) = lord {
-            self.show_stock(info.player_id, lord, &back).await;
+            self.show_stock(info.player_id, lord).await;
         }
         Ok(())
     }
 
-    /// Tells a player what their lord has now of each item, and how many more or fewer.
-    pub(crate) async fn show_stock(&self, player_id: u64, lord: u64, moved: &[(i32, i32)]) {
-        for (item_id, quantity_delta) in moved.iter().copied() {
-            let count = self.db_tables.resources.count_item_for_unit(lord, item_id).await;
-            self.bridge_sender.send(BridgeEvent::SendInventoryUpdate {
-                player_id,
-                unit_id: lord,
-                item_id,
-                quantity_delta,
-                new_total: count.unwrap_or(0),
-            });
-        }
+    /// Tells a player all that someone of theirs has.
+    pub(crate) async fn show_stock(&self, player_id: u64, unit_id: u64) {
+        let read = async { inventory(&mut *self.db_tables.pool.acquire().await?, unit_id).await };
+        self.bridge_sender.send(match read.await {
+            Ok(items) => BridgeEvent::SendInventoryData { player_id, unit_id, items },
+            Err(e) => {
+                tracing::error!("Failed to load the inventory of {unit_id}: {e}");
+                let reason = "Erreur de chargement de l'inventaire".into();
+                BridgeEvent::SendActionError { player_id, reason }
+            }
+        });
     }
 
     /// Gère l'échec d'une action (supprime le bâtiment si nécessaire)

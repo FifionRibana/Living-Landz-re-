@@ -147,7 +147,7 @@ mod tests {
             tiers,
             worked: false,
             created_at: 0,
-            quality: 1.0,
+            quality: 50.0,
             durability: 1.0,
             damage: 0.0,
         };

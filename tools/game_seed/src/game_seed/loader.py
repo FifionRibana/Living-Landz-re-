@@ -100,6 +100,9 @@ class ItemDef:
     base_price: int = 0
     is_perishable: bool = False
     base_decay_rate_per_day: float = 0.0
+    # How it wears out, and what decides how fast. None: it does not wear out.
+    wear_class: str | None = None
+    wear_material: str | None = None
     is_equipable: bool = False
     equipment_slot_id: int | None = None
     is_craftable: bool = False
@@ -152,8 +155,9 @@ class HarvestYieldDef:
     resource_specific_type_id: int
     result_item_id: int
     base_quantity: int = 1
-    quality_min: float = 0.5
-    quality_max: float = 1.0
+    # From 0 to 100.
+    quality_min: float = 50.0
+    quality_max: float = 100.0
     required_profession_id: int | None = None
     skill_id: int | None = None
     required_tool_item_id: int | None = None
@@ -390,6 +394,8 @@ def _parse_items(
             base_price=item.get("base_price", 0),
             is_perishable=item.get("is_perishable", False),
             base_decay_rate_per_day=item.get("base_decay_rate_per_day", 0.0),
+            wear_class=item.get("wear_class"),
+            wear_material=item.get("wear_material"),
             is_equipable=item.get("is_equipable", False),
             equipment_slot_id=equipment_slot_id,
             is_craftable=item.get("is_craftable", False),
@@ -496,8 +502,8 @@ def _parse_harvest(
                     "item", hy["result_item"]
                 ),
                 base_quantity=hy.get("base_quantity", 1),
-                quality_min=hy.get("quality_min", 0.5),
-                quality_max=hy.get("quality_max", 1.0),
+                quality_min=hy.get("quality_min", 50.0),
+                quality_max=hy.get("quality_max", 100.0),
                 required_profession_id=resolver.resolve(
                     "profession", hy.get("required_profession")
                 ),

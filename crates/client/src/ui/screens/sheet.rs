@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use hexx::HexLayout;
+use shared::goods::stars;
 use shared::grid::{GridCell, GridConfig};
 use shared::kit::{BUILDINGS, Manner};
 use shared::land::{NoRoom, choose};
@@ -281,7 +282,7 @@ pub(super) fn update(
             },
             levels: building.map(|b| {
                 let b = &b.base_data;
-                [b.quality * 5.0, (b.durability - b.damage) * 5.0]
+                [stars(b.quality), (b.durability - b.damage) * 5.0]
             }),
             lines,
             works,

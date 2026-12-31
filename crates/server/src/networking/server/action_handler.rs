@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::action_processor::ActionProcessor;
 use crate::database::client::DatabaseTables;
-use crate::database::tables::BuildingsTable;
+use crate::database::tables::{BuildingsTable, Place, stock};
 use crate::dev::DevConfig;
 use crate::units::PortraitGenerator;
 use crate::work::{Order, Post};
@@ -187,7 +187,7 @@ pub fn start_action_rpc_handler(
                     tokio::spawn(async move { processor.show_forecast(player_id, asked).await });
                 }
                 ActionRequest::LoadInventory { player_id, unit_id } => {
-                    handle_load_inventory(player_id, unit_id, &bridge_sender, &db_tables).await;
+                    action_processor.show_stock(player_id, unit_id).await;
                 }
                 ActionRequest::LoadOrganizationAtCell { player_id, cell } => {
                     handle_load_organization_at_cell(player_id, cell, &bridge_sender, &db_tables)
@@ -512,12 +512,11 @@ async fn handle_build_building(
         let costs = game_state.building_costs(bt_id);
 
         if !costs.is_empty() {
-            let inventory = match db_tables
-                .resources
-                .load_inventory_summary(lord_unit_id)
-                .await
-            {
-                Ok(inv) => inv,
+            let read = async {
+                stock(&mut *db_tables.pool.acquire().await?, Place::Person(lord_unit_id)).await
+            };
+            let stock = match read.await {
+                Ok(stock) => stock,
                 Err(e) => {
                     tracing::error!("Failed to load inventory: {}", e);
                     bridge_sender.send(BridgeEvent::SendActionError {
@@ -530,8 +529,8 @@ async fn handle_build_building(
 
             let mut missing = Vec::new();
             for cost in costs {
-                let have = inventory.get(&cost.item_id).copied().unwrap_or(0);
-                if have < cost.quantity {
+                let have = stock.get(&cost.item_id).copied().unwrap_or(0);
+                if have < i64::from(cost.quantity) {
                     let item_name = game_state.item_name(cost.item_id, 1);
                     missing.push(format!(
                         "{} (besoin: {}, possédé: {})",
@@ -743,68 +742,6 @@ async fn handle_build_road(
             bridge_sender.send(BridgeEvent::SendActionError {
                 player_id,
                 reason: format!("Failed to schedule action: {}", e),
-            });
-        }
-    }
-}
-
-// ─── LoadInventory ────────────────────────────────────────────────────
-
-async fn handle_load_inventory(
-    player_id: u64,
-    unit_id: u64,
-    bridge_sender: &BridgeSender,
-    db_tables: &DatabaseTables,
-) {
-    use shared::protocol::InventoryItemData;
-
-    match db_tables.resources.load_items_for_unit(unit_id).await {
-        Ok(full_items) => {
-            // Group by item_id for display
-            let mut grouped: std::collections::HashMap<
-                i32,
-                (String, shared::ItemTypeEnum, f32, f32, i32),
-            > = std::collections::HashMap::new();
-
-            for item in &full_items {
-                let entry = grouped.entry(item.definition.id).or_insert((
-                    item.definition.name.clone(),
-                    item.definition.item_type,
-                    item.definition.weight_kg,
-                    item.instance.quality,
-                    0,
-                ));
-                entry.4 += 1;
-            }
-
-            let items: Vec<InventoryItemData> = grouped
-                .into_iter()
-                .map(
-                    |(item_id, (name, item_type, weight, quality, qty))| InventoryItemData {
-                        instance_id: 0,
-                        item_id,
-                        name,
-                        item_type,
-                        quality,
-                        weight_kg: weight,
-                        quantity: qty,
-                        is_equipped: false,
-                        equipment_slot: None,
-                    },
-                )
-                .collect();
-
-            bridge_sender.send(BridgeEvent::SendInventoryData {
-                player_id,
-                unit_id,
-                items,
-            });
-        }
-        Err(e) => {
-            tracing::error!("Failed to load inventory for unit {}: {}", unit_id, e);
-            bridge_sender.send(BridgeEvent::SendActionError {
-                player_id,
-                reason: format!("Failed to load inventory: {}", e),
             });
         }
     }
@@ -1427,7 +1364,7 @@ async fn finish_hamlet(
             tiers: [place.map(|_| shared::Tier::new(camp_type, None)), None, None],
             worked: false,
             chunk,
-            quality: 1.0,
+            quality: shared::people::settings::ORDINARY_QUALITY as f32,
             durability: 1.0,
             damage: 0.0,
             created_at: now,

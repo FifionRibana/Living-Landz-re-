@@ -99,13 +99,6 @@ pub enum BridgeEvent {
         unit_id: u64,
         items: Vec<InventoryItemData>,
     },
-    SendInventoryUpdate {
-        player_id: u64,
-        unit_id: u64,
-        item_id: i32,
-        quantity_delta: i32,
-        new_total: i32,
-    },
     SendUnitProfessionChanged {
         player_id: u64,
         unit_id: u64,

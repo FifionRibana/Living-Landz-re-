@@ -670,10 +670,10 @@ fn people(p: &mut ChildSpawnerCommands, kit: &mut Kit, tab: usize, detail: usize
         people: everyone,
         chosen,
         worn: vec![
-            (MainHand, Some(("Marteau de forge".into(), 0.7))),
-            (OffHand, Some(("Pinces".into(), 0.8))),
+            (MainHand, Some(("Marteau de forge".into(), 70.0))),
+            (OffHand, Some(("Pinces".into(), 80.0))),
             (Head, None),
-            (Chest, Some(("Tablier de cuir".into(), 0.7))),
+            (Chest, Some(("Tablier de cuir".into(), 70.0))),
             (Feet, None),
         ],
         carried: vec![("Bois".into(), 12), ("Pain".into(), 3)],

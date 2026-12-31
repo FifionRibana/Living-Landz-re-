@@ -15,6 +15,7 @@ pub struct HarvestYield {
     pub resource_specific_type_id: i16,
     pub result_item_id: i32,
     pub base_quantity: i32,
+    /// From 0 to 100.
     pub quality_min: f32,
     pub quality_max: f32,
     pub required_profession_id: Option<i16>,
@@ -23,6 +24,13 @@ pub struct HarvestYield {
     pub required_tool_item_id: Option<i32>,
     pub tool_bonus_quantity: i32,
     pub duration_seconds: i32,
+}
+
+impl HarvestYield {
+    /// The quality of what nature gives, which counts as the material.
+    pub fn material(&self) -> f64 {
+        f64::from(self.quality_min + self.quality_max) / 2.0
+    }
 }
 
 /// Translation key for lookup

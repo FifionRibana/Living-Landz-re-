@@ -1,6 +1,7 @@
 //! The orders under way and what the domain keeps.
 
 use bevy::prelude::*;
+use shared::goods::stars;
 
 use super::facts::{Facts, Task};
 use super::frame::*;
@@ -77,11 +78,11 @@ pub(super) fn update(
                         id: item.item_id,
                         name: facts.item(item.item_id),
                         quantity: item.quantity,
-                        quality: item.quality * 5.0,
+                        quality: stars(item.quality),
                         weight: item.weight_kg * item.quantity as f32,
                     })
                     .collect();
-                items.sort_by(|a, b| a.name.cmp(&b.name));
+                items.sort_by(|a, b| a.name.cmp(&b.name).then(b.quality.total_cmp(&a.quality)));
                 (!items.is_empty()).then_some(Store {
                     id: person.id,
                     name: person.first_name,

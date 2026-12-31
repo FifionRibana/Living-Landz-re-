@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use shared::goods::mean;
 use shared::people::{
     Catalogue, Cause, Character, Explained, Learner, Master, Need, Satisfaction, Skill, Trait,
     Why, cap, days_to, happiness_causes, hours_a_day, lacks, quality_causes, settings,
@@ -15,7 +16,7 @@ use shared::protocol::people::{
 use shared::{ProfessionEnum, Recipe};
 
 use crate::action_processor::ActionProcessor;
-use crate::database::tables::{Worker, load_kin, load_stories, load_workers};
+use crate::database::tables::{Place, Worker, load_kin, load_stories, load_workers, quality_ahead};
 use crate::networking::server::bridge::BridgeEvent;
 use crate::population::{OpenDomain, open_domain};
 use crate::work::{Post, best_of, failed, speed_of};
@@ -182,15 +183,15 @@ impl ActionProcessor {
             WorkOrder::Craft { recipe, quantity } => {
                 let recipe = self.recipe(recipe)?;
                 let seconds = f64::from(recipe.craft_duration_seconds) * f64::from(quantity);
-                let material = self.material_of(player_id, recipe).await?;
+                let material = self.material_of(player_id, recipe, quantity).await?;
                 let threshold = f64::from(recipe.required_skill_level);
                 (self.skill(recipe.required_skill_id)?, seconds, Some((threshold, material)))
             }
             WorkOrder::Harvest(resource) => {
                 let yields = self.game_state.harvest_yields_for(resource.to_id());
                 let first = yields.first().ok_or("nothing to gather")?;
-                let material = 50.0 * f64::from(first.quality_min + first.quality_max);
-                (self.skill(first.skill_id)?, f64::from(first.duration_seconds), Some((0.0, material)))
+                let made = Some((0.0, first.material()));
+                (self.skill(first.skill_id)?, f64::from(first.duration_seconds), made)
             }
             WorkOrder::Train(trade) => {
                 let skill = self.skill(catalogue.trade(trade.to_id()).main)?;
@@ -248,31 +249,24 @@ impl ActionProcessor {
         Ok(ForecastMsg { asked, each, together, lesson })
     }
 
-    /// Average quality of what a recipe would use, from 0 to 100.
-    async fn material_of(&self, player_id: u64, recipe: &Recipe) -> Result<f64, String> {
-        let items: Vec<i32> = recipe.ingredients.iter().map(|one| one.item_id).collect();
-        if self.dev_config.skip_resource_check() || items.is_empty() {
+    /// Mean quality of what a recipe would use, from 0 to 100.
+    async fn material_of(&self, player_id: u64, recipe: &Recipe, quantity: u32) -> Result<f64, String> {
+        if self.dev_config.skip_resource_check() || recipe.ingredients.is_empty() {
             return Ok(settings::ORDINARY_QUALITY);
         }
-        let known: Vec<(i32, f64)> = sqlx::query_as(
-            "SELECT i.item_id, avg(i.quality)::float8 FROM resources.item_instances i
-             JOIN units.units l ON l.id = i.owner_unit_id
-             WHERE l.player_id = $1 AND l.is_lord AND i.item_id = ANY($2) GROUP BY i.item_id",
-        )
-        .bind(player_id as i64)
-        .bind(&items)
-        .fetch_all(&self.db_tables.pool)
-        .await
-        .map_err(failed)?;
-        let known: HashMap<i32, f64> = known.into_iter().collect();
-        let (mut sum, mut count) = (0.0, 0.0);
+        let lord = self.find_lord_unit_id(player_id).await?.ok_or("Aucun seigneur trouvé")?;
+        let mut db = self.db_tables.pool.acquire().await.map_err(failed)?;
+        let mut parts = Vec::new();
         for one in &recipe.ingredients {
+            let needed = one.quantity * quantity as i32;
+            let there = quality_ahead(&mut db, Place::Person(lord), one.item_id, needed);
+            let there = there.await.map_err(failed)?;
             // What is missing is counted as ordinary.
-            let quality = known.get(&one.item_id).map_or(settings::ORDINARY_QUALITY, |q| 100.0 * q);
-            sum += quality * f64::from(one.quantity);
-            count += f64::from(one.quantity);
+            let missing = needed - there.iter().map(|part| part.0).sum::<i32>();
+            parts.extend(there);
+            parts.push((missing, settings::ORDINARY_QUALITY));
         }
-        Ok(sum / count)
+        Ok(mean(parts))
     }
 
     fn lesson(

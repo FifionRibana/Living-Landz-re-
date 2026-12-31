@@ -206,14 +206,6 @@ pub struct InventoryDataMsg {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-pub struct InventoryUpdateMsg {
-    pub unit_id: u64,
-    pub item_id: i32,
-    pub quantity_delta: i32,
-    pub new_total: i32,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct UnitProfessionChangedMsg {
     pub unit_id: u64,
     pub new_profession: ProfessionEnum,

@@ -5,7 +5,7 @@
 use shared::people::{Catalogue, Need, Stores};
 use sqlx::PgConnection;
 
-use crate::database::tables::consume_items;
+use crate::database::tables::{Goods, Place, stock, transfer};
 
 pub async fn open_stores(
     db: &mut PgConnection,
@@ -14,14 +14,8 @@ pub async fn open_stores(
     lord: u64,
 ) -> Result<Stores, sqlx::Error> {
     let useful: Vec<i32> = catalogue.goods.iter().map(|good| good.item).collect();
-    let items: Vec<(i32, i64)> = sqlx::query_as(
-        "SELECT item_id, count(*) FROM resources.item_instances
-         WHERE owner_unit_id = $1 AND item_id = ANY($2) GROUP BY item_id",
-    )
-    .bind(lord as i64)
-    .bind(&useful)
-    .fetch_all(&mut *db)
-    .await?;
+    let mut items = stock(&mut *db, Place::Person(lord)).await?;
+    items.retain(|item, _| useful.contains(item));
     let started: Vec<(String, String, f64)> = sqlx::query_as(
         "SELECT n.slug, g.food_group, g.parts FROM organizations.started_goods g
          JOIN units.needs n ON n.id = g.need_id WHERE g.organization_id = $1",
@@ -48,8 +42,13 @@ pub async fn close_stores(
     stores: &Stores,
 ) -> Result<(), sqlx::Error> {
     for (&item, &count) in &stores.used {
-        // Fewer are there if a craft took some meanwhile: people had the last bite.
-        consume_items(db, lord, item, count as i32).await?;
+        let from = Place::Person(lord);
+        let goods = |quantity| Goods::Some { from, item, quantity, least: 0.0 };
+        if transfer(db, goods(count as i32), None).await?.is_none() {
+            // A craft took some meanwhile: people had the last bite.
+            let left = stock(db, from).await?.get(&item).copied().unwrap_or(0);
+            transfer(db, goods(left as i32), None).await?;
+        }
     }
     let (mut needs, mut groups, mut parts) = (vec![], vec![], vec![]);
     for ((need, group), left) in &stores.started {

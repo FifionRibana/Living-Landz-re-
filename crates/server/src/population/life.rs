@@ -11,7 +11,7 @@ use sqlx::{PgConnection, Row};
 
 use super::PopulationSystem;
 use super::stores::{close_stores, open_stores};
-use crate::database::tables::feel;
+use crate::database::tables::{Place, feel, hold};
 use crate::networking::server::bridge::BridgeEvent;
 
 /// The language of the messages.
@@ -32,8 +32,8 @@ pub(super) struct News {
     pub dead: Vec<u64>,
     /// Those who came of age.
     pub grown: Vec<u64>,
-    /// Items used, and how many are left.
-    pub used: Vec<(i32, i64, i64)>,
+    /// The lord has more or fewer goods.
+    pub stock_changed: bool,
     /// The hours lived, the share of their food that people had, and the beds.
     pub hours: f64,
     pub ration: f64,
@@ -83,14 +83,8 @@ impl PopulationSystem {
         let Ok(player_id) = self.get_player_id(lord).await else {
             return Ok(news.grown);
         };
-        for (item_id, count, left) in news.used {
-            self.bridge_sender.send(BridgeEvent::SendInventoryUpdate {
-                player_id,
-                unit_id: lord,
-                item_id,
-                quantity_delta: -count as i32,
-                new_total: left as i32,
-            });
+        if news.stock_changed {
+            self.action_processor.show_stock(player_id, lord).await;
         }
         let gone = [left, news.dead].concat();
         if !gone.is_empty() {
@@ -114,6 +108,7 @@ impl PopulationSystem {
         let speed = self.dev_config.speed_factor() as f64;
         let catalogue = &self.game_state.people;
         let mut tx = self.db_tables.pool.begin().await?;
+        hold(&mut tx, &[Place::Person(lord)]).await?;
         let row = sqlx::query(
             "SELECT (extract(epoch FROM now() - lived_until) / 3600)::float8 AS hours
              FROM organizations.organizations WHERE id = $1 FOR UPDATE",
@@ -216,12 +211,7 @@ impl PopulationSystem {
             let missing = missing(&lived.crowd.satisfaction);
             news.warnings.push(format!("Des habitants songent à partir. Ce qui manque : {missing}"));
         }
-        news.used = lived
-            .stores
-            .used
-            .iter()
-            .map(|(item, count)| (*item, *count, lived.stores.items[item]))
-            .collect();
+        news.stock_changed = !lived.stores.used.is_empty();
         tracing::debug!("Domain {domain} lived {hours} h, happiness {:.0}", lived.crowd.happiness);
         Ok(Some(news))
     }

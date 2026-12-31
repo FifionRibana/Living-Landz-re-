@@ -15,7 +15,7 @@ use shared::protocol::{
         ActionErrorMsg, OrderQuestionMsg, UnitsGoneMsg, ActionExploreMsg, ActionHarvestResourceMsg, ActionMoveUnitMsg,
         ActionStatusMsg, ActionTrainUnitMsg, DebugErrorMsg, DebugOrganizationCreatedMsg,
         DebugOrganizationDeletedMsg, DebugUnitSpawnedMsg, ExplorationPatchMsg,
-        GameDataMsg, HamletFoundErrorMsg, HamletFoundedMsg, InventoryDataMsg, InventoryUpdateMsg,
+        GameDataMsg, HamletFoundErrorMsg, HamletFoundedMsg, InventoryDataMsg,
         LoginSuccessMsg, LordDataMsg,
         OrganizationAtCellMsg, PlayerOrganizationDataMsg, PopulationChangedMsg,
         RequestInventoryMsg,
@@ -494,15 +494,6 @@ pub fn poll_bridge_events(
                 let msg = InventoryDataMsg { unit_id, items };
                 if let Err(e) = msg_sender.send::<_, ReliableGameChannel>(&msg, srv, &target) {
                     tracing::error!("Failed to send InventoryDataMsg to player {}: {:?}", player_id, e);
-                }
-            }
-
-            BridgeEvent::SendInventoryUpdate { player_id, unit_id, item_id, quantity_delta, new_total } => {
-                let Some(srv) = srv else { continue; };
-                let target = NetworkTarget::Single(PeerId::Netcode(player_id));
-                let msg = InventoryUpdateMsg { unit_id, item_id, quantity_delta, new_total };
-                if let Err(e) = msg_sender.send::<_, ReliableGameChannel>(&msg, srv, &target) {
-                    tracing::error!("Failed to send InventoryUpdateMsg to player {}: {:?}", player_id, e);
                 }
             }
 
