@@ -719,15 +719,17 @@ impl ActionProcessor {
 
     /// The player stops a work.
     pub async fn stop_work(&self, player_id: u64, action_id: u64) {
-        let unit_ids = {
+        let mine = {
             let actions = self.active_actions.read().await;
-            let mine = actions
-                .get(&action_id)
-                .filter(|info| info.player_id == player_id && info.action_type.is_work());
-            mine.map(|info| info.unit_ids.clone())
+            actions.get(&action_id).filter(|info| info.player_id == player_id).cloned()
         };
-        if let Some(unit_ids) = unit_ids {
-            self.leave_work(&unit_ids).await;
+        let Some(info) = mine else { return };
+        if info.action_type.is_work() {
+            self.leave_work(&info.unit_ids).await;
+        } else if info.action_type == ActionTypeEnum::BuildBuilding
+            && let Err(e) = self.end_action(action_id, ActionStatusEnum::Cancelled).await
+        {
+            tracing::error!("Failed to stop site {action_id}: {e}");
         }
     }
 

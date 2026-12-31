@@ -413,7 +413,7 @@ pub struct BuildingDestroyedMsg {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct LiquidateOrganizationMsg;
 
-/// The player stops a work, which would otherwise repeat by itself.
+/// The player stops a work, which would otherwise repeat by itself, or the site of a building.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct StopWorkMsg {
     pub action_id: u64,

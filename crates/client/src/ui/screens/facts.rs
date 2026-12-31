@@ -71,6 +71,8 @@ pub struct Task {
     pub token: Option<u64>,
     /// Its number, when it repeats until the player stops it.
     pub work: Option<u64>,
+    /// Its number, when it is the site of a building.
+    pub site: Option<u64>,
     pub name: String,
     pub icon: &'static str,
     /// In percent, so that a sheet is not drawn again for nothing.
@@ -174,6 +176,7 @@ impl Facts<'_> {
                 token: (self.game.dev_mode && !rests && a.action_type != shared::ActionTypeEnum::FoundHamlet)
                     .then_some(a.action_id),
                 work: a.action_type.is_work().then_some(a.action_id),
+                site: (a.action_type == shared::ActionTypeEnum::BuildBuilding).then_some(a.action_id),
                 name: a
                     .action_name
                     .clone()

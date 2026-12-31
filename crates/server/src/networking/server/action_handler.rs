@@ -1918,7 +1918,7 @@ async fn handle_destroy_building(
 
     // 4. Stop its site, if any, then delete the building
     if let Ok(Some(action_id)) = db_tables.buildings.site_on(&cell).await
-        && let Err(e) = action_processor.fail_action(action_id).await
+        && let Err(e) = action_processor.end_action(action_id, shared::ActionStatusEnum::Cancelled).await
     {
         tracing::error!("Failed to stop site {action_id}: {e}");
     }

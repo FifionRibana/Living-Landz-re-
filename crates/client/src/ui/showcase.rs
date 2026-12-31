@@ -362,6 +362,7 @@ fn tasks(theme: &Theme) -> Vec<Task> {
         .map(|(i, (_, _, place, name, end, done))| Task {
             token: None,
             work: Some(i as u64),
+            site: None,
             name: (*name).into(),
             icon: "production",
             done: *done,

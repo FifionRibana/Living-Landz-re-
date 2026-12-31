@@ -1501,16 +1501,21 @@ impl ActionProcessor {
 
     /// Gère l'échec d'une action (supprime le bâtiment si nécessaire)
     pub async fn fail_action(&self, action_id: u64) -> Result<(), String> {
+        self.end_action(action_id, ActionStatusEnum::Failed).await
+    }
+
+    /// Ends an action before its time: `Failed`, or `Cancelled` when the player asked for it.
+    pub async fn end_action(&self, action_id: u64, status: ActionStatusEnum) -> Result<(), String> {
         let mut active_actions = self.active_actions.write().await;
 
         if let Some(action_info) = active_actions.get_mut(&action_id) {
             let started = action_info.status != ActionStatusEnum::Pending;
-            action_info.status = ActionStatusEnum::Failed;
+            action_info.status = status;
 
             // Mettre à jour la DB
             self.db_tables
                 .actions
-                .update_action_status(action_id, ActionStatusEnum::Failed)
+                .update_action_status(action_id, status)
                 .await?;
 
             // A site that was under way: a new building goes, a growing one keeps its size.
@@ -1536,7 +1541,7 @@ impl ActionProcessor {
                     action_id,
                     chunk_id: action_info.chunk_id,
                     cell: action_info.cell,
-                    status: ActionStatusEnum::Failed,
+                    status,
                     action_type: action_info.action_type,
                     completion_time: action_info.completion_time,
                     action_name: None,
@@ -1545,7 +1550,7 @@ impl ActionProcessor {
             );
 
             tracing::info!(
-                "Action {} failed for player {}",
+                "Action {} ended for player {}: {status:?}",
                 action_id,
                 action_info.player_id
             );

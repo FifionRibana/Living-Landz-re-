@@ -64,6 +64,7 @@ pub enum Page {
     /// Who would do a craft or a harvest, and how.
     Work(Order),
     Demolish,
+    StopSite(u64),
 }
 
 #[derive(PartialEq)]
@@ -560,6 +561,11 @@ impl Region for CellSheet {
                     p.spawn(theme.text(Key::NoUndo, theme::MUTED));
                     self.answer(p, &theme, Key::Demolish, Order::Demolish, Page::Overview);
                 }
+                Page::StopSite(action) => {
+                    p.spawn(theme.title(Key::ReallyStopSite, 22.0));
+                    p.spawn(theme.text(Key::SiteGivesBack, theme::MUTED));
+                    self.answer(p, &theme, Key::Stop, Order::Stop(action), Page::Overview);
+                }
             }
         });
     }
@@ -780,6 +786,10 @@ impl CellSheet {
                     1.0,
                 )
                 .insert(Go::Page(Page::Demolish));
+            }
+            if let Some(site) = self.works.iter().find_map(|task| task.site) {
+                button(p, theme, ButtonLook::Quiet, None, Key::StopSite.fr(), 1.0)
+                    .insert(Go::Page(Page::StopSite(site)));
             }
             if let Some((kind, _)) = self.grows {
                 button(p, theme, ButtonLook::Quiet, Some("marteau"), Key::Grow.fr(), 1.0)
