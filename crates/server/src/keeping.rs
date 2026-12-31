@@ -1,26 +1,51 @@
 //! The goods of a domain go bad with time, wherever its lord is. There is no transport yet: each
 //! good is where it keeps best, in a building of the domain, or else outside.
 
-use shared::goods::{Pile, best_place, keep, manure, seasoned_days};
+use shared::goods::{Pile, best_place, days_left, keep, manure, seasoned_days};
 use shared::grid::GridCell;
 use shared::people::settings::{CATCH_UP_DAYS, ORDINARY_QUALITY};
-use shared::BuildingTypeEnum;
+use shared::{BuildingTypeEnum, ItemDefinition};
 use sqlx::PgConnection;
 
 use crate::action_processor::ActionProcessor;
-use crate::database::tables::{Goods, Place, spoil, transfer};
+use crate::database::tables::{Goods, Perishable, Place, spoil, transfer};
 use crate::upkeep::{MILD, day_of_year};
 
 const MANURE: &str = "manure";
 
+/// How the goods of a lord are kept.
+pub(crate) struct Keeping {
+    /// The buildings of the domain, and their condition.
+    buildings: Vec<(BuildingTypeEnum, f64)>,
+    /// The mean temperature of the year, in °C, and the day of the year.
+    mean: f64,
+    today: f64,
+    speed: f64,
+}
+
+impl Keeping {
+    fn left(&self, goods: &Perishable) -> f64 {
+        // As for the people and the buildings, a long stop of the server is forgiven.
+        let days = seasoned_days(self.mean, self.today, goods.days.min(CATCH_UP_DAYS / self.speed));
+        let place = best_place(&self.buildings, goods.keeps_as.as_deref());
+        keep(goods.freshness, goods.per_day, place, days * self.speed)
+    }
+
+    /// The days before a good is rotten, if it goes bad.
+    pub(crate) fn days_left(&self, item: &ItemDefinition, freshness: f64) -> Option<f64> {
+        let place = best_place(&self.buildings, item.keeps_as.as_deref());
+        let per_day = f64::from(item.base_decay_rate_per_day) * self.speed;
+        item.is_perishable.then(|| days_left(freshness, per_day, place, self.mean, self.today))
+    }
+}
+
 impl ActionProcessor {
-    /// Bring the freshness of what a lord has up to date. True when some of it has rotted. To be
-    /// called in a transaction.
-    pub(crate) async fn keep_goods(
+    /// Where and how the goods of someone are kept.
+    pub(crate) async fn keeping(
         &self,
         db: &mut PgConnection,
         lord: u64,
-    ) -> Result<bool, sqlx::Error> {
+    ) -> Result<Option<Keeping>, sqlx::Error> {
         // Without a domain, the goods are where the lord is.
         let home: Option<(Option<i64>, i32, i32)> = sqlx::query_as(
             "SELECT o.id, coalesce(o.headquarters_cell_q, u.current_cell_q, 0),
@@ -32,7 +57,7 @@ impl ActionProcessor {
         .bind(lord as i64)
         .fetch_optional(&mut *db)
         .await?;
-        let Some((domain, q, r)) = home else { return Ok(false) };
+        let Some((domain, q, r)) = home else { return Ok(None) };
         let buildings: Vec<(i32, f64)> = sqlx::query_as(
             "SELECT b.building_type_id, b.condition::float8 FROM buildings.buildings_base b
              JOIN organizations.territory_cells t ON t.cell_q = b.cell_q AND t.cell_r = b.cell_r
@@ -48,14 +73,19 @@ impl ActionProcessor {
 
         let center = self.grid_config.layout.hex_to_world_pos(GridCell { q, r }.to_hex());
         let mean = self.world.temperature_at(center).map_or(MILD, f64::from);
-        let (today, speed) = (day_of_year(), self.dev_config.speed_factor() as f64);
-        let rotten = spoil(db, Place::Person(lord), |goods| {
-            // As for the people and the buildings, a long stop of the server is forgiven.
-            let days = goods.days.min(CATCH_UP_DAYS / speed);
-            let place = best_place(&buildings, goods.keeps_as.as_deref());
-            keep(goods.freshness, goods.per_day, place, seasoned_days(mean, today, days) * speed)
-        })
-        .await?;
+        let speed = self.dev_config.speed_factor() as f64;
+        Ok(Some(Keeping { buildings, mean, today: day_of_year(), speed }))
+    }
+
+    /// Bring the freshness of what a lord has up to date. True when some of it has rotted. To be
+    /// called in a transaction.
+    pub(crate) async fn keep_goods(
+        &self,
+        db: &mut PgConnection,
+        lord: u64,
+        keeping: &Keeping,
+    ) -> Result<bool, sqlx::Error> {
+        let rotten = spoil(db, Place::Person(lord), |goods| keeping.left(goods)).await?;
         let made = manure(rotten, rand::random());
         let mut items = self.game_state.item_definitions.iter();
         if made > 0 && let Some(item) = items.find(|item| item.slug == MANURE) {

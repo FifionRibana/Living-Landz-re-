@@ -24,6 +24,8 @@ pub struct ItemDefinition {
     // Périssabilité
     pub is_perishable: bool,
     pub base_decay_rate_per_day: f32, // 0.0 - 1.0
+    /// The group that some places keep better.
+    pub keeps_as: Option<String>,
 
     // Équipement
     pub is_equipable: bool,

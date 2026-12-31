@@ -5,7 +5,7 @@ use shared::goods::stars;
 
 use super::facts::{Facts, Task};
 use super::frame::*;
-use super::pages::Subject;
+use super::object::{Object, lost_soon, object};
 use super::person::link;
 use super::sheet::time_left;
 use super::{Drawn, Go, Group, Kit, Nav, Region, show};
@@ -16,13 +16,16 @@ use crate::ui::widgets::*;
 
 const ORDERS: [f32; 4] = [330.0, 150.0, 210.0, 200.0];
 const STORES: [(Key, f32); 6] = [
-    (Key::Matter, 330.0),
-    (Key::InReserve, 150.0),
-    (Key::Quality, 180.0),
-    (Key::Weight, 150.0),
-    (Key::KeepsFor, 170.0),
-    (Key::Where, 200.0),
+    (Key::Matter, 210.0),
+    (Key::InReserve, 110.0),
+    (Key::Quality, 115.0),
+    (Key::State, 115.0),
+    (Key::KeepsFor, 125.0),
+    (Key::Where, 100.0),
 ];
+
+/// The tab of what the domain keeps.
+pub const RESERVES: usize = 1;
 
 #[derive(PartialEq)]
 pub struct Production {
@@ -31,6 +34,8 @@ pub struct Production {
     pub listed: bool,
     pub sort: usize,
     pub tasks: Vec<Task>,
+    /// The number of the pile shown.
+    pub open: u64,
     pub stores: Vec<Store>,
 }
 
@@ -40,16 +45,7 @@ pub struct Store {
     pub id: u64,
     pub name: String,
     pub face: Handle<Image>,
-    pub items: Vec<Item>,
-}
-
-#[derive(PartialEq)]
-pub struct Item {
-    pub id: i32,
-    pub name: String,
-    pub quantity: i32,
-    pub quality: f32,
-    pub weight: f32,
+    pub items: Vec<Object>,
 }
 
 pub(super) fn update(
@@ -67,32 +63,27 @@ pub(super) fn update(
         listed: nav.at(Group::Stores) == 1,
         sort: nav.at(Group::Sort),
         tasks: facts.tasks(),
-        stores: facts
-            .people()
-            .into_iter()
-            .filter_map(|person| {
-                let items = facts.stock.get_inventory(person.id)?;
-                let mut items: Vec<_> = items
-                    .iter()
-                    .map(|item| Item {
-                        id: item.item_id,
-                        name: facts.item(item.item_id),
-                        quantity: item.quantity,
-                        quality: stars(item.quality),
-                        weight: item.weight_kg * item.quantity as f32,
-                    })
-                    .collect();
-                items.sort_by(|a, b| a.name.cmp(&b.name).then(b.quality.total_cmp(&a.quality)));
-                (!items.is_empty()).then_some(Store {
-                    id: person.id,
-                    name: person.first_name,
-                    face: person.face,
-                    items,
-                })
-            })
-            .collect(),
+        open: nav.at(Group::Pile) as u64,
+        stores: stores(&facts),
     });
     show(&mut commands, &mut kit, &drawn, screen);
+}
+
+fn stores(facts: &Facts) -> Vec<Store> {
+    let people = facts.people();
+    let all = people.iter().filter_map(|person| {
+        let piles = facts.stock.get_inventory(person.id)?;
+        let mut items: Vec<_> =
+            piles.iter().map(|pile| object(facts, &people, Some(person), pile)).collect();
+        items.sort_by(|a, b| a.name.cmp(&b.name).then(b.quality.total_cmp(&a.quality)));
+        (!items.is_empty()).then(|| Store {
+            id: person.id,
+            name: person.first_name.clone(),
+            face: person.face.clone(),
+            items,
+        })
+    });
+    all.collect()
 }
 
 /// Words side by side, only one of them chosen.
@@ -122,6 +113,13 @@ impl Region for Production {
                             words(p, &theme, Group::Stores, &ways, self.listed as usize);
                         }
                     });
+                    let soon = lost_soon(self.stores.iter().flat_map(|store| &store.items));
+                    if let Some(words) = soon.filter(|_| self.tab == RESERVES) {
+                        p.spawn(row(8.0)).with_children(|p| {
+                            p.spawn(theme.icon("alerte", 18.0, theme::BAD));
+                            p.spawn(theme.bold(Key::LostSoon.with(words), 15.0, theme::BAD));
+                        });
+                    }
                     match (self.tab, self.listed) {
                         (0, _) => self.orders(p, kit, &theme),
                         (_, false) => self.by_person(p, kit, &theme),
@@ -139,6 +137,8 @@ impl Region for Production {
                         p.spawn(theme.title(Key::AlwaysKeep, 23.0));
                         note(p, &theme, Key::AlwaysKeepLater);
                     });
+                } else if let Some(pile) = self.shown() {
+                    block(p, 360.0).with_children(|p| pile.sheet(p, &theme));
                 }
             });
         });
@@ -146,6 +146,12 @@ impl Region for Production {
 }
 
 impl Production {
+    /// The pile chosen, or the first one.
+    fn shown(&self) -> Option<&Object> {
+        let mut piles = self.stores.iter().flat_map(|store| &store.items);
+        piles.clone().find(|pile| pile.id == self.open).or(piles.next())
+    }
+
     fn orders(&self, p: &mut ChildSpawnerCommands, kit: &mut Kit, theme: &Theme) {
         well(
             p,
@@ -214,6 +220,7 @@ impl Production {
         if self.stores.is_empty() {
             note(p, theme, Key::NothingCarried);
         }
+        let shown = self.shown().map(|pile| pile.id);
         scroll_list(p, "stores").with_children(|p| {
             for store in &self.stores {
                 let node = Node {
@@ -238,37 +245,17 @@ impl Production {
                         flex_basis: px(0),
                         flex_wrap: FlexWrap::Wrap,
                         row_gap: px(10),
+                        align_items: AlignItems::Start,
                         ..row(10.0)
                     })
                     .with_children(|p| {
                         for item in &store.items {
-                            self.item(p, theme, item);
+                            let go = Go::Tab(Group::Pile, item.id as usize);
+                            item.tile(p, theme, shown == Some(item.id), go);
                         }
                     });
                 });
             }
-        });
-    }
-
-    fn item(&self, p: &mut ChildSpawnerCommands, theme: &Theme, item: &Item) {
-        p.spawn(Node {
-            width: px(150),
-            ..column(3.0)
-        })
-        .with_children(|p| {
-            let node = Node {
-                height: px(40),
-                padding: px(8).horizontal(),
-                overflow: Overflow::clip(),
-                ..row(6.0)
-            };
-            well(p, node).with_children(|p| {
-                let name = theme.bold(item.name.clone(), 14.0, theme::TEXT);
-                link(p, name, Go::Read(Subject::Item(item.id)));
-                spacer(p);
-                tag(p, theme, text::number(item.quantity));
-            });
-            level(p, theme, Scale::Quality, item.quality);
         });
     }
 
@@ -282,11 +269,16 @@ impl Production {
             .iter()
             .flat_map(|store| store.items.iter().map(move |item| (store, item)))
             .collect();
+        // What has none comes last.
+        let worst = |a: Option<f32>, b: Option<f32>| {
+            a.unwrap_or(f32::MAX).total_cmp(&b.unwrap_or(f32::MAX))
+        };
         items.sort_by(|(a_store, a), (b_store, b)| {
             let by = match self.sort {
                 1 => b.quantity.cmp(&a.quantity),
                 2 => b.quality.total_cmp(&a.quality),
-                3 => b.weight.total_cmp(&a.weight),
+                3 => worst(a.state(), b.state()),
+                4 => worst(a.fresh.map(|(_, days)| days), b.fresh.map(|(_, days)| days)),
                 5 => a_store.name.cmp(&b_store.name),
                 _ => std::cmp::Ordering::Equal,
             };
@@ -298,16 +290,19 @@ impl Production {
                     let widths = STORES.map(|column| column.1);
                     cell(p, widths[0]).with_children(|p| {
                         let name = theme.bold(item.name.clone(), 15.0, theme::TEXT);
-                        link(p, name, Go::Read(Subject::Item(item.id)));
+                        link(p, name, Go::Tab(Group::Pile, item.id as usize));
                     });
                     cell(p, widths[1])
                         .with_child(theme.text(text::number(item.quantity), theme::TEXT));
                     cell(p, widths[2]).with_children(|p| {
-                        level(p, theme, Scale::Quality, item.quality);
+                        level(p, theme, Scale::Quality, stars(item.quality));
                     });
-                    let weight = format!("{:.1} kg", item.weight);
-                    cell(p, widths[3]).with_child(theme.text(weight, theme::TEXT));
-                    cell(p, widths[4]).with_child(theme.text(Key::Unknown, theme::MUTED));
+                    cell(p, widths[3]).with_children(|p| {
+                        if let Some(state) = item.state() {
+                            level(p, theme, Scale::State, stars(state));
+                        }
+                    });
+                    cell(p, widths[4]).with_children(|p| item.keeps_line(p, theme));
                     cell(p, widths[5]).with_children(|p| {
                         let name = theme.text(store.name.clone(), theme::TEXT);
                         link(p, name, Go::Detail(store.id));

@@ -672,18 +672,21 @@ fn people(p: &mut ChildSpawnerCommands, kit: &mut Kit, tab: usize, detail: usize
         people: everyone,
         chosen,
         worn: vec![
-            (MainHand, Some(sample::object("Marteau", 3.5, 4.0))),
+            (MainHand, Some(sample::object("Marteau", 70.0, 80.0))),
             (OffHand, None),
             (Head, None),
-            (Chest, Some(sample::object("Tunique de cuir", 2.5, 1.5))),
+            (Chest, Some(object::Object {
+                changes: object::used(false, 50.0, 30.0),
+                ..sample::object("Tunique de cuir", 50.0, 30.0)
+            })),
             (Feet, None),
         ],
         open_slot: Some(0),
         choices: vec![
-            sample::object("Marteau", 4.5, 5.0),
-            people::Object {
+            sample::object("Marteau", 90.0, 100.0),
+            object::Object {
                 with: Some("Remi".into()),
-                ..sample::object("Outils", 2.0, 0.5)
+                ..sample::object("Outils", 40.0, 10.0)
             },
         ],
         carried: vec![("Bois".into(), 12), ("Pain".into(), 3)],
@@ -738,36 +741,40 @@ fn domain(p: &mut ChildSpawnerCommands, kit: &mut Kit, tab: usize) {
 fn production(p: &mut ChildSpawnerCommands, kit: &mut Kit, tab: usize, listed: bool) {
     let theme = kit.theme.clone();
     header(kit, GameView::Production, Overlay::None).draw(p, kit);
-    let items = || {
-        [
-            ("Bois", 60, 3.0),
-            ("Blé", 45, 3.5),
-            ("Pommes", 85, 2.5),
-            ("Clous", 1200, 4.0),
+    let good = |id, name: &str, quantity, quality, fresh| object::Object {
+        id,
+        item: 1,
+        name: name.into(),
+        quantity,
+        quality,
+        fresh,
+        ..default()
+    };
+    let items = |i: u64| {
+        vec![
+            object::Object { id: 10 * i + 1, masterwork: i == 0, ..sample::object("Marteau", 86.0, 70.0) },
+            good(10 * i + 2, "Bois", 60, 60.0, None),
+            good(10 * i + 3, "Blé", 45, 70.0, Some((92.0, 365.0))),
+            good(10 * i + 4, "Pommes", 85, 50.0, Some((41.0, 2.4))),
+            good(10 * i + 5, "Viande", 8, 65.0, Some((12.0, 0.6))),
+            good(10 * i + 6, "Clous", 1200, 80.0, None),
         ]
-        .into_iter()
-        .map(|(name, quantity, quality)| production::Item {
-            id: 1,
-            name: name.into(),
-            quantity,
-            quality,
-            weight: quantity as f32 * 0.5,
-        })
-        .collect()
     };
     production::Production {
         tab,
         listed,
         sort: 0,
+        open: 0,
         tasks: tasks(&theme),
         stores: everyone(&theme)
             .into_iter()
             .take(3)
-            .map(|person| production::Store {
+            .zip(0..)
+            .map(|(person, i)| production::Store {
                 id: person.id,
                 name: person.name,
                 face: person.face,
-                items: items(),
+                items: items(i),
             })
             .collect(),
     }

@@ -198,6 +198,17 @@ fn the_seasons_add_up() {
 }
 
 #[test]
+fn one_knows_when_goods_will_be_lost() {
+    // Mild days outside: 24 a day.
+    assert!((days_left(60.0, 0.12, 2.0, 12.0, 110.0) - 2.5).abs() < 1e-9);
+    // As long as they do keep, through the seasons.
+    let days = days_left(100.0, 0.02, 1.0, 10.0, 274.0);
+    let lost = keep(100.0, 0.02, 1.0, seasoned_days(10.0, 274.0 + days.floor(), days.floor()));
+    assert!(days > 50.0 && lost > 0.0 && lost < 2.8, "{days} {lost}");
+    assert_eq!(days_left(100.0, 0.0, 2.0, 10.0, 0.0), 365.0);
+}
+
+#[test]
 fn three_tenths_of_what_rots_make_manure() {
     assert_eq!([(10, 0.0), (10, 0.99), (7, 0.0), (7, 0.95), (0, 0.99)].map(|(n, c)| manure(n, c)), [3, 3, 2, 3, 0]);
 }

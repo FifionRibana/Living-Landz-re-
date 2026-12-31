@@ -1490,8 +1490,17 @@ impl ActionProcessor {
     pub(crate) async fn show_stock(&self, player_id: u64, unit_id: u64) {
         let read = async {
             let mut tx = self.db_tables.pool.begin().await?;
-            self.keep_goods(&mut tx, unit_id).await?;
-            let items = inventory(&mut tx, unit_id).await?;
+            let keeping = self.keeping(&mut tx, unit_id).await?;
+            if let Some(keeping) = &keeping {
+                self.keep_goods(&mut tx, unit_id, keeping).await?;
+            }
+            let mut items = inventory(&mut tx, unit_id).await?;
+            for pile in &mut items {
+                let item = self.game_state.item(pile.item_id);
+                let days = keeping.as_ref().zip(item);
+                let days = days.and_then(|(keeping, item)| keeping.days_left(item, pile.freshness.into()));
+                pile.days_left = days.map(|days| days as f32);
+            }
             tx.commit().await?;
             Ok::<_, sqlx::Error>(items)
         };

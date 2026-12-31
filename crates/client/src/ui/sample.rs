@@ -17,10 +17,11 @@ use shared::protocol::{
 use super::screens::clock;
 use super::screens::facts::Person;
 use super::screens::families::{Tree, grow};
+use super::screens::object::{Object, used};
 use super::screens::orders::Order;
 use super::screens::outlook::{State, Told, pieces};
 use super::screens::pages::Subject;
-use super::screens::people::{LessonView, NeedLine, Object, TradeLine, Wheel, trades};
+use super::screens::people::{LessonView, NeedLine, TradeLine, Wheel, trades};
 use super::screens::sheet::{All, Cost, Hand, HandOutcome, Offer, Page, Plan};
 use crate::state::resources::GameDataCache;
 
@@ -121,6 +122,7 @@ pub fn game() -> GameDataCache {
         base_price: number(row, "base_price"),
         is_perishable: row["is_perishable"] == true,
         decay_per_day: real(row, "base_decay_rate_per_day"),
+        wears: row["wear_class"].is_string(),
         is_equipable: row["is_equipable"] == true,
         equipment_slot_id: find("equipment_slots", &row["equipment_slot"]),
         is_craftable: row["is_craftable"] == true,
@@ -515,9 +517,12 @@ pub fn object(name: &str, quality: f32, condition: f32) -> Object {
     Object {
         name: name.into(),
         quality,
-        condition,
+        condition: Some(condition),
         best: Some(84),
-        maker: "par Aude Meunier".into(),
+        maker: Some("Aude Meunier".into()),
+        made_on: Some("3 décembre".into()),
+        changes: used(true, quality.into(), condition.into()),
+        quantity: 1,
         made_of: "Lingot de fer 62 · Bois 50".into(),
         ..default()
     }

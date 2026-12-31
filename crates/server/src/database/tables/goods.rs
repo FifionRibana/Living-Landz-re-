@@ -507,6 +507,7 @@ struct Object {
     condition: f32,
     condition_max: f32,
     maker_name: Option<String>,
+    made_at: i64,
     made_of: String,
     masterwork: bool,
     wearer: Option<i64>,
@@ -521,7 +522,8 @@ pub async fn inventory(
     let rows: Vec<Object> = sqlx::query_as(
         "SELECT x.id, x.item_id, x.quantity, x.quality, x.freshness,
                 i.weight_kg::float8 AS weight, x.condition, x.condition_max, x.maker_name,
-                x.made_of::text AS made_of, x.masterwork, e.unit_id AS wearer,
+                x.made_of::text AS made_of, x.masterwork,
+                extract(epoch FROM x.computed_at)::bigint AS made_at, e.unit_id AS wearer,
                 e.equipment_slot_id AS slot
          FROM resources.item_instances x JOIN resources.items i ON i.id = x.item_id
          LEFT JOIN units.unit_equipment e ON e.item_instance_id = x.id
@@ -539,6 +541,9 @@ pub async fn inventory(
         weight_kg: row.weight as f32,
         condition: row.condition,
         condition_max: row.condition_max,
+        // An object does not go bad: this is when it was made.
+        made_at: row.maker_name.is_some().then_some(row.made_at as u64),
+        days_left: None,
         maker: row.maker_name,
         made_of: serde_json::from_str::<Vec<Part>>(&row.made_of)
             .unwrap_or_default()

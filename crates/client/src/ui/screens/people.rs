@@ -3,7 +3,6 @@
 use std::collections::{BTreeMap, HashMap};
 
 use bevy::prelude::*;
-use shared::goods;
 use shared::people::{Need, Stat, StressLevel, settings};
 use shared::protocol::InventoryItemData;
 use shared::protocol::messages::EquipItemMsg;
@@ -13,6 +12,7 @@ use shared::{EquipmentSlotEnum, ProfessionEnum, trainable_professions};
 use super::facts::{Facts, Person, now};
 use super::families::{Tree, tree};
 use super::frame::*;
+use super::object::{Object, object};
 use super::orders::Order;
 use super::outlook::{State as How, Told, figure, pieces, value};
 use super::pages::{STATS, Subject, Topic};
@@ -123,22 +123,6 @@ pub struct TradeLine {
     pub cap: Option<i32>,
     pub stat: Option<(Stat, i32)>,
     pub master: bool,
-}
-
-/// An object of the domain that someone wears, or could.
-#[derive(PartialEq, Clone, Default)]
-pub struct Object {
-    pub id: u64,
-    pub name: String,
-    pub quality: f32,
-    pub condition: f32,
-    /// How far it can be repaired, once it was.
-    pub best: Option<i32>,
-    pub maker: String,
-    /// Its materials, and their quality.
-    pub made_of: String,
-    /// The one who has it.
-    pub with: Option<String>,
 }
 
 /// What learning the chosen trade takes.
@@ -268,71 +252,6 @@ pub(super) fn update(
         }
     });
     show(&mut commands, &mut kit, &drawn, screen);
-}
-
-/// As shown to `wearer`: they know that they have it.
-fn object(
-    facts: &Facts,
-    people: &[Person],
-    wearer: Option<&Person>,
-    item: &InventoryItemData,
-) -> Object {
-    let made_of = item.made_of.iter().map(|&(id, quality)| {
-        format!("{} {quality:.0}", facts.item(id))
-    });
-    let holder = item.worn.and_then(|(id, _)| people.iter().find(|one| one.id == id));
-    let holder = holder.filter(|one| !wearer.is_some_and(|wearer| wearer.id == one.id));
-    Object {
-        id: item.instance_id,
-        name: facts.item(item.item_id),
-        quality: goods::stars(item.quality),
-        condition: goods::stars(item.condition),
-        best: (item.condition_max < 100.0).then_some(item.condition_max as i32),
-        maker: item
-            .masterwork
-            .then(|| Key::Masterwork.into())
-            .into_iter()
-            .chain(item.maker.as_ref().map(|name| Key::MadeBy.with(name)))
-            .collect::<Vec<String>>()
-            .join(" "),
-        made_of: made_of.collect::<Vec<_>>().join(" · "),
-        with: holder.map(|one| one.first_name.clone()),
-    }
-}
-
-impl Object {
-    fn draw<'a>(
-        &self,
-        p: &'a mut ChildSpawnerCommands,
-        theme: &Theme,
-        open: bool,
-    ) -> EntityCommands<'a> {
-        let mut drawn = line(p, open, 62.0);
-        // As high as its history asks.
-        drawn.entry::<Node>().and_modify(|mut node| {
-            node.min_height = node.height;
-            node.height = auto();
-        });
-        drawn.with_children(|p| {
-            p.spawn(Node { flex_grow: 1.0, flex_basis: px(0), ..column(0.0) }).with_children(|p| {
-                p.spawn(theme.bold(self.name.clone(), 15.0, theme::TEXT));
-                for words in [&self.maker, &self.made_of].into_iter().filter(|words| !words.is_empty()) {
-                    p.spawn(theme.text(words.clone(), theme::MUTED));
-                }
-                if let Some(best) = self.best {
-                    p.spawn(theme.text(Key::RepairedUpTo.with(best), theme::MUTED));
-                }
-                if let Some(name) = &self.with {
-                    p.spawn(theme.text(Key::WithSomeone.with(name), theme::TEXT));
-                }
-            });
-            p.spawn(column(2.0)).with_children(|p| {
-                level(p, theme, Scale::Quality, self.quality);
-                level(p, theme, Scale::State, self.condition);
-            });
-        });
-        drawn
-    }
 }
 
 /// What F1 is about.
@@ -808,7 +727,7 @@ impl People {
                         let place = text::worn_at(*slot);
                         match item {
                             Some(item) => {
-                                item.draw(p, theme, open).insert((go, Tooltip(place.into())));
+                                item.short(p, theme, open).insert((go, Tooltip(place.into())));
                             }
                             None => {
                                 line(p, open, 40.0).insert(go).with_children(|p| {
@@ -848,7 +767,7 @@ impl People {
             note(p, theme, Key::NothingToWear);
         }
         for item in &self.choices {
-            item.draw(p, theme, false).insert(give(Some(item.id)));
+            item.short(p, theme, false).insert(give(Some(item.id)));
         }
         if filled {
             p.spawn(Node { flex_shrink: 0.0, ..row(0.0) }).with_children(|p| {

@@ -29,6 +29,7 @@ pub mod families;
 pub mod frame;
 pub mod header;
 pub mod map;
+pub mod object;
 pub mod market;
 pub mod messages;
 pub mod orders;
@@ -231,6 +232,8 @@ pub enum Group {
     Production,
     /// Reserves by person, or as a list.
     Stores,
+    /// The pile shown in the reserves, by its number; the first one for 0.
+    Pile,
     Market,
     Book,
     Messages,
@@ -273,6 +276,8 @@ pub enum Go {
     Cell(GridCell),
     Enter(GridCell),
     CloseCell,
+    /// A pile, in the reserves.
+    Pile(u64),
     /// A page of the encyclopedia, from anywhere.
     Read(Subject),
     Tab(Group, usize),
@@ -417,6 +422,11 @@ fn follow_clicks(
                 nav.closed = false;
                 let center = grid.layout.hex_to_world_pos(cell.to_hex());
                 camera.translation = center.extend(camera.translation.z);
+            }
+            Go::Pile(id) => {
+                nav.tabs.insert(Group::Production, production::RESERVES);
+                nav.tabs.insert(Group::Pile, *id as usize);
+                open(&mut nav, GameView::Production);
             }
             Go::Enter(cell) => {
                 inside.enter_view(

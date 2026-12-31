@@ -94,6 +94,8 @@ pub struct ItemDefinitionNet {
     pub is_perishable: bool,
     /// The share of it lost in a day.
     pub decay_per_day: f32,
+    /// It has a condition, rather than a freshness.
+    pub wears: bool,
     pub is_equipable: bool,
     pub equipment_slot_id: Option<i16>,
     pub is_craftable: bool,
@@ -176,6 +178,10 @@ pub struct InventoryItemData {
     pub maker: Option<String>,
     pub made_of: Vec<(i32, f32)>,
     pub masterwork: bool,
+    /// When it was made, in seconds, if someone signed it.
+    pub made_at: Option<u64>,
+    /// The days before it is rotten, for what goes bad: a year at most.
+    pub days_left: Option<f32>,
     /// Who has it on them, and where.
     pub worn: Option<(u64, EquipmentSlotEnum)>,
 }

@@ -136,7 +136,11 @@ impl PopulationSystem {
 
         close_stores(&mut tx, catalogue, domain, lord, &lived.stores).await?;
         // After the meals: what was eaten meanwhile did not rot.
-        let rotten = self.action_processor.keep_goods(&mut tx, lord).await?;
+        let processor = &self.action_processor;
+        let rotten = match processor.keeping(&mut tx, lord).await? {
+            Some(keeping) => processor.keep_goods(&mut tx, lord, &keeping).await?,
+            None => false,
+        };
         save_people(&mut tx, &catalogue.needs, domain, &ids, &lived, soothed).await?;
         let left = lived.notables.iter().filter(|one| one.gone).count() as i32;
         sqlx::query(

@@ -64,6 +64,19 @@ pub fn keep(freshness: f64, per_day: f64, place: f64, days: f64) -> f64 {
     (freshness - 100.0 * per_day * days * place).max(0.0)
 }
 
+/// The days before such goods are rotten, if nothing changes but the seasons: a year at most.
+pub fn days_left(freshness: f64, per_day: f64, place: f64, mean: f64, today: f64) -> f64 {
+    let mut left = freshness;
+    for day in 0..365 {
+        let lost = 100.0 * per_day * place * season_factor(temperature(mean, today + f64::from(day)));
+        if left <= lost {
+            return f64::from(day) + left / lost;
+        }
+        left -= lost;
+    }
+    365.0
+}
+
 /// The share of its food that an item of this freshness still gives.
 pub fn nourishes(freshness: f64) -> f64 {
     let rule = &WEAR.freshness;

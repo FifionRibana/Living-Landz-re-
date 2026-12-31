@@ -215,7 +215,7 @@ impl GameState {
                       volume_liters::float8 AS volume_liters, base_price, is_perishable,
                       base_decay_rate_per_day::float8 AS base_decay_rate_per_day,
                       is_equipable, equipment_slot_id, is_craftable, description, image_url,
-                      wear_class IS NOT NULL AS wears
+                      wear_class IS NOT NULL AS wears, keeps_as
                FROM resources.items WHERE archived = FALSE ORDER BY id"#,
         )
         .fetch_all(&self.pool)
@@ -241,6 +241,7 @@ impl GameState {
                     base_decay_rate_per_day: row
                         .get::<Option<f64>, _>("base_decay_rate_per_day")
                         .unwrap_or(0.0) as f32,
+                    keeps_as: row.get("keeps_as"),
                     is_equipable: row.get("is_equipable"),
                     equipment_slot: row
                         .get::<Option<i16>, _>("equipment_slot_id")
