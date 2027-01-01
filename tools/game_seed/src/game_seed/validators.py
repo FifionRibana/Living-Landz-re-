@@ -15,6 +15,7 @@ logger = logging.getLogger(__name__)
 WEAR_CLASSES = {"tool", "clothing", "weapon", "shield", "armor", "furniture", "saddlery"}
 WEAR_MATERIALS = {"wood", "copper", "bronze", "iron", "steel", "leather", "linen", "wool"}
 KEEPING_GROUPS = {"grain", "legume", "viande", "poisson", "laitage"}
+DIETS = {"leaves", "grass", "omnivore", "meat"}
 CROP_KINDS = {"cereal", "fibre", "fine", "table", "fodder", "orchard"}
 STATS = {"vigor", "dexterity", "perception", "mind", "will", "presence"}
 
@@ -126,6 +127,20 @@ def validate_seed_data(data: SeedData) -> list[str]:
             errors.append(f"Crop '{crop.slug}': kind={crop.kind!r} unknown")
         if crop.kind == "orchard" and crop.params["tree_type_id"] not in orchard_ids:
             errors.append(f"Orchard '{crop.slug}': its species has no fruit")
+
+    # Wild animals
+    _check_duplicates(errors, "species", [s.id for s in data.species])
+    _check_duplicates(errors, "species (slugs)", [s.slug for s in data.species])
+    biomes = {b.name for b in data.biome_types}
+    for species in data.species:
+        if species.slug not in data.species_capacity:
+            errors.append(f"Species '{species.slug}': no capacity in the settings")
+        if species.params["diet"] not in DIETS:
+            errors.append(f"Species '{species.slug}': diet unknown")
+        for biome in species.params["biomes"].keys() - biomes:
+            errors.append(f"Species '{species.slug}': biome={biome!r} unknown")
+        if species.params["temp_min_c"] >= species.params["temp_max_c"]:
+            errors.append(f"Species '{species.slug}': temp_min_c is not below temp_max_c")
 
     # Items
     for item in data.items:

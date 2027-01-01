@@ -26,6 +26,7 @@ from game_seed.loader import (
     SeedData,
     SkillDef,
     SkillLink,
+    SpeciesDef,
     TraitDef,
     TranslationEntry,
     TreeTypeDef,
@@ -146,6 +147,7 @@ class Seeder:
                 # Core
                 report["resources.items"] = self._seed_items(cur, data.items)
                 report["farming.crops"] = self._seed_crops(cur, data.crops)
+                report["wildlife.species"] = self._seed_species(cur, data.species)
                 report["buildings.building_types"] = self._seed_building_types(
                     cur, data.building_types
                 )
@@ -549,6 +551,25 @@ class Seeder:
             cur, "farming.crops", "id", {c.id for c in crops}
         )
         return {"upserted": len(crops), "archived": archived}
+
+    # ── Wild animals ─────────────────────────────────────────
+
+    def _seed_species(
+        self, cur: psycopg.Cursor[Any], species: list[SpeciesDef]
+    ) -> TableStats:
+        if not species:
+            return {}
+        cur.executemany(
+            "INSERT INTO wildlife.species (id, slug, params, archived) "
+            "VALUES (%s,%s,%s,FALSE) "
+            "ON CONFLICT (id) DO UPDATE SET "
+            "slug=EXCLUDED.slug, params=EXCLUDED.params, archived=FALSE",
+            [(s.id, s.slug, Jsonb(s.params)) for s in species],
+        )
+        archived = self._archive_missing(
+            cur, "wildlife.species", "id", {s.id for s in species}
+        )
+        return {"upserted": len(species), "archived": archived}
 
     # ── Recipes ──────────────────────────────────────────────
 

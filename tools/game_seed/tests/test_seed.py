@@ -121,6 +121,16 @@ class TestLoadSeedData:
                 limits = (crop.params["temp_min"], crop.params["temp_max"])
                 assert (tree.slug, tree.temp_min_c, tree.temp_max_c) == (crop.slug, *limits)
 
+    def test_species(self) -> None:
+        data = load_seed_data(DATA_DIR)
+        assert len(data.species) == 13
+        assert data.species_capacity.keys() == {s.slug for s in data.species}
+        names = {t.value for t in data.translations if t.entity_type == "species"}
+        assert {"Loup", "Wolf", "Cerf", "Red deer"} <= names
+        wolf = next(s for s in data.species if s.slug == "wolf")
+        wolf.params["biomes"]["Moon"] = 1
+        assert validate_seed_data(data) == ["Species 'wolf': biome='Moon' unknown"]
+
     def test_traits(self) -> None:
         data = load_seed_data(DATA_DIR)
         kinds = [t.kind for t in data.traits]
