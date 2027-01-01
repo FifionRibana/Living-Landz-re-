@@ -18,5 +18,6 @@ pub mod road;
 pub mod units;
 pub mod upkeep;
 pub mod utils;
+pub mod wildlife;
 pub mod work;
 pub mod world;

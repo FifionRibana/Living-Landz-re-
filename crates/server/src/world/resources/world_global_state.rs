@@ -1,7 +1,9 @@
 use bevy::prelude::*;
 use image::{ImageBuffer, Luma, Rgba};
 use shared::grid::GridConfig;
-use shared::{TerrainChunkId, TerrainChunkSdfData, constants};
+use shared::{
+    BiomeColor, BiomeTypeEnum, TerrainChunkId, TerrainChunkSdfData, constants, find_closest_biome,
+};
 
 use super::WorldMaps;
 use crate::world::components::shore_distance;
@@ -197,6 +199,22 @@ impl WorldGlobalState {
     /// The same, or a mild one on a map that has none.
     pub fn mean_at(&self, pos: Vec2) -> f64 {
         self.temperature_at(pos).map_or(MILD, f64::from)
+    }
+
+    /// What the map says of a place, before the cells there exist. Nothing off the map.
+    pub fn biome_at(&self, pos: Vec2) -> Option<BiomeTypeEnum> {
+        let map = self.source_biome_flipped_rgba.as_ref()?;
+        let size = UVec2::from(map.dimensions());
+        let p = pos / self.map_size * size.as_vec2();
+        if p.min_element() < 0.0 || p.cmpge(size.as_vec2()).any() {
+            return None;
+        }
+        let p = p.as_uvec2();
+        if let Some(ids) = &self.ymir_biome_ids {
+            return BiomeTypeEnum::from_id(ids[(p.y * size.x + p.x) as usize] as i16);
+        }
+        let color = map.get_pixel(p.x, p.y);
+        Some(find_closest_biome(&BiomeColor::srgb_u8(color[0], color[1], color[2])))
     }
 
     /// The one of all the fields of a chunk.

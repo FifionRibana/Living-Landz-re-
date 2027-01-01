@@ -37,7 +37,7 @@ cargo test --release -p shared
 ```
 
 Sous Linux, ajoute `--features bevy/x11`.
-Les tests des biens et des champs (`crates/server/tests`) créent leur propre base puis la suppriment : `TEST_DATABASE_URL=postgres://postgres:…@localhost/postgres` dit où. Sans elle, ils ne testent rien.
+Les tests des biens, des champs et des bêtes (`crates/server/tests`) créent leur propre base puis la suppriment : `TEST_DATABASE_URL=postgres://postgres:…@localhost/postgres` dit où. Sans elle, ils ne testent rien.
 
 ## Repères
 
@@ -47,6 +47,7 @@ Les tests des biens et des champs (`crates/server/tests`) créent leur propre ba
 - Le terrain, la mer et les lacs passent par HTTP, le reste par lightyear.
 - Les biens sont des piles, chacune à un seul endroit : une personne, un bâtiment ou une case. Seul `transfer` (`database/tables/goods.rs`) écrit dans leur table, et `wear_out`, `mend` et `remake` pour l'état d'un objet. `upkeep.rs` répare les objets et use les bâtiments, `keeping.rs` et `spoil` font passer les denrées. Ce que les gens portent (`equipment.rs`) reste au seigneur, qui le prête. La qualité va de 0 à 100.
 - Les champs sont dans `farming.fields`, une ligne par case. Rien ne tourne pour eux : `Field::pass` (`shared/src/farming`) les amène à l'heure voulue, jour par jour. Cultures et réglages viennent de `tools/game_seed/data/cultures.json`.
+- Les bêtes sauvages sont comptées par zone de 24 × 24 cases, une ligne par espèce (`wildlife.populations`). Une zone jamais vue n'a pas de ligne : elle vaut ce que la terre nourrit. `open_zone` (`server/src/wildlife.rs`) rattrape les jours passés. Réglages dans `tools/game_seed/data/betes.json`.
 - Une alerte par sujet, quel que soit le nombre : `alerts.rs`. La fiche d'un objet est dans `object.rs`.
 - `GameView` et `Overlay` (`states.rs`) pilotent les écrans.
 
