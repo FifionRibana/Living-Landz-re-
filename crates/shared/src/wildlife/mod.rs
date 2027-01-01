@@ -5,8 +5,10 @@
 
 mod catalogue;
 mod herd;
+mod look;
 mod population;
 mod settings;
+mod sight;
 mod walk;
 mod zone;
 
@@ -15,7 +17,9 @@ mod tests;
 
 pub use catalogue::*;
 pub use herd::*;
+pub use look::*;
 pub use population::*;
 pub use settings::*;
+pub use sight::*;
 pub use walk::*;
 pub use zone::*;

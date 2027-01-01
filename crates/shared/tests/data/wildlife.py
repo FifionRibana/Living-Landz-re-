@@ -95,6 +95,18 @@ for slug, species in B.ESP.items():
         gatherings.append({"species": slug, "count": count, "forest": forest, "open": open_, "draws": draws,
                            "herds": [[h["n"], h["case"], h["faim"]] for h in herds]})
 
+# The place of each animal around its herd, and who sees it.
+places = []
+for beast in B.J["wild"] + B.J["farm"]:
+    for count in (1, random.randint(2, 12), 70):
+        draws, heading = [], some(-3, 3)
+        out = B.placer({"e": beast["slug"], "n": count}, drawing(draws), heading)
+        places.append({"species": beast["slug"], "count": count, "heading": heading, "draws": draws, "out": out})
+
+sights = [{"count": n, "sight": sight, "perception": eye, "distance": far,
+           "out": B.visible({"n": n}, sight, eye, far)}
+          for n in (1, 10, 11) for sight in (4, 7) for eye in (3, 10, 11, 14, 15, 20) for far in range(1, 13)]
+
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "wildlife.json"), "w") as out:
     json.dump({"capacities": capacities, "zones": zones, "decisions": decisions,
-               "gatherings": gatherings}, out, separators=(",", ":"))
+               "gatherings": gatherings, "places": places, "sights": sights}, out, separators=(",", ":"))

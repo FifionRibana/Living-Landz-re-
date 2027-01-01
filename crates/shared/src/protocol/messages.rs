@@ -220,6 +220,14 @@ pub struct WornBuilding {
     pub condition: f32,
 }
 
+/// The wild animals that the player's people see, and the tracks their hunters read: all of them,
+/// each time something changes. Nothing else is ever told.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct WildlifeMsg {
+    pub herds: Vec<crate::wildlife::HerdView>,
+    pub tracks: Vec<crate::wildlife::Track>,
+}
+
 /// All of them, the most worn first.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct WornBuildingsMsg(pub Vec<WornBuilding>);

@@ -7,26 +7,41 @@ use std::time::Duration;
 use shared::GameState;
 use shared::farming::{Climate, FieldState, Plant, Stage, month, stage};
 use shared::goods::day_of_year;
-use shared::wildlife::{Ground, Moment, Zone};
+use shared::protocol::messages::WildlifeMsg;
+use shared::wildlife::{Eye, Ground, Moment, Zone};
 use shared::{BuildingTypeEnum, grid::GridCell};
 use sqlx::PgPool;
 use tokio::sync::Mutex;
 
 use super::{Wilds, grow_zone, open_zone, soil, zones_near};
-use crate::database::tables::{all_crops, all_folk, all_land, all_places, load_herds, save_wildlife};
+use crate::database::tables::{all_crops, all_folk, all_land, all_places, eyes, load_herds, save_wildlife};
 use crate::dev::DevConfig;
+use crate::networking::server::bridge::{BridgeEvent, BridgeSender};
 use crate::world::resources::WorldGlobalState;
 
 /// Seconds between two looks at the people, and between two writings.
 const LOOK: f64 = 60.0;
 const WRITE: f64 = 600.0;
+/// The same, for the people of the players who are here: they see from where they arrived.
+const EYES: f64 = 5.0;
 
 pub struct Keeper {
     pub pool: PgPool,
     pub world: Arc<WorldGlobalState>,
     pub game: Arc<GameState>,
     pub dev: Arc<DevConfig>,
+    pub bridge: Arc<BridgeSender>,
     pub wilds: Mutex<Wilds>,
+    /// The players who are here.
+    watched: Mutex<HashMap<u64, Watched>>,
+}
+
+#[derive(Default)]
+struct Watched {
+    /// Those of their people.
+    eyes: Vec<Eye>,
+    /// What they were told last.
+    told: WildlifeMsg,
 }
 
 impl Keeper {
@@ -36,10 +51,11 @@ impl Keeper {
         world: Arc<WorldGlobalState>,
         game: Arc<GameState>,
         dev: Arc<DevConfig>,
+        bridge: Arc<BridgeSender>,
     ) -> Result<Self, sqlx::Error> {
         let mut wilds = Wilds::default();
         wilds.load(load_herds(&pool, now()).await?);
-        Ok(Self { pool, world, game, dev, wilds: Mutex::new(wilds) })
+        Ok(Self { pool, world, game, dev, bridge, wilds: Mutex::new(wilds), watched: Mutex::default() })
     }
 
     pub fn moment(&self) -> Moment {
@@ -139,6 +155,45 @@ impl Keeper {
         self.wilds.lock().await.step(&self.game.species, &self.moment(), self.speed())
     }
 
+    /// A player comes: they know of no herd yet.
+    pub async fn watch(&self, player_id: u64) {
+        self.watched.lock().await.insert(player_id, Watched::default());
+        if let Err(e) = self.open_eyes().await {
+            tracing::error!("What player {player_id} sees: {e}");
+        }
+        self.show().await;
+    }
+
+    pub async fn leave(&self, player_id: u64) {
+        self.watched.lock().await.remove(&player_id);
+    }
+
+    /// Looks where the people of the players are.
+    pub async fn open_eyes(&self) -> Result<(), sqlx::Error> {
+        let mut watched = self.watched.lock().await;
+        if watched.is_empty() {
+            return Ok(());
+        }
+        let players: Vec<u64> = watched.keys().copied().collect();
+        let mut eyes = eyes(&self.pool, &players).await?;
+        for (player, watched) in watched.iter_mut() {
+            watched.eyes = eyes.remove(player).unwrap_or_default();
+        }
+        Ok(())
+    }
+
+    /// Tells each player what their people see, when it changed.
+    pub async fn show(&self) {
+        let wilds = self.wilds.lock().await;
+        for (player_id, Watched { eyes, told }) in self.watched.lock().await.iter_mut() {
+            let seen = wilds.seen_by(eyes, &self.game.species, &self.moment(), self.speed());
+            if seen != *told {
+                *told = seen.clone();
+                self.bridge.send(BridgeEvent::SendWildlife { player_id: *player_id, seen });
+            }
+        }
+    }
+
     pub async fn write(&self) -> Result<(), sqlx::Error> {
         let wilds = self.wilds.lock().await;
         save_wildlife(&self.pool, &self.game.species, wilds.zones.iter(), &wilds.herds).await
@@ -147,12 +202,19 @@ impl Keeper {
     /// Never ends. A failure of the database is told, and tried again a minute later.
     async fn run(&self) {
         let today = || (now() / 86_400.0) as u64;
-        let (mut looked, mut written, mut day) = (0.0, now(), today());
+        let (mut looked, mut written, mut day, mut eyes) = (0.0, now(), today(), 0.0);
         let mut second = tokio::time::interval(Duration::from_secs(1));
         second.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             second.tick().await;
             self.step().await;
+            if now() - eyes >= EYES {
+                eyes = now();
+                if let Err(e) = self.open_eyes().await {
+                    tracing::error!("What the players see: {e}");
+                }
+            }
+            self.show().await;
             if now() - looked < LOOK {
                 continue;
             }

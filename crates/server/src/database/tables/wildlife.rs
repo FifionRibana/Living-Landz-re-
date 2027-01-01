@@ -4,7 +4,8 @@
 use std::collections::{HashMap, HashSet};
 
 use shared::grid::GridCell;
-use shared::wildlife::{Folk, Herd, Mood, Species, WILDLIFE, Zone};
+use shared::ProfessionEnum;
+use shared::wildlife::{Eye, Folk, Herd, Mood, ORDINARY_EYE, Species, WILDLIFE, Zone};
 use sqlx::types::Json;
 use sqlx::{PgConnection, PgPool, Row};
 
@@ -158,6 +159,35 @@ pub async fn all_folk(pool: &PgPool) -> Result<Vec<Folk>, sqlx::Error> {
         .into_iter()
         .map(|(q, r, count)| Folk { cell: GridCell { q, r }, count: count as u32, torch: false })
         .collect())
+}
+
+/// The eyes of the people of some players: their lord, and the members of their domain.
+pub async fn eyes(pool: &PgPool, players: &[u64]) -> Result<HashMap<u64, Vec<Eye>>, sqlx::Error> {
+    let rows: Vec<(i64, i32, i32, Option<i32>, i16)> = sqlx::query_as(
+        "WITH lords AS (SELECT id, player_id FROM units.units WHERE is_lord AND player_id = ANY($1)),
+         theirs AS (
+             SELECT player_id, id AS unit_id FROM lords
+             UNION SELECT l.player_id, m.unit_id FROM lords l
+             JOIN organizations.organizations o ON o.leader_unit_id = l.id AND o.organization_type_id BETWEEN 1 AND 19
+             JOIN organizations.members m ON m.organization_id = o.id)
+         SELECT t.player_id, u.current_cell_q, u.current_cell_r, s.perception::int, u.profession_id::smallint
+         FROM theirs t JOIN units.units u ON u.id = t.unit_id
+         LEFT JOIN units.unit_base_stats s ON s.unit_id = u.id
+         WHERE u.current_cell_q IS NOT NULL AND u.current_cell_r IS NOT NULL",
+    )
+    .bind(players.iter().map(|id| *id as i64).collect::<Vec<_>>())
+    .fetch_all(pool)
+    .await?;
+    let readers = [ProfessionEnum::Hunter, ProfessionEnum::Scout].map(|job| job.to_id());
+    let mut eyes: HashMap<u64, Vec<Eye>> = HashMap::new();
+    for (player, q, r, perception, job) in rows {
+        eyes.entry(player as u64).or_default().push(Eye {
+            cell: GridCell { q, r },
+            perception: perception.unwrap_or(ORDINARY_EYE),
+            reads_tracks: readers.contains(&job),
+        });
+    }
+    Ok(eyes)
 }
 
 /// The land of every domain.

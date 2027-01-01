@@ -4,9 +4,10 @@ use std::collections::{HashMap, HashSet};
 
 use shared::grid::GridCell;
 use shared::ground::chance;
+use shared::protocol::messages::WildlifeMsg;
 use shared::voronoi::hex_distance;
 use shared::wildlife::{
-    Folk, Ground, HUNT_PAUSE_H, Herd, Moment, Species, WILDLIFE, Zone, decide, gather, hunt_chance, hunts, least,
+    Eye, Folk, Ground, HUNT_PAUSE_H, Herd, Moment, Species, TRACE, WILDLIFE, Zone, decide, gather, hunt_chance, hunts, least,
 };
 
 /// No herd feels anything farther, nor wakes up nearer to people or to their land: farther than
@@ -91,7 +92,7 @@ impl Wilds {
                 self.last_id += 1;
                 herd.id = self.last_id;
                 // Spread over time: they must not all decide at once.
-                herd.arrives_at = moment.now + draw() * one.params.minutes_per_cell * 60.0 / speed;
+                herd.arrives_at = moment.now + draw() * travel(one, speed);
                 self.herds.push(herd);
             }
         }
@@ -177,12 +178,12 @@ impl Wilds {
                 draw() < hunt_chance(one, prey, moment)
             });
 
-            let hours = one.params.minutes_per_cell / 60.0;
+            let travel = travel(one, speed);
             let herd = &mut self.herds[i];
             herd.go(cell, mood);
-            herd.wait(one, hours / 24.0);
+            herd.wait(one, one.params.minutes_per_cell / 1440.0);
             herd.avoids.retain(|place| place.until > moment.now);
-            herd.arrives_at = moment.now + hours * 3600.0 / speed;
+            herd.arrives_at = moment.now + travel;
             if prey.is_some() {
                 herd.hunts_at = moment.now + HUNT_PAUSE_H * 3600.0 / speed;
             }
@@ -192,6 +193,28 @@ impl Wilds {
         }
         decided
     }
+
+    /// What these people see, and the tracks they read.
+    pub fn seen_by(&self, eyes: &[Eye], species: &[Species], moment: &Moment, speed: f64) -> WildlifeMsg {
+        let mut seen = WildlifeMsg::default();
+        let Some(first) = eyes.first() else { return seen };
+        let reach = eyes.iter().map(|eye| hex_distance(first.cell, eye.cell)).max().unwrap_or(0) + FAR + TRACE as i32;
+        let night = moment.is_night();
+        for herd in self.herds.iter().filter(|herd| hex_distance(first.cell, herd.cell) <= reach) {
+            let Some(one) = species.iter().find(|one| one.id == herd.species) else { continue };
+            let travel = travel(one, speed);
+            if eyes.iter().any(|eye| eye.sees(herd.cell, herd.count, night)) {
+                seen.herds.push(herd.view(travel));
+            }
+            seen.tracks.extend(herd.track(eyes, travel));
+        }
+        seen
+    }
+}
+
+/// Seconds from a cell to the next one.
+fn travel(species: &Species, speed: f64) -> f64 {
+    species.params.minutes_per_cell * 60.0 / speed
 }
 
 /// Whether a cell is less than a zone away from another zone.
@@ -347,6 +370,33 @@ mod tests {
         assert!(bears.into_iter().all(|bear| bear.mood == Mood::Den && bear.cell == bear.den));
     }
 
+    #[test]
+    fn a_player_is_only_told_what_their_people_see() {
+        let species = species();
+        let mut wilds = country(&species, 2, 9, 0.0);
+        for minute in 0..12 * 60 {
+            wilds.step(&species, &at(f64::from(minute), 7), 1.0);
+        }
+        let center = wilds.folk[0].cell;
+        let eye = |reads_tracks| Eye { cell: center, perception: 11, reads_tracks };
+        let (noon, night) = (at(12.0 * 60.0, 7), at(23.0 * 60.0, 7));
+        assert_eq!(wilds.seen_by(&[], &species, &noon, 1.0), WildlifeMsg::default());
+
+        let far = |view: &shared::wildlife::HerdView| hex_distance(view.cell, center) - i32::from(view.count > 10);
+        let by_day = wilds.seen_by(&[eye(false)], &species, &noon, 1.0);
+        assert!(!by_day.herds.is_empty() && by_day.herds.iter().all(|view| far(view) <= 7));
+        assert!(by_day.herds.len() < wilds.herds.len() && by_day.tracks.is_empty());
+        let by_night = wilds.seen_by(&[eye(false)], &species, &night, 1.0);
+        assert!(by_night.herds.iter().all(|view| far(view) <= 4));
+
+        let hunter = wilds.seen_by(&[eye(true)], &species, &noon, 1.0);
+        assert_eq!(hunter.herds, by_day.herds);
+        assert!(!hunter.tracks.is_empty());
+        for track in &hunter.tracks {
+            assert!(track.steps.iter().all(|(cell, left)| hex_distance(*cell, center) <= 10 && *left <= noon.now));
+        }
+    }
+
     /// `cargo test --release -p server --lib measure -- --ignored --nocapture`
     #[test]
     #[ignore]
@@ -371,6 +421,10 @@ mod tests {
                 started.elapsed().as_secs_f64() * 1e6 / 21_600.0,
                 slowest * 1e3
             );
+            let eyes: Vec<Eye> = wilds.folk.iter().take(40).map(|folk| Eye { cell: folk.cell, perception: 11, reads_tracks: true }).collect();
+            let started = std::time::Instant::now();
+            let seen = wilds.seen_by(&eyes, &species, &at(20.0 * 60.0, 10), 1.0);
+            println!("  a player of {} people sees {} herds, {} tracks: {:?}", eyes.len(), seen.herds.len(), seen.tracks.len(), started.elapsed());
         }
     }
 }

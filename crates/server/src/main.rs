@@ -254,6 +254,21 @@ fn main() {
         // ── Background processors ──
         action_processor::start_action_processor(action_processor.clone());
 
+        let wildlife = wildlife::Keeper::new(
+            db_tables_arc.pool.clone(),
+            world_global_state_arc.clone(),
+            game_state_arc.clone(),
+            dev_config_arc.clone(),
+            bridge_sender_arc.clone(),
+        )
+        .await
+        .inspect_err(|e| tracing::error!("No wild animals: {e}"))
+        .ok()
+        .map(Arc::new);
+        if let Some(keeper) = &wildlife {
+            wildlife::start_wildlife(keeper.clone());
+        }
+
         // Start action RPC handler (Bevy→tokio bridge for lightyear action messages)
         networking::server::action_handler::start_action_rpc_handler(
             action_request_receiver,
@@ -264,6 +279,7 @@ fn main() {
             game_state_arc.clone(),
             grid_config_arc.clone(),
             world_global_state_arc.clone(),
+            wildlife,
         );
 
         let population_system = Arc::new(population::PopulationSystem::new(
@@ -275,18 +291,6 @@ fn main() {
             action_processor.clone(),
         ));
         population::start_population_tick(population_system);
-
-        match wildlife::Keeper::new(
-            db_tables_arc.pool.clone(),
-            world_global_state_arc.clone(),
-            game_state_arc.clone(),
-            dev_config_arc.clone(),
-        )
-        .await
-        {
-            Ok(keeper) => wildlife::start_wildlife(Arc::new(keeper)),
-            Err(e) => tracing::error!("No wild animals: {e}"),
-        }
 
         // ── Return everything Bevy needs ──
         (

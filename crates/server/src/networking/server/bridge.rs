@@ -101,6 +101,10 @@ pub enum BridgeEvent {
         player_id: u64,
         buildings: Vec<shared::protocol::messages::WornBuilding>,
     },
+    SendWildlife {
+        player_id: u64,
+        seen: shared::protocol::messages::WildlifeMsg,
+    },
     SendInventoryData {
         player_id: u64,
         unit_id: u64,
@@ -277,6 +281,11 @@ pub enum ActionRequest {
     },
     /// Load all login data for a newly connected player.
     LoadPlayerData {
+        player_id: u64,
+    },
+
+    /// Their link is gone.
+    PlayerLeft {
         player_id: u64,
     },
 

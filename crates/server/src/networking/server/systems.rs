@@ -85,6 +85,7 @@ impl Plugin for NetworkGamePlugin {
             .init_resource::<PendingDespawns>()
             .add_observer(on_lightyear_link_created)
             .add_observer(on_lightyear_connected)
+            .add_observer(on_lightyear_gone)
             .add_systems(FixedUpdate, poll_bridge_events)
             .add_systems(
                 Update,
@@ -175,6 +176,20 @@ fn on_lightyear_connected(
 
     // Trigger game data loading via the tokio bridge
     bridge.send_action(super::bridge::ActionRequest::LoadPlayerData { player_id });
+}
+
+/// Nobody looks through the eyes of a player who left. One who came back has another link by now.
+fn on_lightyear_gone(
+    trigger: On<Remove, Connected>,
+    query: Query<&RemoteId, With<ClientOf>>,
+    player_links: Res<PlayerLinkMap>,
+    bridge: Res<NetworkBridge>,
+) {
+    let Ok(remote_id) = query.get(trigger.entity) else { return };
+    let player_id = remote_id.0.to_bits();
+    if player_links.map.get(&player_id) == Some(&trigger.entity) {
+        bridge.send_action(super::bridge::ActionRequest::PlayerLeft { player_id });
+    }
 }
 
 // ─── Bridge polling ─────────────────────────────────────────────────
@@ -500,6 +515,14 @@ pub fn poll_bridge_events(
                 let msg = WornBuildingsMsg(buildings);
                 if let Err(e) = msg_sender.send::<_, ReliableGameChannel>(&msg, srv, &target) {
                     tracing::error!("Failed to send WornBuildingsMsg to player {}: {:?}", player_id, e);
+                }
+            }
+
+            BridgeEvent::SendWildlife { player_id, seen } => {
+                let Some(srv) = srv else { continue; };
+                let target = NetworkTarget::Single(PeerId::Netcode(player_id));
+                if let Err(e) = msg_sender.send::<_, ReliableGameChannel>(&seen, srv, &target) {
+                    tracing::error!("Failed to send WildlifeMsg to player {}: {:?}", player_id, e);
                 }
             }
 

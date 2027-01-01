@@ -5,7 +5,7 @@ use serde::Deserialize;
 
 use super::Diet;
 
-const FILE: &str = include_str!("../../../../tools/game_seed/data/betes.json");
+pub(super) const FILE: &str = include_str!("../../../../tools/game_seed/data/betes.json");
 
 /// The settings common to all the wild animals, from `betes.json`. Those of each one are in its
 /// [`Species`](super::Species).
@@ -19,6 +19,10 @@ pub static WILDLIFE: LazyLock<Settings> = LazyLock::new(|| {
 
 #[derive(Debug, Deserialize)]
 pub struct Settings {
+    /// How many times too large they are drawn: a sheep would be three pixels.
+    pub draw_scale: f32,
+    /// Animals drawn in a herd, at most.
+    pub max_drawn: usize,
     /// The side of a zone, in cells.
     pub zone_cells: i32,
     /// How many of each species, by slug, a zone of a good biome feeds.
@@ -79,6 +83,12 @@ pub(super) const ORDINARY_HUNGER: f64 = 0.3;
 pub(super) const SUMMER: std::ops::RangeInclusive<u32> = 5..=9;
 /// How many cells a herd remembers.
 pub const TRACE: usize = 12;
+/// How many cells away a person sees a herd, by day and by night.
+pub(super) const SIGHT: [i32; 2] = [7, 4];
+/// How many cells away a hunter or a scout reads tracks.
+pub(super) const TRACKS: i32 = 10;
+/// The Perception of an ordinary person.
+pub const ORDINARY_EYE: i32 = 11;
 /// Hours from a hunt to the next one.
 pub const HUNT_PAUSE_H: f64 = 4.0;
 /// The part of the newcomers that settle.

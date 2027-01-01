@@ -8,6 +8,7 @@ use std::sync::Arc;
 use bevy::math::Vec2;
 use common::on_new_database;
 use server::dev::DevConfig;
+use server::networking::server::bridge::{BridgeEvent, NetworkBridge, create_bridge};
 use server::wildlife::{Keeper, open_zone};
 use server::world::resources::{WorldGlobalState, YmirMap};
 use server::world::systems::{build_ymir_globals, setup_grid_config};
@@ -104,9 +105,15 @@ const SOMEONE: &str = "
     VALUES (1, 'Ana', 'Ormes', 14, 5, 0, 0, now());";
 
 async fn keeper(pool: &sqlx::PgPool) -> Keeper {
+    keeper_and_bridge(pool).await.0
+}
+
+async fn keeper_and_bridge(pool: &sqlx::PgPool) -> (Keeper, NetworkBridge) {
+    let (bridge, sender, _) = create_bridge();
     let mut game = GameState::new(pool.clone());
     game.initialize_caches().await.unwrap();
-    Keeper::new(pool.clone(), Arc::new(world()), Arc::new(game), Arc::new(DevConfig::from_env())).await.unwrap()
+    let dev = Arc::new(DevConfig::from_env());
+    (Keeper::new(pool.clone(), Arc::new(world()), Arc::new(game), dev, Arc::new(sender)).await.unwrap(), bridge)
 }
 
 /// What is written of the herds, in a known order.
@@ -171,6 +178,75 @@ async fn herds_wake_near_people_and_come_back_after_a_restart() {
         assert!(second.wilds.lock().await.herds.is_empty());
         let herds: i64 = sqlx::query_scalar("SELECT count(*) FROM wildlife.herds").fetch_one(&pool).await.unwrap();
         assert_eq!(herds, 0);
+    })
+    .await;
+}
+
+/// A lord without a domain, then the same with a hunter far from them.
+const PLAYERS: &str = "
+    INSERT INTO units.professions (id, slug, name) VALUES (0, 'unknown', 'Unknown'), (8, 'hunter', 'Hunter')
+    ON CONFLICT DO NOTHING;
+    INSERT INTO game.languages (id, name, code) VALUES (1, 'French', 'fr') ON CONFLICT DO NOTHING;
+    INSERT INTO game.players (id, family_name, language_id, origin_location) VALUES (5, 'Ormes', 1, ''), (6, 'Aulne', 1, '');
+    INSERT INTO units.units (id, player_id, is_lord, first_name, last_name, current_cell_q, current_cell_r,
+        current_chunk_x, current_chunk_y, profession_id, born_at)
+    VALUES (1, 5, true, 'Ana', 'Ormes', 14, 5, 0, 0, 0, now()), (2, 6, true, 'Bo', 'Aulne', 400, 0, 0, 0, 0, now()),
+        (3, NULL, false, 'Cleo', 'Aulne', 14, 5, 0, 0, 8, now());";
+
+#[tokio::test]
+async fn players_are_told_what_their_people_see() {
+    on_new_database("sight", "", |pool| async move {
+        sqlx::raw_sql(SPECIES).execute(&pool).await.unwrap();
+        sqlx::raw_sql(PLAYERS).execute(&pool).await.unwrap();
+        let (keeper, bridge) = keeper_and_bridge(&pool).await;
+        keeper.look().await.unwrap();
+        // A herd beside the first lord, that came from the south.
+        let (near, before) = (GridCell { q: 15, r: 5 }, GridCell { q: 15, r: 4 });
+        {
+            let mut wilds = keeper.wilds.lock().await;
+            wilds.herds.retain(|herd| herd.species == 4);
+            wilds.herds.truncate(1);
+            (wilds.herds[0].cell, wilds.herds[0].trace) = (near, vec![before]);
+        }
+        let told = || {
+            let events = bridge.drain().into_iter();
+            events
+                .map(|event| match event {
+                    BridgeEvent::SendWildlife { player_id, seen } => (player_id, seen),
+                    _ => panic!("another message"),
+                })
+                .collect::<Vec<_>>()
+        };
+        keeper.watch(5).await;
+        keeper.watch(6).await;
+        let first = told();
+        assert_eq!(first.len(), 1, "the second lord sees nothing");
+        assert_eq!((first[0].0, first[0].1.herds.len(), first[0].1.herds[0].cell), (5, 1, near));
+        assert!(first[0].1.tracks.is_empty(), "no hunter");
+        keeper.show().await;
+        assert!(told().is_empty(), "nothing new");
+
+        // The hunter joins the domain of the second lord, and reads the tracks for them.
+        sqlx::raw_sql(
+            "INSERT INTO organizations.organization_types (id, name, category) VALUES (1, 'Hamlet', 'territorial') ON CONFLICT DO NOTHING;
+             INSERT INTO organizations.organizations (id, name, organization_type_id, leader_unit_id) VALUES (1, 'B', 1, 2);
+             INSERT INTO organizations.members (organization_id, unit_id) VALUES (1, 3);",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        keeper.open_eyes().await.unwrap();
+        keeper.show().await;
+        let hunter = told();
+        assert_eq!((hunter.len(), hunter[0].0, hunter[0].1.herds.len()), (1, 6, 1));
+        assert_eq!(hunter[0].1.tracks[0].steps[0].0, before);
+
+        // Gone out of sight, it is taken back from both. Those who left are told nothing.
+        keeper.wilds.lock().await.herds[0].cell = GridCell { q: 40, r: 5 };
+        keeper.leave(6).await;
+        keeper.show().await;
+        let last = told();
+        assert_eq!((last.len(), last[0].0, last[0].1.herds.len()), (1, 5, 0));
     })
     .await;
 }

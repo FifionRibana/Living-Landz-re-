@@ -240,3 +240,60 @@ fn a_herd_keeps_its_last_twelve_cells() {
     }
     assert_eq!((herd.trace.len(), herd.trace[0].q, herd.trace[11].q, herd.cell.q), (12, 8, 19, 20));
 }
+
+#[test]
+fn a_herd_spreads_as_in_the_reference() {
+    for row in file()["places"].as_array().unwrap() {
+        let look = LOOKS.iter().find(|look| row["species"] == *look.slug).unwrap();
+        let mut draws = row["draws"].as_array().unwrap().iter().map(|draw| draw.as_f64().unwrap() as f32);
+        let count = row["count"].as_u64().unwrap() as u16;
+        let found = look.place(count, row["heading"].as_f64().unwrap() as f32, || draws.next().unwrap());
+        let wanted: Vec<Vec2> = serde_json::from_value(row["out"].clone()).unwrap();
+        assert_eq!(found.len(), wanted.len());
+        for (found, wanted) in found.iter().zip(wanted) {
+            assert!(found.distance(wanted) < 5e-3, "{} {count}: {found} {wanted}", look.slug);
+        }
+    }
+}
+
+#[test]
+fn a_keen_eye_sees_farther_as_in_the_reference() {
+    for row in file()["sights"].as_array().unwrap() {
+        let number = |key: &str| row[key].as_i64().unwrap() as i32;
+        let eye = Eye { cell: GridCell { q: 2, r: -1 }, perception: number("perception"), reads_tracks: false };
+        let cell = GridCell { q: 2, r: -1 + number("distance") };
+        let found = eye.sees(cell, number("count") as u16, number("sight") == 4);
+        assert_eq!(found, row["out"].as_bool().unwrap(), "{row}");
+    }
+}
+
+#[test]
+fn a_track_tells_where_it_went_and_not_where_it_is() {
+    let at = |q| GridCell { q, r: 0 };
+    let mut herd = Herd {
+        id: 1,
+        species: 1,
+        count: 7,
+        cell: at(0),
+        den: at(0),
+        hunger: 0.5,
+        mood: Mood::Rest,
+        trace: vec![],
+        avoids: vec![],
+        arrives_at: 0.0,
+        hunts_at: 0.0,
+    };
+    let eye = |q, reads_tracks| [Eye { cell: at(q), perception: 11, reads_tracks }];
+    assert_eq!(herd.track(&eye(0, true), 600.0), None);
+    for q in [1, 2, 2, 3, 4, 4] {
+        herd.go(at(q), Mood::Roam);
+        herd.arrives_at += 600.0;
+    }
+    // It rests on 4, which the track does not tell.
+    let steps = vec![(at(0), 0.0), (at(1), 600.0), (at(2), 1800.0), (at(3), 2400.0)];
+    assert_eq!(herd.track(&eye(0, true), 600.0), Some(Track { species: 1, about: 8, steps }));
+    assert_eq!(herd.track(&eye(12, true), 600.0).unwrap().steps, [(at(2), 1800.0), (at(3), 2400.0)]);
+    assert_eq!(herd.track(&eye(0, false), 600.0), None);
+    let view = herd.view(600.0);
+    assert_eq!((view.from, view.cell, view.arrives_at), (at(4), at(4), 0.0));
+}
