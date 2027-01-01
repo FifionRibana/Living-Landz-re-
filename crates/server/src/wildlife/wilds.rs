@@ -14,6 +14,10 @@ use shared::wildlife::{
 /// the best eyes see one.
 const FAR: i32 = 12;
 
+/// No herd goes farther from its den, or the hungry ones would wander off for ever: a land as large
+/// as a zone.
+const RANGE: i32 = 13;
+
 #[derive(Default)]
 pub struct Wilds {
     /// The zones awake, and how many of each species live there, in the order of the species:
@@ -156,6 +160,11 @@ impl Wilds {
                 drawn += 1;
                 f64::from(chance(&[herd.id as i64, moment.now as i64, drawn]))
             };
+            let from_den = hex_distance(herd.cell, herd.den);
+            let ground = |cell| {
+                let far = hex_distance(cell, herd.den);
+                if far > RANGE && far > from_den { Ground::Village } else { self.ground(cell) }
+            };
             let others: Vec<(&Species, GridCell)> = self
                 .herds
                 .iter()
@@ -163,7 +172,7 @@ impl Wilds {
                 .filter(|(j, other)| *j != i && hex_distance(other.cell, herd.cell) <= FAR)
                 .filter_map(|(_, other)| Some((&species[kind(other.species)?], other.cell)))
                 .collect();
-            let (cell, mood) = decide(one, herd, |cell| self.ground(cell), &self.folk, &others, moment, &mut draw);
+            let (cell, mood) = decide(one, herd, |cell| ground(cell), &self.folk, &others, moment, &mut draw);
 
             // A hunt, once it has caught up with its prey. It only feeds the hunters: what they eat
             // is in the days of the zone, or the prey would be counted twice.
