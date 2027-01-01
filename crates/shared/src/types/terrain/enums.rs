@@ -1,7 +1,8 @@
 use bincode::{Decode, Encode};
+use serde::{Deserialize, Serialize};
 
 // ============ ENUMS RUST ============
-#[derive(Debug, Clone, Copy, Hash, PartialEq, Eq, Encode, Decode)]
+#[derive(Debug, Clone, Copy, Hash, PartialEq, Eq, Encode, Decode, Serialize, Deserialize)]
 pub enum BiomeTypeEnum {
     Undefined = 0,
     Ocean = 1,
