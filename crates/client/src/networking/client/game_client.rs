@@ -22,7 +22,7 @@ pub(crate) fn world_name() -> String {
 }
 use crate::state::resources::{
     ActionTracker, ConnectionStatus, CurrentOrganization, GameDataCache, InventoryCache,
-    NotificationState, PlayerInfo, TrackedAction, UnitsCache, UnitsDataCache, WorldCache,
+    NotificationState, PlayerInfo, TrackedAction, UnitsCache, UnitsDataCache, Wildlife, WorldCache,
 };
 use crate::states::AppState;
 use shared::protocol::components::{LordPosition, MovingUnitId, MovingUnitPosition, OwnedByPlayer};
@@ -33,7 +33,7 @@ use shared::protocol::messages::{
     DebugCreateOrganizationMsg, DebugDeleteOrganizationMsg, DebugErrorMsg,
     DebugOrganizationCreatedMsg, DebugOrganizationDeletedMsg, DebugSpawnUnitMsg,
     DebugUnitSpawnedMsg, DestroyBuildingMsg, ExplorationPatchMsg, FoundHamletMsg, GameDataMsg,
-    HamletFoundedMsg, InventoryDataMsg, DebugTimeMsg, EquipItemMsg, SetUpkeepMsg, WornBuildingsMsg, StopWorkMsg, LiquidateOrganizationMsg,
+    HamletFoundedMsg, InventoryDataMsg, DebugTimeMsg, EquipItemMsg, SetUpkeepMsg, WornBuildingsMsg, WildlifeMsg, StopWorkMsg, LiquidateOrganizationMsg,
     LoginSuccessMsg, LordCreateErrorMsg, LordCreatedMsg, LordDataMsg, MoveUnitToSlotMsg,
     OrganizationAtCellMsg, OrganizationLiquidatedMsg, PlayerOrganizationDataMsg,
     PopulationChangedMsg, RequestInventoryMsg, RequestOrganizationAtCellMsg,
@@ -210,6 +210,7 @@ impl Plugin for GameClientPlugin {
                     receive_lord_data,
                     receive_organization_data,
                     receive_game_data,
+                    receive_wildlife,
                 ),
             )
             .add_systems(
@@ -1485,6 +1486,15 @@ fn receive_worn_buildings(
     for mut receiver in &mut receivers {
         for WornBuildingsMsg(buildings) in receiver.receive() {
             cache.worn_buildings = Some(buildings);
+        }
+    }
+}
+
+/// Whatever the screen: the first one may come before the map.
+fn receive_wildlife(mut receivers: Query<&mut MessageReceiver<WildlifeMsg>>, mut wildlife: ResMut<Wildlife>) {
+    for mut receiver in &mut receivers {
+        if let Some(seen) = receiver.receive().last() {
+            wildlife.0 = seen;
         }
     }
 }

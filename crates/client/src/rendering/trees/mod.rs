@@ -9,6 +9,8 @@ mod material;
 #[cfg(feature = "showcase")]
 pub mod showcase;
 
+pub use atlas::with_mipmaps;
+
 use std::collections::HashMap;
 use std::f32::consts::TAU;
 

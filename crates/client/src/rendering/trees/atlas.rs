@@ -167,20 +167,21 @@ pub fn join(
     }
 }
 
-fn with_mipmaps(layers: &[Image]) -> Image {
-    let size = layers[0].width();
+/// Joins pictures of the same size in one texture, whose smaller levels have clean edges.
+pub fn with_mipmaps(layers: &[Image]) -> Image {
+    let (width, height) = (layers[0].width(), layers[0].height());
     let colors = Colors::new();
     let data = ComputeTaskPool::get_or_init(Default::default).scope(|scope| {
         for layer in layers {
-            assert_eq!((layer.width(), layer.height()), (size, size), "wrong size in the tree atlas");
+            assert_eq!((layer.width(), layer.height()), (width, height), "wrong size in the atlas");
             assert_eq!(layer.texture_descriptor.format, TextureFormat::Rgba8UnormSrgb);
-            let pixels = layer.data.as_ref().expect("tree atlas file without pixels");
+            let pixels = layer.data.as_ref().expect("atlas file without pixels");
             let colors = &colors;
-            scope.spawn(async move { colors.levels(pixels, size as usize) });
+            scope.spawn(async move { colors.levels(pixels, width as usize, height as usize) });
         }
     });
     let mut atlas = Image::new_uninit(
-        Extent3d { width: size, height: size, depth_or_array_layers: layers.len() as u32 },
+        Extent3d { width, height, depth_or_array_layers: layers.len() as u32 },
         TextureDimension::D2,
         TextureFormat::Rgba8UnormSrgb,
         RenderAssetUsages::RENDER_WORLD,
@@ -222,7 +223,7 @@ impl Colors {
 
     /// All the levels of a layer, one after the other. The colours are multiplied by the
     /// alpha, for the empty pixels not to darken the edges; the shader divides them.
-    fn levels(&self, pixels: &[u8], mut size: usize) -> Vec<u8> {
+    fn levels(&self, pixels: &[u8], mut width: usize, mut height: usize) -> Vec<u8> {
         let mut data = Vec::with_capacity(pixels.len() * 4 / 3);
         for p in pixels.chunks_exact(4) {
             let alpha = p[3] as f32 / 255.0;
@@ -232,9 +233,9 @@ impl Colors {
         let mut start = 0;
         for _ in 1..LEVELS {
             let end = data.len();
-            for y in (0..size).step_by(2) {
-                for x in (0..size).step_by(2) {
-                    let at = |x: usize, y: usize| start + (y * size + x) * 4;
+            for y in (0..height).step_by(2) {
+                for x in (0..width).step_by(2) {
+                    let at = |x: usize, y: usize| start + (y * width + x) * 4;
                     let four = [at(x, y), at(x + 1, y), at(x, y + 1), at(x + 1, y + 1)];
                     for i in 0..3 {
                         let light: f32 = four.iter().map(|p| self.light[data[p + i] as usize]).sum();
@@ -245,7 +246,7 @@ impl Colors {
                 }
             }
             start = end;
-            size /= 2;
+            (width, height) = (width / 2, height / 2);
         }
         data
     }
@@ -278,7 +279,7 @@ mod tests {
                 pixels[(y * 8 + x) * 4..][..4].copy_from_slice(&[255, 0, 0, 255]);
             }
         }
-        let data = Colors::new().levels(&pixels, 8);
+        let data = Colors::new().levels(&pixels, 8, 8);
         assert_eq!(data.len(), (64 + 16 + 4 + 1) * 4);
         let [red, _, _, alpha] = data[64 * 4..][..4] else { unreachable!() };
         assert_eq!(alpha, 64);
