@@ -29,6 +29,40 @@ pub struct Settings {
     pub recolonise_per_day: f64,
     /// Large animals that a wolf needs in its zone.
     pub prey_per_wolf: f64,
+    /// Only for those that hunt; the hunger of the others never changes.
+    pub hunger_per_day: HashMap<String, f64>,
+    /// The hunger from which it hunts, then goes near people, then does so under the moon of the
+    /// wolves.
+    pub hunt_from: f64,
+    pub bold_from: f64,
+    pub wolf_moon_bold_from: f64,
+    /// How much better a hunt does in winter and in summer.
+    pub wild_hunt_season: HuntSeason,
+    /// The chance of an attack, by hunter, then by prey or by guard.
+    pub attack: HashMap<String, HashMap<String, f64>>,
+    pub people: PeopleSettings,
+    pub winter: WinterSettings,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct HuntSeason {
+    pub winter: f64,
+    pub summer: f64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PeopleSettings {
+    /// From this many together, people are left alone.
+    pub safe_group: u32,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct WinterSettings {
+    /// From 1 to 12: the months of winter.
+    pub den_months: Vec<u32>,
+    pub den_species: Vec<String>,
+    /// How much worse the hunger is.
+    pub hungry_factor: f64,
 }
 
 // Not in the file: the reference writes them in its formulas.
@@ -40,5 +74,12 @@ pub(super) const PREY: [&str; 4] = ["redDeer", "reindeer", "antelope", "boar"];
 pub(super) const KILLS_PER_WOLF: f64 = 0.035;
 /// What remains after a day where the land feeds none.
 pub(super) const LEFT_WITHOUT_FOOD: f64 = 0.97;
+/// What those that do not hunt always feel.
+pub(super) const ORDINARY_HUNGER: f64 = 0.3;
+pub(super) const SUMMER: std::ops::RangeInclusive<u32> = 5..=9;
+/// How many cells a herd remembers.
+pub const TRACE: usize = 12;
+/// Hours from a hunt to the next one.
+pub const HUNT_PAUSE_H: f64 = 4.0;
 /// The part of the newcomers that settle.
 pub(super) const SETTLE: f64 = 0.5;

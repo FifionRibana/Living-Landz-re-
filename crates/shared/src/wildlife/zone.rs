@@ -25,6 +25,13 @@ impl Zone {
         })
     }
 
+    /// The place of a cell of the zone among its [`cells`](Self::cells).
+    pub fn index(self, cell: GridCell) -> usize {
+        let side = WILDLIFE.zone_cells;
+        let row = cell.r + cell.q.div_euclid(2);
+        (row.rem_euclid(side) * side + cell.q.rem_euclid(side)) as usize
+    }
+
     /// The eight zones around.
     pub fn neighbors(self) -> impl Iterator<Item = Zone> {
         (0..9)

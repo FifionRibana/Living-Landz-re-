@@ -36,5 +36,65 @@ for _ in range(40):
         count = B.un_jour(count, room, {}, around)
     zones.append(zone | {"out": count})
 
+# Decisions of a herd. The reference counts in columns and half rows; the neighbours come in the
+# order of GridCell::neighbors. Where it contradicts regles.md, the game follows the latter, so
+# these cases are left out: wolves bold by day, bears and elephants in front of people, winters
+# told by the cold rather than by the month.
+AXIAL = ((1, 0), (0, 1), (-1, 1), (-1, 0), (0, -1), (1, -1))
+B.VOIS = [(q, 2 * r + q) for q, r in AXIAL]
+half = lambda cell: (cell[0], 2 * cell[1] + cell[0])
+axial = lambda cell: [cell[0], (cell[1] - cell[0]) // 2]
+GROUNDS = ["forest", "meadow", "field_green", "field_ripe", "orchard", "pasture", "coop", "hives",
+           "village", "water", "bare"]
+WEIGHTS = [6, 5, 2, 2, 1, 2, 1, 1, 1, 1, 1]
+near = lambda reach: [random.randint(-reach, reach), random.randint(-reach, reach)]
+
+
+def drawing(draws):
+    def draw():
+        draws.append(some(0, 1))
+        return draws[-1]
+    return draw
+
+
+decisions = []
+while len(decisions) < 600:
+    slug = random.choice(list(B.ESP))
+    species = B.ESP[slug]
+    hour, month, moon = random.randrange(24), random.randint(1, 12), random.random() < .2
+    winter = month in B.R["winter"]["den_months"]
+    hunger, cell = some(0, 1), near(3)
+    around = [cell, *([cell[0] + q, cell[1] + r] for q, r in AXIAL)]
+    ground = random.choices(GROUNDS, WEIGHTS, k=7)
+    people = [[near(7), random.randint(1, 4), random.random() < .2] for _ in range(random.choice([0, 0, 0, 1, 2]))]
+    others = [[random.choice(["wolf", "redDeer", "hare", "boar", "antelope"]), near(8)]
+              for _ in range(random.randint(0, 3))]
+    bold = B.hardi(slug, hunger * (1.35 if winter else 1), moon)
+    if slug == "wolf" and bold and 6 <= hour < 20 or species["temper"] == "bold" and people:
+        continue
+    den, trace = near(4), [random.choice(around) for _ in range(random.randint(0, 12))]
+    avoids = [c for c in around if random.random() < .2]
+    herd = {"e": slug, "case": half(cell), "gite": half(den), "faim": hunger, "but": None,
+            "trace": [half(c) for c in trace], "evite": {half(c): 1 for c in avoids}}
+    soil = {half(c): g for c, g in zip(around, ground)}
+    draws = []
+    to, mood = B.decider(herd, soil.get, hour, month, drawing(draws), [(half(c), n, t) for c, n, t in people],
+                         [{"e": e, "case": half(c)} for e, c in others], moon, -1 if winter else 10)
+    decisions.append({"species": slug, "cell": cell, "den": den, "hunger": hunger, "trace": trace, "avoids": avoids,
+                      "ground": ground, "people": people, "others": others, "hour": hour, "month": month,
+                      "moon": moon, "draws": draws, "to": axial(to), "mood": mood})
+
+gatherings = []
+for slug, species in B.ESP.items():
+    for count in (1, species["group"][0], random.randint(1, 90)):
+        forest, open_ = ([near(12) for _ in range(random.choice([0, 5, 30]))] for _ in range(2))
+        if not forest and not open_:
+            continue
+        draws = []
+        herds = B.troupeaux({slug: count}, {"forest": forest, "open": open_}, drawing(draws))
+        gatherings.append({"species": slug, "count": count, "forest": forest, "open": open_, "draws": draws,
+                           "herds": [[h["n"], h["case"], h["faim"]] for h in herds]})
+
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "wildlife.json"), "w") as out:
-    json.dump({"capacities": capacities, "zones": zones}, out, separators=(",", ":"))
+    json.dump({"capacities": capacities, "zones": zones, "decisions": decisions,
+               "gatherings": gatherings}, out, separators=(",", ":"))
