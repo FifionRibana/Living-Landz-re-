@@ -7129,6 +7129,7 @@ dependencies = [
  "base64",
  "bevy",
  "bincode",
+ "chrono",
  "dotenv",
  "futures",
  "hexx",

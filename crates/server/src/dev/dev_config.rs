@@ -12,6 +12,8 @@ pub struct DevConfig {
     speed_factor: AtomicU64,
     /// Skip resource validation (allow crafting/building without ingredients)
     pub bypass_resources: bool,
+    /// Hours to add to the clock of the computer.
+    hour_shift: u32,
 }
 
 impl DevConfig {
@@ -21,6 +23,7 @@ impl DevConfig {
     /// DEV_BYPASS_RESOURCES=true (default: same as DEV_MODE)
     /// DEV_DAY_OF_YEAR=170 starts the server on that day (0 to 365), whatever the clock says: the
     /// fields, the cold and what keeps follow it
+    /// DEV_HOUR=22 starts the server at that hour (0 to 23): the wild animals follow it
     pub fn from_env() -> Self {
         let dev_mode = std::env::var("DEV_MODE")
             .map(|v| v == "true" || v == "1")
@@ -48,11 +51,20 @@ impl DevConfig {
             shared::goods::shift_season(day - shared::goods::day_of_year());
         }
 
+        let hour = std::env::var("DEV_HOUR").ok().and_then(|v| v.parse::<u32>().ok());
+        let hour_shift = hour.filter(|hour| dev_mode && *hour < 24).map_or(0, |hour| hour + 24 - clock_hour());
+
         Self {
             dev_mode,
             speed_factor: AtomicU64::new(speed_factor),
             bypass_resources,
+            hour_shift,
         }
+    }
+
+    /// From 0 to 23, by the clock of the computer.
+    pub fn hour(&self) -> u32 {
+        (clock_hour() + self.hour_shift) % 24
     }
 
     pub fn speed_factor(&self) -> u64 {
@@ -78,4 +90,8 @@ impl DevConfig {
     pub fn skip_resource_check(&self) -> bool {
         self.bypass_resources
     }
+}
+
+fn clock_hour() -> u32 {
+    chrono::Timelike::hour(&chrono::Local::now())
 }

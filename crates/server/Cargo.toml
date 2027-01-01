@@ -24,6 +24,7 @@ bevy = { workspace = true, default-features = false, features = [
 hexx = { workspace = true }
 anyhow = { workspace = true }
 argon2 = "0.5"
+chrono = { workspace = true }
 dotenv = { workspace = true }
 i_triangle = { workspace = true }
 image = { workspace = true }
