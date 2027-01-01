@@ -3,21 +3,26 @@
 mod common;
 
 use std::path::Path;
+use std::sync::Arc;
 
 use bevy::math::Vec2;
 use common::on_new_database;
-use server::wildlife::open_zone;
+use server::dev::DevConfig;
+use server::wildlife::{Keeper, open_zone};
 use server::world::resources::{WorldGlobalState, YmirMap};
 use server::world::systems::{build_ymir_globals, setup_grid_config};
 use shared::GameState;
-use shared::wildlife::Zone;
+use shared::grid::GridCell;
+use shared::wildlife::{Avoided, Ground, Herd, Zone};
 
 /// Written as game-seed does.
 const SPECIES: &str = r#"
     INSERT INTO wildlife.species (id, slug, params) VALUES
     (1, 'wolf', '{"diet": "meat", "temp_min_c": -20, "temp_max_c": 16,
+        "group": [3, 8], "senses": 5, "temper": "pack", "active": "night", "minutes_per_cell": 6,
         "biomes": {"Taiga": 3, "TemperateRainForest": 2, "Tundra": 2, "Grassland": 1, "TropicalDeciduousForest": 1}}'),
-    (4, 'redDeer', '{"diet": "leaves", "temp_min_c": -8, "temp_max_c": 18, "group": [4, 14],
+    (4, 'redDeer', '{"diet": "leaves", "temp_min_c": -8, "temp_max_c": 18,
+        "group": [4, 14], "senses": 6, "temper": "shy", "active": "dusk", "minutes_per_cell": 8,
         "biomes": {"TemperateRainForest": 3, "TropicalDeciduousForest": 3, "Grassland": 1.5, "Taiga": 1}}');"#;
 
 fn world() -> WorldGlobalState {
@@ -78,6 +83,131 @@ async fn a_zone_counts_its_days_when_it_opens() {
         // Off the map, nobody.
         let nobody = open_zone(&mut db, &world, &game.species, Zone { x: -3, y: 0 }, 1.0).await.unwrap();
         assert_eq!(nobody, [0.0, 0.0]);
+    })
+    .await;
+}
+
+const WHEAT: &str = r#"
+    INSERT INTO resources.item_types (id, name) VALUES (1, 'Resource') ON CONFLICT DO NOTHING;
+    INSERT INTO resources.items (id, slug, name, item_type_id, description) VALUES (4, 'wheat', 'Wheat', 1, '');
+    INSERT INTO farming.crops (id, slug, kind, item_id, params) VALUES
+    (1, 'wheat', 'cereal', 4, '{"temp_min": 3, "temp_best": 14, "frost_kills_below": -99, "water": "any",
+        "yield": 180, "soil_cost": 8, "ripe": "c0a66b", "flower": null, "row_m": 0.9, "pattern": "plein",
+        "height_m": 1.1, "work_h": 10}');
+    INSERT INTO farming.fields (cell_q, cell_r, chunk_x, chunk_y, crop_id, row_angle, state, growth, fertility)
+    VALUES (15, 5, 0, 0, 1, 0, 'sown', 1, 50);"#;
+
+/// Only the cell matters here.
+const SOMEONE: &str = "
+    INSERT INTO units.professions (id, slug, name) VALUES (0, 'unknown', 'Unknown') ON CONFLICT DO NOTHING;
+    INSERT INTO units.units (id, first_name, last_name, current_cell_q, current_cell_r, current_chunk_x, current_chunk_y, born_at)
+    VALUES (1, 'Ana', 'Ormes', 14, 5, 0, 0, now());";
+
+async fn keeper(pool: &sqlx::PgPool) -> Keeper {
+    let mut game = GameState::new(pool.clone());
+    game.initialize_caches().await.unwrap();
+    Keeper::new(pool.clone(), Arc::new(world()), Arc::new(game), Arc::new(DevConfig::from_env())).await.unwrap()
+}
+
+/// What is written of the herds, in a known order.
+fn written(herds: &[Herd]) -> Vec<String> {
+    let mut all: Vec<String> = herds
+        .iter()
+        .map(|h| format!("{} {} {:?} {:?} {:.6} {:?} {:?}", h.species, h.count, h.cell, h.den, h.hunger, h.trace, h.avoids))
+        .collect();
+    all.sort();
+    all
+}
+
+#[tokio::test]
+async fn herds_wake_near_people_and_come_back_after_a_restart() {
+    on_new_database("herds", "", |pool| async move {
+        sqlx::raw_sql(SPECIES).execute(&pool).await.unwrap();
+        let first = keeper(&pool).await;
+        // Nobody: everything sleeps.
+        assert!(!first.look().await.unwrap());
+        assert!(first.wilds.lock().await.herds.is_empty());
+
+        sqlx::raw_sql(SOMEONE).execute(&pool).await.unwrap();
+        assert!(first.look().await.unwrap());
+        assert!(!first.look().await.unwrap(), "nothing new");
+        let before = {
+            let mut wilds = first.wilds.lock().await;
+            let home = Zone::of(GridCell { q: 14, r: 5 });
+            assert!(wilds.zones.contains_key(&home));
+            let deer: u32 =
+                wilds.herds.iter().filter(|h| h.species == 4 && h.home() == home).map(|h| u32::from(h.count)).sum();
+            let total = wilds.zones[&home][1];
+            assert!(f64::from(deer) <= total + 1.0 && f64::from(deer) > total - 4.0, "{deer} {total}");
+            wilds.herds[0].trace = vec![GridCell { q: 3, r: -1 }, GridCell { q: 3, r: 0 }];
+            wilds.herds[0].avoids = vec![Avoided { q: 5, r: 6, until: 2e9 }];
+            wilds.herds[0].hunger = 0.625;
+            written(&wilds.herds)
+        };
+        first.write().await.unwrap();
+        let counted: f64 = sqlx::query_scalar("SELECT sum(count) FROM wildlife.populations").fetch_one(&pool).await.unwrap();
+
+        // The same herds after a restart, and not one more animal.
+        let second = keeper(&pool).await;
+        assert!(second.look().await.unwrap());
+        assert_eq!(written(&second.wilds.lock().await.herds), before);
+        let again: f64 = sqlx::query_scalar("SELECT sum(count) FROM wildlife.populations").fetch_one(&pool).await.unwrap();
+        assert!((again - counted).abs() < 1e-9);
+
+        // A day more where the herds walk.
+        second.grow(1).await.unwrap();
+
+        // Ripe wheat is seen among the trees.
+        sqlx::raw_sql(WHEAT).execute(&pool).await.unwrap();
+        let third = keeper(&pool).await;
+        third.look().await.unwrap();
+        let third = &third;
+        let ground = |q| async move { third.wilds.lock().await.ground(GridCell { q, r: 5 }) };
+        assert_eq!((ground(15).await, ground(16).await), (Ground::RipeField, Ground::Forest));
+
+        // They leave: the herds go back to the numbers.
+        sqlx::raw_sql("DELETE FROM units.units").execute(&pool).await.unwrap();
+        assert!(second.look().await.unwrap());
+        assert!(second.wilds.lock().await.herds.is_empty());
+        let herds: i64 = sqlx::query_scalar("SELECT count(*) FROM wildlife.herds").fetch_one(&pool).await.unwrap();
+        assert_eq!(herds, 0);
+    })
+    .await;
+}
+
+/// `cargo test --release -p server --test wildlife measure -- --ignored --nocapture`
+#[tokio::test]
+#[ignore]
+async fn measure_what_the_database_costs() {
+    on_new_database("herds_cost", "", |pool| async move {
+        sqlx::raw_sql(SPECIES).execute(&pool).await.unwrap();
+        let mut keeper = keeper(&pool).await;
+        // The extract, stretched over some two hundred zones, each with a domain.
+        let mut world = world();
+        world.map_size = Vec2::splat(20_000.0);
+        keeper.world = Arc::new(world);
+        sqlx::raw_sql(
+            "ALTER TABLE organizations.territory_cells DROP CONSTRAINT IF EXISTS territory_cells_organization_id_fkey;
+             INSERT INTO organizations.territory_cells (organization_id, cell_q, cell_r)
+             SELECT x * 14 + y, x * 24 + 12 + i % 7, y * 24 + 12 + i / 7 - ((x * 24 + 12 + i % 7) >> 1)
+             FROM generate_series(0, 13) x, generate_series(0, 13) y, generate_series(0, 48) i;",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let time = std::time::Instant::now;
+        let started = time();
+        keeper.look().await.unwrap();
+        println!("{} zones woken in {:?}", keeper.wilds.lock().await.zones.len(), started.elapsed());
+        let started = time();
+        keeper.look().await.unwrap();
+        println!("a look: {:?}", started.elapsed());
+        let started = time();
+        keeper.write().await.unwrap();
+        println!("{} herds written in {:?}", keeper.wilds.lock().await.herds.len(), started.elapsed());
+        let started = time();
+        keeper.grow(1).await.unwrap();
+        println!("a day: {:?}", started.elapsed());
     })
     .await;
 }

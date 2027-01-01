@@ -1,0 +1,198 @@
+//! Wakes the zones where people are, lets the herds walk, and writes them down.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use shared::GameState;
+use shared::farming::{Climate, FieldState, Plant, Stage, month, stage};
+use shared::goods::day_of_year;
+use shared::wildlife::{Ground, Moment, Zone};
+use shared::{BuildingTypeEnum, grid::GridCell};
+use sqlx::PgPool;
+use tokio::sync::Mutex;
+
+use super::{Wilds, grow_zone, open_zone, soil, zones_near};
+use crate::database::tables::{all_crops, all_folk, all_land, all_places, load_herds, save_wildlife};
+use crate::dev::DevConfig;
+use crate::world::resources::WorldGlobalState;
+
+/// Seconds between two looks at the people, and between two writings.
+const LOOK: f64 = 60.0;
+const WRITE: f64 = 600.0;
+
+pub struct Keeper {
+    pub pool: PgPool,
+    pub world: Arc<WorldGlobalState>,
+    pub game: Arc<GameState>,
+    pub dev: Arc<DevConfig>,
+    pub wilds: Mutex<Wilds>,
+}
+
+impl Keeper {
+    /// The herds as the last stop left them.
+    pub async fn new(
+        pool: PgPool,
+        world: Arc<WorldGlobalState>,
+        game: Arc<GameState>,
+        dev: Arc<DevConfig>,
+    ) -> Result<Self, sqlx::Error> {
+        let mut wilds = Wilds::default();
+        wilds.load(load_herds(&pool, now()).await?);
+        Ok(Self { pool, world, game, dev, wilds: Mutex::new(wilds) })
+    }
+
+    pub fn moment(&self) -> Moment {
+        Moment { hour: self.dev.hour(), month: month(day_of_year()), wolf_moon: false, now: now() }
+    }
+
+    fn speed(&self) -> f64 {
+        self.dev.speed_factor() as f64
+    }
+
+    /// Looks where people are and what they built, wakes the zones around and lets the others
+    /// sleep. Gives whether any did.
+    pub async fn look(&self) -> Result<bool, sqlx::Error> {
+        let folk = all_folk(&self.pool).await?;
+        let land = all_land(&self.pool).await?;
+        let works = self.works().await?;
+        let awake = zones_near(folk.iter().map(|folk| folk.cell).chain(land));
+
+        let mut guard = self.wilds.lock().await;
+        let wilds = &mut *guard;
+        (wilds.folk, wilds.works) = (folk, works);
+        let species = &self.game.species;
+        let new: Vec<Zone> = awake.iter().copied().filter(|zone| !wilds.zones.contains_key(zone)).collect();
+        if new.is_empty() && wilds.zones.len() == awake.len() {
+            return Ok(false);
+        }
+        wilds.learn(&awake, |zone| soil(&self.world, zone));
+        let mut db = self.pool.acquire().await?;
+        let mut opened = Vec::new();
+        for zone in new {
+            opened.push((zone, open_zone(&mut db, &self.world, species, zone, self.speed()).await?));
+        }
+        drop(db);
+        let woken: Vec<Zone> = opened.iter().map(|(zone, _)| *zone).collect();
+        wilds.zones.extend(opened);
+        let asleep = wilds.sleep(species, &awake);
+        for zone in &woken {
+            wilds.settle(species, *zone, &self.moment(), self.speed(), true);
+        }
+        save_wildlife(&self.pool, species, wilds.zones.iter().chain(asleep.iter().map(|(zone, n)| (zone, n))), &wilds.herds)
+            .await?;
+        tracing::info!(
+            "🦌 {} zone(s) awake (+{}, -{}), {} herds, {} animals",
+            wilds.zones.len(),
+            woken.len(),
+            asleep.len(),
+            wilds.herds.len(),
+            wilds.herds.iter().map(|herd| u32::from(herd.count)).sum::<u32>()
+        );
+        Ok(true)
+    }
+
+    /// What the herds find on the cells that people use.
+    async fn works(&self) -> Result<HashMap<GridCell, Ground>, sqlx::Error> {
+        let mut works: HashMap<GridCell, Ground> = HashMap::new();
+        for (cell, kind) in all_places(&self.pool).await? {
+            let ground = match BuildingTypeEnum::from_id(kind) {
+                Some(BuildingTypeEnum::Bergerie) => Ground::Pasture,
+                Some(BuildingTypeEnum::Poulailler) => Ground::Coop,
+                Some(BuildingTypeEnum::Rucher) => Ground::Hives,
+                _ => Ground::Village,
+            };
+            works.insert(cell, ground);
+        }
+        let now = now();
+        for mut field in all_crops(&self.pool).await? {
+            let Some(plant) = field.crop.and_then(|id| self.game.farming.plant(id)) else { continue };
+            let climate = Climate::now(self.world.chunk_mean(&field.chunk), self.speed());
+            field.pass(Some(plant), &climate, ((now - field.computed_at) / 86_400.0).max(0.0));
+            let ground = match (plant, field.state, stage(field.growth)) {
+                (Plant::Orchard(_), FieldState::Sown, _) => Ground::Orchard,
+                (_, FieldState::Sown, Stage::Ripe) => Ground::RipeField,
+                (_, FieldState::Sown, Stage::Sprout | Stage::Green | Stage::Flower) => Ground::GreenField,
+                _ => Ground::Bare,
+            };
+            works.insert(field.cell, ground);
+        }
+        Ok(works)
+    }
+
+    /// Some days go by in the zones awake.
+    pub async fn grow(&self, days: u32) -> Result<(), sqlx::Error> {
+        let mut wilds = self.wilds.lock().await;
+        let mut db = self.pool.acquire().await?;
+        let zones: Vec<Zone> = wilds.zones.keys().copied().collect();
+        for zone in zones {
+            let count = wilds.zones[&zone].clone();
+            let count = grow_zone(&mut db, &self.world, &self.game.species, zone, count, days).await?;
+            wilds.zones.insert(zone, count);
+            wilds.settle(&self.game.species, zone, &self.moment(), self.speed(), false);
+        }
+        Ok(())
+    }
+
+    /// The herds that have arrived go on. Gives how many.
+    pub async fn step(&self) -> usize {
+        self.wilds.lock().await.step(&self.game.species, &self.moment(), self.speed())
+    }
+
+    pub async fn write(&self) -> Result<(), sqlx::Error> {
+        let wilds = self.wilds.lock().await;
+        save_wildlife(&self.pool, &self.game.species, wilds.zones.iter(), &wilds.herds).await
+    }
+
+    /// Never ends. A failure of the database is told, and tried again a minute later.
+    async fn run(&self) {
+        let today = || (now() / 86_400.0) as u64;
+        let (mut looked, mut written, mut day) = (0.0, now(), today());
+        let mut second = tokio::time::interval(Duration::from_secs(1));
+        second.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            second.tick().await;
+            self.step().await;
+            if now() - looked < LOOK {
+                continue;
+            }
+            looked = now();
+            let result = async {
+                if today() != day {
+                    self.grow(((today() - day) as f64 * self.speed()) as u32).await?;
+                    day = today();
+                }
+                if self.look().await? {
+                    written = now();
+                } else if now() - written >= WRITE {
+                    self.write().await?;
+                    written = now();
+                }
+                Ok::<_, sqlx::Error>(())
+            };
+            if let Err(e) = result.await {
+                tracing::error!("Wild animals: {e}");
+            }
+        }
+    }
+}
+
+/// Lets the herds live, and writes them when the server is stopped with Ctrl+C.
+pub fn start_wildlife(keeper: Arc<Keeper>) {
+    let running = keeper.clone();
+    tokio::spawn(async move { running.run().await });
+    tokio::spawn(async move {
+        if tokio::signal::ctrl_c().await.is_err() {
+            return;
+        }
+        match keeper.write().await {
+            Ok(()) => tracing::info!("✓ Wild animals written, stopping"),
+            Err(e) => tracing::error!("Wild animals not written: {e}"),
+        }
+        std::process::exit(0);
+    });
+}
+
+fn now() -> f64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64()
+}

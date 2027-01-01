@@ -25,6 +25,7 @@ mod road;
 mod units;
 mod upkeep;
 mod utils;
+mod wildlife;
 mod work;
 mod world;
 
@@ -274,6 +275,18 @@ fn main() {
             action_processor.clone(),
         ));
         population::start_population_tick(population_system);
+
+        match wildlife::Keeper::new(
+            db_tables_arc.pool.clone(),
+            world_global_state_arc.clone(),
+            game_state_arc.clone(),
+            dev_config_arc.clone(),
+        )
+        .await
+        {
+            Ok(keeper) => wildlife::start_wildlife(Arc::new(keeper)),
+            Err(e) => tracing::error!("No wild animals: {e}"),
+        }
 
         // ── Return everything Bevy needs ──
         (

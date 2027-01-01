@@ -30,7 +30,7 @@ pub fn plant(cells: &mut [CellData], global: &WorldGlobalState, game: &GameState
         let draw = |k| chance(&[SEED, cell.cell.q as i64, cell.cell.r as i64, k]);
         cell.forest = (species[0] != 0).then(|| Forest {
             species,
-            density: (density(cell.biome) * (0.7 + 0.45 * draw(31))).min(1.0),
+            density: (tree_density(cell.biome) * (0.7 + 0.45 * draw(31))).min(1.0),
             age: (AGE * (0.55 + 0.9 * draw(32))).round() as i16,
         });
     });
@@ -100,7 +100,7 @@ fn usual_temperature(biome: BiomeTypeEnum) -> f32 {
 }
 
 /// Share of the places of a cell that have a tree.
-fn density(biome: BiomeTypeEnum) -> f32 {
+pub fn tree_density(biome: BiomeTypeEnum) -> f32 {
     use BiomeTypeEnum::*;
     match biome {
         TemperateRainForest | TropicalRainForest => 1.0,

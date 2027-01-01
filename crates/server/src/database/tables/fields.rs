@@ -4,7 +4,7 @@ use shared::TerrainChunkId;
 use shared::farming::Field;
 use shared::grid::GridCell;
 use sqlx::postgres::PgRow;
-use sqlx::{PgConnection, PgExecutor, Row};
+use sqlx::{PgConnection, PgExecutor, PgPool, Row};
 
 const COLUMNS: &str = "cell_q, cell_r, chunk_x, chunk_y, crop_id, farm_id, row_angle, state, growth,
      care, fertility, waiting_days, age_days, rotation,
@@ -34,6 +34,13 @@ pub async fn load_fields(db: &mut PgConnection, chunk: TerrainChunkId) -> Result
         "SELECT {COLUMNS} FROM farming.fields WHERE chunk_x = $1 AND chunk_y = $2 ORDER BY cell_q, cell_r"
     );
     let rows = sqlx::query(&fields).bind(chunk.x).bind(chunk.y).fetch_all(db).await?;
+    rows.into_iter().map(read).collect()
+}
+
+/// The fields where something grows, all over the world.
+pub async fn all_crops(pool: &PgPool) -> Result<Vec<Field>, sqlx::Error> {
+    let fields = format!("SELECT {COLUMNS} FROM farming.fields WHERE crop_id IS NOT NULL");
+    let rows = sqlx::query(&fields).fetch_all(pool).await?;
     rows.into_iter().map(read).collect()
 }
 
