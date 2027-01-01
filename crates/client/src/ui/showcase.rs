@@ -21,6 +21,7 @@ use super::screens::clock::{Now, Season};
 use super::screens::facts::{Person, Task};
 use super::screens::orders::Order;
 use super::screens::pages::Subject;
+use super::screens::beasts::Sign;
 use super::screens::sheet::{CellSheet, Offer, Page, Room};
 use super::screens::*;
 use super::systems::panels::auth::{login, register};
@@ -501,13 +502,22 @@ fn cell_sheet(theme: &Theme) -> CellSheet {
         offers: vec![],
         plan: None,
         field: None,
+        beasts: vec![],
         tends: None,
     }
 }
 
 fn cell_screen(p: &mut ChildSpawnerCommands, kit: &mut Kit) {
     map_with(p, kit, Overlay::None, None);
-    cell_sheet(&kit.theme.clone()).draw(p, kit);
+    let sign = |icon, name: &str, words: &str| Sign { icon, name: name.into(), words: words.into() };
+    CellSheet {
+        beasts: vec![
+            sign("renard", "Cerf × 9", "Mange, vers le nord-est"),
+            sign("patte", "Traces : Loup", "environ 5, vers le sud, il y a 2 h"),
+        ],
+        ..cell_sheet(&kit.theme.clone())
+    }
+    .draw(p, kit);
 }
 
 fn workshop_screen(p: &mut ChildSpawnerCommands, kit: &mut Kit) {

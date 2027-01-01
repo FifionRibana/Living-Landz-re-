@@ -33,6 +33,7 @@ pub struct Facts<'w> {
     pub world: Res<'w, WorldCache>,
     pub stock: Res<'w, InventoryCache>,
     pub outlook: Res<'w, Outlook>,
+    pub wildlife: Res<'w, Wildlife>,
     atlas: Res<'w, BuildingAtlas>,
     portraits: Res<'w, Portraits>,
     assets: Res<'w, AssetServer>,

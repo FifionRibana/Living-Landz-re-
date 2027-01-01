@@ -16,6 +16,7 @@ use shared::{
 };
 
 use super::facts::{Facts, Task, now};
+use super::beasts::{self, Sign};
 use super::field::{self, FieldSheet};
 use super::frame::{line, spacer};
 use super::orders::{Order, workers};
@@ -114,6 +115,8 @@ pub struct CellSheet {
     pub offers: Vec<Offer>,
     pub plan: Option<Plan>,
     pub field: Option<FieldSheet>,
+    /// Of the wild animals.
+    pub beasts: Vec<Sign>,
     /// The cells that a farm works, when it is one.
     pub tends: Option<usize>,
 }
@@ -330,6 +333,7 @@ pub(super) fn update(
             offers: offers(&facts, &nav, kind, |kind| rooms.get(&facts, &grid.layout, cell, kind)),
             plan: plan(&facts, &nav, cell, &chosen),
             field: field::read(&facts, &grid, &cell, nav.page == Page::Rotation),
+            beasts: beasts::read(&facts, &grid, &cell),
             tends: building.filter(|_| kind == Some(BuildingTypeEnum::Ferme)).map(|farm| {
                 let mine = |field: &&Field| field.farm == Some(farm.base_data.id);
                 facts.world.fields().filter(mine).count()
@@ -748,6 +752,9 @@ impl CellSheet {
         }
         if let Some(field) = &self.field {
             field.draw(p, theme);
+        }
+        for sign in &self.beasts {
+            sign.draw(p, theme);
         }
         if let Some(cells) = self.tends.filter(|cells| *cells > 0) {
             let mut line = slot(p, theme, None, |p| {
@@ -1228,7 +1235,7 @@ pub fn list(
 }
 
 /// A line of a sheet, on a darker ground, with its number.
-fn slot<'a>(
+pub(super) fn slot<'a>(
     p: &'a mut ChildSpawnerCommands,
     theme: &Theme,
     number: Option<usize>,
