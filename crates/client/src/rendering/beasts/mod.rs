@@ -1,6 +1,6 @@
 //! The wild animals in sight, see docs/betes/regles.md. They are not entities: one mesh holds
 //! all those on the screen, another their shadows, both made again at each frame. From farther, a
-//! badge takes the place of each herd. The tracks are a mesh too, made when they change.
+//! badge takes the place of each herd; under trees, a herd keeps its badge even from near. The tracks are a mesh too, made when they change.
 
 mod atlas;
 mod material;
@@ -143,7 +143,14 @@ type Layers<'w, 's> =
     Query<'w, 's, (&'static Layer, &'static Mesh2d, &'static mut Transform, &'static mut Visibility), Without<MainCamera>>;
 type View<'w, 's> = Query<'w, 's, (&'static Camera, &'static Projection, &'static Transform), With<MainCamera>>;
 
-fn draw_herds(walks: Res<Walks>, view: View, mut layers: Layers, mut meshes: ResMut<Assets<Mesh>>) {
+fn draw_herds(
+    walks: Res<Walks>,
+    grid: Res<GridConfig>,
+    cache: Option<Res<WorldCache>>,
+    view: View,
+    mut layers: Layers,
+    mut meshes: ResMut<Assets<Mesh>>,
+) {
     let Some((center, half, scale)) = seen(&view) else { return };
     let now = now();
     // By number: the order of a map changes, and one badge must not blink over another.
@@ -155,20 +162,25 @@ fn draw_herds(walks: Res<Walks>, view: View, mut layers: Layers, mut meshes: Res
         .collect();
     near.sort_unstable_by_key(|walk| walk.view.id);
     let from_afar = scale >= BADGES_FROM;
+    let hidden = |walk: &&Walk| {
+        let cell = GridCell::from_hex(&grid.layout.world_pos_to_hex(walk.middle(now)));
+        cache.as_ref().is_some_and(|cache| cache.is_wooded(&cell))
+    };
+    let told: Vec<&Walk> = near.iter().copied().filter(|walk| from_afar || hidden(walk)).collect();
     for (layer, mesh, mut place, mut visibility) in &mut layers {
         let wanted = match layer {
             Layer::Tracks => continue,
-            Layer::Badges => from_afar && houses::shown(scale) > 0.0,
-            Layer::Beasts | Layer::Shadows => !from_afar,
+            Layer::Badges => !told.is_empty() && houses::shown(scale) > 0.0,
+            Layer::Beasts | Layer::Shadows => !near.is_empty() && !from_afar,
         };
-        let wanted = if wanted && !near.is_empty() { Visibility::Inherited } else { Visibility::Hidden };
+        let wanted = if wanted { Visibility::Inherited } else { Visibility::Hidden };
         visibility.set_if_neq(wanted);
         if wanted == Visibility::Hidden {
             continue;
         }
         place.translation = center.extend(place.translation.z);
         let triangles = match layer {
-            Layer::Badges => badges(&near, center, scale, now),
+            Layer::Badges => badges(&told, center, scale, now),
             Layer::Shadows => shadows(&near, center, now),
             _ => beasts(&near, center, now),
         };

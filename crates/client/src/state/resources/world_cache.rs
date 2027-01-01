@@ -10,6 +10,9 @@ use std::time::Instant;
 
 use super::streaming_config::LOAD_GRACE_PERIOD;
 
+/// The density of trees of a forest, as for the animals of the server.
+const WOODED: f32 = 0.5;
+
 #[derive(Resource, Default)]
 pub struct WorldCache {
     terrains: TerrainCache,
@@ -721,6 +724,14 @@ impl WorldCache {
             .filter(|c| self.get_building(&c.cell).is_none() && self.field(&c.cell).is_none())
             .filter_map(|c| Some((c.cell, c.forest?)))
             .collect()
+    }
+
+    /// Whether enough trees stand there to hide what walks under them.
+    pub fn is_wooded(&self, cell: &GridCell) -> bool {
+        let forest = self.get_cell(cell).and_then(|cell| cell.forest);
+        forest.is_some_and(|forest| forest.density >= WOODED)
+            && self.get_building(cell).is_none()
+            && self.field(cell).is_none()
     }
 
     /// Something was built, removed or cultivated there: the trees must be planted again.
