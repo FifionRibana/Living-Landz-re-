@@ -10,6 +10,9 @@ mod rules;
 mod settings;
 mod wounds;
 
+#[cfg(test)]
+mod tests;
+
 pub use fight::*;
 pub use fighter::*;
 pub use log::*;
