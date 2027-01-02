@@ -1,0 +1,468 @@
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
+use serde::{Deserialize, Serialize};
+
+use crate::people::Stats;
+
+const FILE: &str = include_str!("../../../../tools/game_seed/data/combat.json");
+
+/// Every number of a fight, from `combat.json`.
+pub static COMBAT: LazyLock<Combat> = LazyLock::new(|| serde_json::from_str(FILE).unwrap());
+
+#[derive(Debug, Deserialize)]
+pub struct Combat {
+    pub settings: Settings,
+    pub actions: Vec<ActionRule>,
+    pub reactions: Vec<ReactionRule>,
+    pub weapons: Vec<Weapon>,
+    pub armors: Vec<Armor>,
+    pub shield: Shield,
+    pub foes: Vec<Foe>,
+    pub postures: Vec<PostureRule>,
+    pub wounds: Vec<WoundRule>,
+    pub down: Down,
+    /// The sentences of each line, by key. In French, with `{a}`, `{d}`, `{n}` and `{r}`.
+    pub log: HashMap<String, Vec<String>>,
+}
+
+impl Combat {
+    pub fn weapon(&self, slug: &str) -> Option<&Weapon> {
+        self.weapons.iter().find(|weapon| weapon.slug == slug)
+    }
+
+    pub fn armor(&self, slug: &str) -> Option<&Armor> {
+        self.armors.iter().find(|armor| armor.slug == slug)
+    }
+
+    pub fn foe(&self, slug: &str) -> Option<&Foe> {
+        self.foes.iter().find(|foe| foe.slug == slug)
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Settings {
+    pub health: Health,
+    pub breath: Breath,
+    pub initiative: Initiative,
+    pub damage: Damage,
+    /// The least and the greatest chance of a reaction.
+    pub reaction_cap: [f64; 2],
+    pub surrounded: Surrounded,
+    pub last_breath: LastBreath,
+    /// What the quality of a weapon is worth.
+    pub quality: Quality,
+    pub ranged: Ranged,
+    pub flee: Flee,
+    pub modifiers: HashMap<State, StateRule>,
+    /// How often each one acts when nobody waits.
+    pub continuous_turn_s: f64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Health {
+    pub base: i32,
+    pub per_vigor: i32,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Breath {
+    pub base: i32,
+    pub per_vigor: i32,
+    pub back_per_turn: i32,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Initiative {
+    pub dexterity: f64,
+    /// For each level.
+    pub skill: f64,
+    pub weight: f64,
+    /// For someone about to fall.
+    pub wound_max: f64,
+    pub spread: f64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Damage {
+    pub per_vigor: f64,
+    pub per_dexterity: f64,
+    pub per_dexterity_ranged: f64,
+    pub per_level: f64,
+    pub spread: f64,
+    /// A blow that the armour stops finds its gap at times.
+    pub gap_chance: f64,
+    pub gap_damage: i32,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Surrounded {
+    pub per_extra_attacker: f64,
+    pub max: f64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LastBreath {
+    /// Part of the life under which someone reacts better.
+    pub below: f64,
+    pub reaction: f64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Quality {
+    at_0: f64,
+    at_50: f64,
+    at_100: f64,
+}
+
+impl Quality {
+    pub fn effect(&self, quality: f64) -> f64 {
+        if quality < 50.0 {
+            self.at_0 + (self.at_50 - self.at_0) * quality / 50.0
+        } else {
+            self.at_50 + (self.at_100 - self.at_50) * (quality - 50.0) / 50.0
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Ranged {
+    pub base: f64,
+    pub per_dexterity: f64,
+    pub per_perception: f64,
+    pub per_level: f64,
+    /// What a shot is worth against someone within reach of a blade.
+    pub at_contact: f64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Flee {
+    pub base: f64,
+    pub per_dexterity: f64,
+    pub per_extra_hunter: f64,
+    pub cap: [f64; 2],
+}
+
+/// What a blow leaves someone in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    Exposed,
+    OffBalance,
+    Momentum,
+    Guarding,
+}
+
+impl State {
+    pub fn rule(self) -> &'static StateRule {
+        &COMBAT.settings.modifiers[&self]
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct StateRule {
+    pub name_fr: String,
+    #[serde(default)]
+    pub reaction: f64,
+    #[serde(default)]
+    pub initiative: f64,
+    pub until: Until,
+}
+
+/// What ends a state. One that ended too early would be of no use to anyone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Until {
+    /// The next blow received.
+    Blow,
+    /// Their next action.
+    Action,
+    /// Their next place in the order of the turn.
+    Order,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Action {
+    Strike,
+    Heavy,
+    Feint,
+    Shoot,
+    Guard,
+    LastStand,
+    Flee,
+    Yield,
+}
+
+impl Action {
+    pub fn rule(self) -> &'static ActionRule {
+        COMBAT.actions.iter().find(|rule| rule.slug == self).unwrap()
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ActionRule {
+    pub slug: Action,
+    pub name_fr: String,
+    /// Times an ordinary blow.
+    pub damage: f64,
+    /// What it costs; less than zero, it gives some back.
+    pub breath: i32,
+    pub speed: f64,
+    /// Turns to wait before doing it again.
+    pub cooldown: u32,
+    /// What it changes to any reaction, then to some.
+    #[serde(default)]
+    pub react: f64,
+    #[serde(default)]
+    pub react_by: HashMap<Reaction, f64>,
+    /// The reactions that leave exposed, whatever happens.
+    #[serde(default)]
+    pub opens: Vec<Reaction>,
+    #[serde(default)]
+    pub ranged: bool,
+    /// Only under this part of the life.
+    pub below: Option<f64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reaction {
+    Dodge,
+    Parry,
+    Brace,
+    Counter,
+}
+
+impl Reaction {
+    pub fn rule(self) -> &'static ReactionRule {
+        COMBAT.reactions.iter().find(|rule| rule.slug == self).unwrap()
+    }
+
+    pub fn slug(self) -> &'static str {
+        match self {
+            Self::Dodge => "dodge",
+            Self::Parry => "parry",
+            Self::Brace => "brace",
+            Self::Counter => "counter",
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ReactionRule {
+    pub slug: Reaction,
+    pub name_fr: String,
+    pub breath: i32,
+    #[serde(default)]
+    pub base: f64,
+    /// For each point above the average: of the one who reacts, then of the attacker.
+    #[serde(default)]
+    pub own: PerStat,
+    #[serde(default)]
+    pub foe: PerStat,
+    #[serde(default)]
+    pub per_level: f64,
+    #[serde(default)]
+    pub per_weight: f64,
+    #[serde(default)]
+    pub shield: f64,
+    #[serde(default)]
+    pub bare: f64,
+    #[serde(default)]
+    pub success: Outcome,
+    #[serde(default)]
+    pub fail: Outcome,
+    /// To brace never fails: the part taken, and what the armour is worth then.
+    #[serde(default)]
+    pub taken: f64,
+    #[serde(default)]
+    pub range: [f64; 2],
+    #[serde(default)]
+    pub armor_factor: f64,
+    pub needs: Option<Needs>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PerStat {
+    vigor: f64,
+    dexterity: f64,
+    will: f64,
+}
+
+impl PerStat {
+    pub fn of(&self, stats: &Stats) -> f64 {
+        self.vigor * above(stats.vigor) + self.dexterity * above(stats.dexterity) + self.will * above(stats.will)
+    }
+}
+
+/// Points above an ordinary person.
+pub(super) fn above(stat: i32) -> f64 {
+    f64::from(stat - AVERAGE)
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct Outcome {
+    /// The part of the blow.
+    pub taken: f64,
+    pub gives: Option<State>,
+    pub foe_gets: Option<State>,
+    /// The part of an ordinary blow given back.
+    #[serde(default)]
+    pub returns: f64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Needs {
+    pub dexterity: i32,
+    pub level: f64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Weapon {
+    pub slug: String,
+    pub name_fr: String,
+    /// Nothing where the game has no such object yet.
+    pub item_id: Option<i32>,
+    pub damage: f64,
+    pub weight: f64,
+    #[serde(default)]
+    pub ranged: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Armor {
+    pub slug: String,
+    pub name_fr: String,
+    pub armor: f64,
+    pub weight: f64,
+    #[serde(default)]
+    pub items: Vec<i32>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Shield {
+    pub item_id: i32,
+    pub weight: f64,
+}
+
+/// A beast or a bandit.
+#[derive(Debug, Deserialize)]
+pub struct Foe {
+    pub slug: String,
+    pub name_fr: String,
+    /// In the order of [`Stats`].
+    pub stats: [i32; 6],
+    pub level: f64,
+    #[serde(flatten)]
+    pub body: Body,
+    pub actions: Vec<Action>,
+    /// The first one is their habit.
+    pub reactions: Vec<Reaction>,
+    /// Parts of the life under which they flee, and under which they only think of hitting hard.
+    pub flees_below: f64,
+    #[serde(default)]
+    pub enraged_below: f64,
+    /// They flee when there are this many times more people than them.
+    pub flees_outnumbered: Option<f64>,
+    /// All of them on the same one.
+    #[serde(default)]
+    pub pack: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+pub enum Body {
+    /// Armed as people are.
+    Armed { weapon: String, armor_worn: String },
+    Beast { health: i32, damage: f64, armor: f64, weight: f64 },
+}
+
+/// What someone does when nobody chooses for them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Posture {
+    Aggressive,
+    Defensive,
+    Cautious,
+    Protector,
+}
+
+impl Posture {
+    pub fn rule(self) -> &'static PostureRule {
+        COMBAT.postures.iter().find(|rule| rule.slug == self).unwrap()
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PostureRule {
+    pub slug: Posture,
+    pub name_fr: String,
+    pub rule_fr: String,
+    /// Under this much breath, they take some back.
+    pub guard_below: i32,
+    pub flees_below: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Severity {
+    None,
+    Light,
+    Medium,
+    Severe,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct WoundRule {
+    pub slug: Severity,
+    pub name_fr: String,
+    /// The part of the life lost.
+    #[serde(default)]
+    pub lost_from: f64,
+    pub days: f64,
+    /// How fast they work.
+    pub work: f64,
+}
+
+/// What becomes of those who fall.
+#[derive(Debug, Deserialize)]
+pub struct Down {
+    /// The chance to die, with a healer and without.
+    pub dies: f64,
+    pub dies_alone: f64,
+    pub per_vigor: f64,
+    pub beaten_too_hard: f64,
+    /// How much faster a healer makes a wound heal.
+    pub healer_speed: f64,
+}
+
+// Not in the file: the reference writes them in its formulas.
+
+/// The statistics of an ordinary person.
+pub(super) const AVERAGE: i32 = 11;
+/// The damage of an ordinary person, against whom a habit is chosen.
+pub(super) const ORDINARY_DAMAGE: f64 = 18.0;
+/// What a point of breath is worth, in life, when a habit is chosen.
+pub(super) const BREATH_WORTH: f64 = 0.3;
+/// The part of a blow that is hoped for from a counter-attack.
+pub(super) const COUNTER_HOPE: f64 = 0.7;
+pub(super) const SHOT_CAP: [f64; 2] = [0.1, 0.95];
+/// The least part of a blow given back, and what chance adds to it.
+pub(super) const RETURNED: [f64; 2] = [0.8, 0.4];
+/// What a unit of weight takes from the speed of someone who flees.
+pub(super) const FLEE_WEIGHT: f64 = 0.3;
+/// What each step between them gives to someone who flees.
+pub(super) const FLEE_GAP: f64 = 0.12;
+/// How often someone left to their habits strikes a heavy blow.
+pub(super) const HEAVY_HABIT: f64 = 0.3;
+/// The turns when someone defensive takes a guard: one in three, the third.
+pub(super) const GUARD_TURN: [u32; 2] = [3, 2];
+/// Beaten too hard: this much under zero, as a part of the life.
+pub(super) const TOO_HARD: f64 = -0.25;
+/// Without turns: the part of a turn that separates the first from the last, the seconds that
+/// chance moves a blow, and those that a point of initiative is worth.
+pub(super) const HEAD_START: f64 = 0.8;
+pub(super) const TREMBLE_S: f64 = 0.6;
+pub(super) const QUICK_S: f64 = 0.15;

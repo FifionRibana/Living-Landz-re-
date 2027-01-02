@@ -1,0 +1,18 @@
+//! The engine of every fight between people or against beasts. See `docs/combat/regles.md`.
+//! It knows neither the database nor the clock: it goes on until it needs a choice, asks for it,
+//! and waits. The same seed and the same choices give the same fight.
+
+mod fight;
+mod fighter;
+mod habits;
+mod log;
+mod rules;
+mod settings;
+mod wounds;
+
+pub use fight::*;
+pub use fighter::*;
+pub use log::*;
+pub use rules::*;
+pub use settings::*;
+pub use wounds::*;

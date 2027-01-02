@@ -1,5 +1,6 @@
 pub mod atlas;
 pub mod auth;
+pub mod combat;
 pub mod constants;
 pub mod exploration;
 pub mod farming;
