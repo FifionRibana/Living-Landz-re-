@@ -811,6 +811,16 @@
    "name": "Farm"
   }
  ],
+ "road_categories": [
+  {"id": 1, "name": "DirtPath"},
+  {"id": 2, "name": "PavedRoad"},
+  {"id": 3, "name": "Highway"}
+ ],
+ "road_types": [
+  {"id": 1, "name": "basic", "category_id": 1},
+  {"id": 2, "name": "stone", "category_id": 2},
+  {"id": 3, "name": "cobblestone", "category_id": 3}
+ ],
  "action_statuses": [
   {
    "id": 1,

@@ -306,6 +306,8 @@ class SeedData:
     action_specific_types: list[LookupEntry] = field(default_factory=list)
     action_types: list[LookupEntry] = field(default_factory=list)
     action_statuses: list[LookupEntry] = field(default_factory=list)
+    road_categories: list[LookupEntry] = field(default_factory=list)
+    road_types: list[LookupEntry] = field(default_factory=list)
     organization_types: list[LookupEntry] = field(default_factory=list)
     role_types: list[LookupEntry] = field(default_factory=list)
     manufacturing_workshop_types: list[LookupEntry] = field(default_factory=list)
@@ -881,6 +883,8 @@ def load_seed_data(data_dir: Path) -> SeedData:
     action_specific_types = _parse_enum_lookups(lookups_raw, "action_specific_types")
     action_types = _parse_enum_lookups(lookups_raw, "action_types")
     action_statuses = _parse_enum_lookups(lookups_raw, "action_statuses")
+    road_categories = _parse_enum_lookups(lookups_raw, "road_categories")
+    road_types = _parse_enum_lookups(lookups_raw, "road_types")
     organization_types = _parse_enum_lookups(lookups_raw, "organization_types")
     role_types = _parse_enum_lookups(lookups_raw, "role_types")
     manufacturing_workshop_types = _parse_enum_lookups(
@@ -960,6 +964,8 @@ def load_seed_data(data_dir: Path) -> SeedData:
         action_specific_types=action_specific_types,
         action_types=action_types,
         action_statuses=action_statuses,
+        road_categories=road_categories,
+        road_types=road_types,
         organization_types=organization_types,
         role_types=role_types,
         manufacturing_workshop_types=manufacturing_workshop_types,
