@@ -6,7 +6,7 @@ use shared::atlas::MoonAtlas;
 use super::clock::{Now, Season};
 use super::frame::*;
 use super::{Drawn, Go, Kit, Region, show};
-use crate::state::resources::GameTimeConfig;
+use crate::state::resources::{GameTimeConfig, Wildlife};
 use crate::states::Overlay;
 use crate::ui::text::{self, Key};
 use crate::ui::theme;
@@ -18,6 +18,8 @@ pub struct TimePanel {
     /// The season after this one, and in how many days.
     pub next: (Season, u32),
     pub moon: Option<Handle<Image>>,
+    /// The moon of the wolves.
+    pub wolves: bool,
 }
 
 pub(super) fn update(
@@ -27,6 +29,7 @@ pub(super) fn update(
     overlay: Res<State<Overlay>>,
     time: Res<GameTimeConfig>,
     moons: Res<MoonAtlas>,
+    wildlife: Res<Wildlife>,
 ) {
     let panel = (*overlay.get() == Overlay::Time).then(|| {
         let now = Now::get(&time);
@@ -34,6 +37,7 @@ pub(super) fn update(
             now,
             next: super::clock::next_season(),
             moon: moons.get_handle(now.moon).cloned(),
+            wolves: wildlife.0.wolf_moon,
         }
     });
     show(&mut commands, &mut kit, &drawn, panel);
@@ -89,8 +93,12 @@ impl Region for TimePanel {
                         },
                     ));
                 }
-                p.spawn(theme.text(text::moon(self.now.moon), theme::TEXT));
+                let name = if self.wolves { Key::WolfMoon.fr() } else { text::moon(self.now.moon) };
+                p.spawn(theme.text(name, theme::TEXT));
             });
+            if self.wolves {
+                note(p, &theme, Key::WolfMoonMeans);
+            }
             for (icon, what) in [
                 ("pousse", Key::Crops),
                 ("flamme", Key::Firewood),

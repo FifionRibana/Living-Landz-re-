@@ -269,6 +269,8 @@ texts! {
     Roofs => "Usure des toits",
     FoodKeeps => "Garde des vivres",
     Ice => "Récolte de la glace",
+    WolfMoon => "Lune des Loups",
+    WolfMoonMeans => "Ces nuits-ci, les loups affamés s'approchent plus tôt des gens et des troupeaux.",
     SeasonLater => "Ici viendra ce que la saison change au domaine.",
     InSomeDays => "dans {} jours",
     Day => "Jour",

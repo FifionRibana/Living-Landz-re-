@@ -696,6 +696,7 @@ fn side(p: &mut ChildSpawnerCommands, kit: &mut Kit, side: Overlay) {
             now: NOW,
             next: (Season::Spring, 84),
             moon: None,
+            wolves: true,
         }
         .draw(p, kit);
     }
