@@ -1,6 +1,6 @@
 //! Painting fields: what to grow, where it can be, what it would give.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 
 use bevy::prelude::*;
 use shared::farming::*;
@@ -154,18 +154,10 @@ fn judge(
     }
     let farms = world.loaded_buildings().filter(|one| one.in_use() == Some(BuildingTypeEnum::Ferme));
     let farms: Vec<_> = farms.map(|farm| farm.base_data.cell).collect();
-    let crossed: HashSet<_> = world.streets().flat_map(|street| street.cells).collect();
-    let land = |cell: &GridCell| {
-        let data = world.get_cell(cell)?;
-        Some(Land {
-            biome: data.biome,
-            mean: world.mean(&cell.to_chunk_id(&grid.layout))?,
-            built: world.get_building(cell).is_some(),
-            field: world.field(cell).is_some(),
-            street: crossed.contains(cell),
-        })
-    };
-    let found = survey(&cells, plant, &farms, land);
+    let ground = facts.ground();
+    let land = |cell: &GridCell| ground.at(cell);
+    let mean = |cell: &GridCell| world.mean(&cell.to_chunk_id(&grid.layout));
+    let found = survey(&cells, plant, &farms, land, mean);
 
     let plots = cells.iter().zip(&found).filter_map(|(cell, found)| {
         let soil = world.soil(cell).or_else(|| starting_fertility(land(cell)?.biome))?;
@@ -237,25 +229,23 @@ pub fn count(found: &[(GridCell, Verdict)]) -> Vec<(Verdict, usize)> {
     counts.into_values().collect()
 }
 
-fn word(verdict: Verdict) -> Key {
+fn word(verdict: Verdict) -> String {
     match verdict {
-        Verdict::Grass => Key::BackToGrass,
-        Verdict::Field(Reach::Near) => Key::NearFarm,
-        Verdict::Field(Reach::Far) => Key::FarFromFarm,
-        Verdict::Field(Reach::Remote) => Key::RemoteFromFarm,
+        Verdict::Grass => Key::BackToGrass.into(),
+        Verdict::Field(Reach::Near) => Key::NearFarm.into(),
+        Verdict::Field(Reach::Far) => Key::FarFromFarm.into(),
+        Verdict::Field(Reach::Remote) => Key::RemoteFromFarm.into(),
         Verdict::Refused(why) => refusal(why),
     }
 }
 
-fn refusal(why: Refusal) -> Key {
+fn refusal(why: Refusal) -> String {
     match why {
-        Refusal::Built => Key::CellIsBuilt,
-        Refusal::Barren => Key::NothingGrows,
-        Refusal::TooCold => Key::TooColdForIt,
-        Refusal::TooHot => Key::TooHotForIt,
-        Refusal::NoFarm => Key::NoFarm,
-        Refusal::NoRoad => Key::NoRoad,
-        Refusal::TooFar => Key::TooFarFromRoad,
+        Refusal::Place(why) => why.phrase(Key::AnotherDomain.fr()),
+        Refusal::Barren => Key::NothingGrows.into(),
+        Refusal::TooCold => Key::TooColdForIt.into(),
+        Refusal::TooHot => Key::TooHotForIt.into(),
+        Refusal::NoFarm => Key::NoFarm.into(),
     }
 }
 
@@ -307,7 +297,7 @@ impl Painting {
             });
         }
         if let Some(why) = self.under {
-            let words = Key::UnderCursor.with(refusal(why).fr().to_lowercase());
+            let words = Key::UnderCursor.with(refusal(why).to_lowercase());
             p.spawn(theme.text(words, theme::MUTED));
         }
         if let Some(promise) = &self.promise {

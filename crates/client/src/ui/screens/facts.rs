@@ -1,6 +1,6 @@
 //! What the client knows, in the words of the interface.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -12,6 +12,7 @@ use shared::atlas::BuildingAtlas;
 use shared::farming::Plant;
 use shared::grid::GridCell;
 use shared::protocol::combat::Face;
+use shared::territory::{Land, is_water};
 use shared::{
     ActionStatusEnum, BiomeTypeEnum, BuildingTypeEnum, ProfessionEnum, UnitData,
 };
@@ -39,6 +40,7 @@ pub struct Facts<'w> {
     pub wildlife: Res<'w, Wildlife>,
     pub flocks: Res<'w, Flocks>,
     pub lords: Res<'w, Lords>,
+    pub domain: Res<'w, Domain>,
     atlas: Res<'w, BuildingAtlas>,
     portraits: Res<'w, Portraits>,
     assets: Res<'w, AssetServer>,
@@ -96,6 +98,35 @@ impl Task {
     /// Something being built, rather than made or learnt.
     pub fn is_site(&self) -> bool {
         matches!(self.icon, "route" | "marteau")
+    }
+}
+
+/// See `Facts::ground`.
+pub struct Ground<'a> {
+    world: &'a WorldCache,
+    domain: &'a Domain,
+    crossed: HashSet<GridCell>,
+    /// The two ends of each piece of street.
+    pub pieces: Vec<[GridCell; 2]>,
+}
+
+impl Ground<'_> {
+    pub fn at(&self, cell: &GridCell) -> Option<Land> {
+        let data = self.world.get_cell(cell).filter(|data| data.biome != BiomeTypeEnum::Undefined)?;
+        Some(Land {
+            biome: data.biome,
+            owner: self.domain.owner(cell)?,
+            built: self.world.get_building(cell).and_then(|building| building.to_building_type()),
+            field: self.world.field(cell).is_some(),
+            street: self.crossed.contains(cell),
+        })
+    }
+
+    /// The cells where a street may start, if the land lets it.
+    pub fn beside_streets(&self) -> HashSet<GridCell> {
+        let camps = self.world.loaded_buildings().filter(|one| one.to_building_type() == Some(BuildingTypeEnum::Campement));
+        let from = self.crossed.iter().copied().chain(camps.map(|camp| camp.base_data.cell));
+        from.flat_map(|cell| cell.neighbors().into_iter().chain([cell])).collect()
     }
 }
 
@@ -225,7 +256,7 @@ impl Facts<'_> {
 
     /// Whether what the server says of the land or of the people has just changed.
     pub fn changed(&self) -> bool {
-        self.world.is_changed() || self.game.is_changed() || self.outlook.is_changed()
+        self.world.is_changed() || self.domain.is_changed() || self.game.is_changed() || self.outlook.is_changed()
     }
 
     /// The building of a cell, a site included, its field, or its land.
@@ -260,14 +291,27 @@ impl Facts<'_> {
         self.world.get_building(cell).and_then(|b| b.in_use())
     }
 
-    /// Land seen, dry, with nothing on it.
+    /// Land seen, with nothing on it: dry, or against the shore for a quay. The list of buildings
+    /// says what forbids each of them there.
     pub fn can_build(&self, cell: &GridCell) -> bool {
-        use BiomeTypeEnum::*;
+        let dry = |cell: &GridCell| {
+            let seen = self.world.get_cell(cell).filter(|data| data.biome != BiomeTypeEnum::Undefined);
+            seen.map(|data| !is_water(data.biome))
+        };
         self.world.get_building(cell).is_none()
             && self.world.field(cell).is_none()
-            && self.world.get_cell(cell).is_some_and(|data| {
-                !matches!(data.biome, Undefined | Ocean | DeepOcean | Lake | River)
-            })
+            && dry(cell).is_some_and(|here| here || cell.neighbors().iter().any(|next| dry(next) == Some(true)))
+    }
+
+    /// The land as the rule of `shared::territory` reads it.
+    pub fn ground(&self) -> Ground<'_> {
+        let pieces: Vec<_> = self.world.streets().map(|street| street.cells).collect();
+        Ground {
+            world: &self.world,
+            domain: &self.domain,
+            crossed: pieces.iter().flatten().copied().collect(),
+            pieces,
+        }
     }
 
     /// What the encyclopedia tells of the domain.

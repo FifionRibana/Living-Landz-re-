@@ -590,6 +590,7 @@ pub fn plan(people: &[Person]) -> (Page, Offer, Plan) {
     });
     let order = Order::Craft(1);
     let offer = Offer {
+        refused: None,
         order,
         name: "Haches".into(),
         about: Subject::Item(1),

@@ -22,7 +22,7 @@ pub(crate) fn world_name() -> String {
 }
 use crate::state::resources::{
     ActionTracker, ConnectionStatus, CurrentOrganization, GameDataCache, InventoryCache,
-    NotificationState, PlayerInfo, TrackedAction, UnitsCache, UnitsDataCache, Flocks, Wildlife, WorldCache,
+    Domain, NotificationState, PlayerInfo, TrackedAction, UnitsCache, UnitsDataCache, Flocks, Wildlife, WorldCache,
 };
 use crate::states::AppState;
 use shared::protocol::components::{LordPosition, MovingUnitId, MovingUnitPosition, OwnedByPlayer};
@@ -37,7 +37,7 @@ use shared::protocol::messages::{
     LoginSuccessMsg, LordCreateErrorMsg, LordCreatedMsg, LordDataMsg, MoveUnitToSlotMsg,
     OrganizationAtCellMsg, OrganizationLiquidatedMsg, PlayerOrganizationDataMsg,
     PopulationChangedMsg, RequestInventoryMsg, RequestOrganizationAtCellMsg,
-    RoadChunkSdfUpdateMsg, BuildingUpdateMsg, StreetsUpdateMsg, FieldsUpdateMsg, PaintFieldsMsg, SetRotationMsg, TendFieldsMsg, TerrainChunkDataMsg, TerritoryBorderSdfUpdateMsg,
+    RoadChunkSdfUpdateMsg, BuildingUpdateMsg, StreetsUpdateMsg, FieldsUpdateMsg, DomainMsg, EraseStreetMsg, PaintFieldsMsg, SetRotationMsg, TendFieldsMsg, TerrainChunkDataMsg, TerritoryBorderSdfUpdateMsg,
     TerritoryContourUpdateMsg, UnitPositionUpdatedMsg, UnitProfessionChangedMsg,
     UnitSlotUpdatedMsg, UnitWorkStatusUpdateMsg,
 };
@@ -144,6 +144,9 @@ pub struct SendEquipItem(pub EquipItemMsg);
 #[derive(Message, Clone)]
 pub struct SendPaintFields(pub PaintFieldsMsg);
 
+#[derive(Message)]
+pub struct SendEraseStreet(pub EraseStreetMsg);
+
 #[derive(Message, Clone)]
 pub struct SendTendFields(pub TendFieldsMsg);
 
@@ -218,6 +221,7 @@ impl Plugin for GameClientPlugin {
             .insert_resource(HttpGlobalSender { tx: global_tx })
             .insert_resource(HttpGlobalReceiver::new(global_rx))
             .init_resource::<TerritoryDebugCells>()
+            .init_resource::<Domain>()
             .add_systems(
                 Update,
                 (
@@ -227,6 +231,7 @@ impl Plugin for GameClientPlugin {
                     receive_organization_data,
                     receive_game_data,
                     receive_wildlife,
+                    receive_domain,
                 ),
             )
             .add_systems(
@@ -266,6 +271,7 @@ impl Plugin for GameClientPlugin {
             .add_message::<SendChallenge>()
             .add_message::<SendTroop>()
             .add_message::<SendPaintFields>()
+            .add_message::<SendEraseStreet>()
             .add_message::<SendTendFields>()
             .add_message::<SendSetRotation>()
             .add_message::<SendMoveUnitToSlot>()
@@ -299,7 +305,7 @@ impl Plugin for GameClientPlugin {
                     send_debug_delete_organization,
                     send_debug_spawn_unit,
                     send_destroy_building,
-                    (send_liquidate_organization, send_debug_time, send_stop_work, send_equip_item, send_set_upkeep, send_protect, send_fight, send_paint_fields, send_farm_orders),
+                    (send_liquidate_organization, send_debug_time, send_stop_work, send_equip_item, send_set_upkeep, send_protect, send_fight, (send_paint_fields, send_erase_street), send_farm_orders),
                     receive_lord_created,
                     receive_lord_create_error,
                 ),
@@ -1631,6 +1637,14 @@ fn receive_fields_update(
     }
 }
 
+fn receive_domain(mut receivers: Query<&mut MessageReceiver<DomainMsg>>, mut domain: ResMut<Domain>) {
+    for mut receiver in receivers.iter_mut() {
+        if let Some(said) = receiver.receive().last() {
+            *domain = said.into();
+        }
+    }
+}
+
 /// Something was built, grows or was removed, by anyone.
 fn receive_building_update(
     mut receivers: Query<&mut MessageReceiver<BuildingUpdateMsg>>,
@@ -1937,6 +1951,17 @@ fn send_paint_fields(
     for event in events.read() {
         if let Some(mut sender) = senders.iter_mut().next() {
             sender.send::<ReliableGameChannel>(event.0.clone());
+        }
+    }
+}
+
+fn send_erase_street(
+    mut events: MessageReader<SendEraseStreet>,
+    mut senders: Query<&mut MessageSender<EraseStreetMsg>>,
+) {
+    for SendEraseStreet(asked) in events.read() {
+        if let Some(mut sender) = senders.iter_mut().next() {
+            sender.send::<ReliableGameChannel>(*asked);
         }
     }
 }

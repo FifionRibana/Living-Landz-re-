@@ -45,6 +45,7 @@ pub mod orders;
 pub mod outlook;
 pub mod pages;
 pub mod people;
+pub mod places;
 pub mod person;
 pub mod production;
 pub mod question;
@@ -74,6 +75,7 @@ impl Plugin for ScreensPlugin {
             .init_resource::<fields::Fields>()
             .init_resource::<fight::Fights>()
             .init_resource::<lords::Lords>()
+            .init_resource::<places::Places>()
             .init_resource::<battle::Battles>()
             .init_resource::<battle::Troops>()
             .configure_sets(
@@ -98,6 +100,7 @@ impl Plugin for ScreensPlugin {
                     ),
                     (
                         (fields::follow, works::update).chain(),
+                        (places::follow, places::draw, places::outline, places::update).chain(),
                         todo::update,
                         time::update,
                         events::update,

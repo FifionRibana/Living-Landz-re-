@@ -5,7 +5,7 @@ use bevy::prelude::*;
 use shared::constants::CHUNK_SIZE;
 use shared::grid::{GridCell, GridConfig};
 use shared::protocol::combat::{ChallengeMsg, FightChoiceMsg, SetStanceMsg};
-use shared::protocol::messages::{DebugTimeMsg, EquipItemMsg, PaintFieldsMsg, ProtectMsg, Protection, SetRotationMsg, TendFieldsMsg};
+use shared::protocol::messages::{DebugTimeMsg, EquipItemMsg, EraseStreetMsg, PaintFieldsMsg, ProtectMsg, Protection, SetRotationMsg, TendFieldsMsg};
 use shared::{BuildingTypeEnum, Manner, ProfessionEnum, ResourceSpecificTypeEnum, TerrainChunkId, UpkeepRule};
 
 use super::question::{Question, Work};
@@ -32,6 +32,8 @@ pub enum Order {
     Explore,
     /// Along the preview, from the first cell chosen to the last.
     Street,
+    /// The street that already joins the first cell chosen to the last.
+    EraseStreet,
     /// The cells painted, with the plant chosen or back to the grass.
     Fields,
     /// The chosen person learns a trade, where they are.
@@ -78,6 +80,7 @@ pub(super) struct Orders<'w> {
     gathers: MessageWriter<'w, SendActionHarvestResource>,
     explores: MessageWriter<'w, SendActionExplore>,
     streets: MessageWriter<'w, SendActionBuildRoad>,
+    erasures: MessageWriter<'w, SendEraseStreet>,
     fields: MessageWriter<'w, SendPaintFields>,
     farms: MessageWriter<'w, SendTendFields>,
     rotations: MessageWriter<'w, SendSetRotation>,
@@ -121,6 +124,14 @@ pub(super) fn send(
                         start_cell: GridCell::from_hex(first),
                         end_cell: GridCell::from_hex(last),
                     });
+                    selected.clear();
+                }
+                continue;
+            }
+            Order::EraseStreet => {
+                if let (Some(first), Some(last)) = (selected.ids.first(), selected.ids.last()) {
+                    let (from, to) = (GridCell::from_hex(first), GridCell::from_hex(last));
+                    orders.erasures.write(SendEraseStreet(EraseStreetMsg { from, to }));
                     selected.clear();
                 }
                 continue;
@@ -288,6 +299,7 @@ pub(super) fn send(
                 });
             }
             Order::Street
+            | Order::EraseStreet
             | Order::Fields
             | Order::Train(_)
             | Order::Dissolve

@@ -3,6 +3,7 @@
 use bevy::prelude::*;
 use shared::goods::building_level;
 use shared::grid::GridCell;
+use shared::territory::TERRITORY;
 use shared::wildlife::{Flock, FlockView, Guard, look};
 
 use super::facts::{Facts, now};
@@ -20,6 +21,8 @@ const NEWS: f64 = 86_400.0;
 pub enum Worry {
     Closed,
     Leaking,
+    /// Buildings that no street reaches.
+    NoStreet,
     Objects,
     Food,
     /// Wild animals came to the flock of this cell. What is counted is the night: a visit heard
@@ -42,6 +45,7 @@ impl Alert {
         let (one, more) = match worry {
             Worry::Closed => (Key::BuildingClosed, Key::BuildingsClosed),
             Worry::Leaking => (Key::RoofLeaks, Key::RoofsLeak),
+            Worry::NoStreet => (Key::BuildingAlone, Key::BuildingsAlone),
             Worry::Objects => (Key::ObjectWornOut, Key::ObjectsWornOut),
             Worry::Food => (Key::FoodLost, Key::FoodLost),
             Worry::Raid(_) => unreachable!("see `Alert::raid`"),
@@ -83,6 +87,7 @@ impl Alert {
     pub fn icon(&self) -> &'static str {
         match self.worry {
             Worry::Closed | Worry::Leaking => "maison",
+            Worry::NoStreet => "route",
             Worry::Objects => "usure",
             Worry::Food => "stock",
             Worry::Raid(_) => "patte",
@@ -93,6 +98,11 @@ impl Alert {
 /// The player has read an alert about so many things.
 #[derive(Component, Clone, Copy)]
 pub struct Heard(pub Worry, pub usize);
+
+/// How well people work where no street leads, in percent.
+pub fn alone_percent() -> f64 {
+    (TERRITORY.placement.isolated.work * 100.0).round()
+}
 
 /// The most pressing first.
 pub fn alerts(facts: &Facts) -> Vec<Alert> {
@@ -113,6 +123,13 @@ pub fn alerts(facts: &Facts) -> Vec<Alert> {
             let text = format!("{} {}", worst_of(count, name, worst.condition), effect.fr());
             all.push(Alert::new(worry, count, text, Go::Cell(worst.cell)));
         }
+    }
+    if let Some((cell, kind)) = facts.domain.isolated.first() {
+        let name = kind.map_or(Key::Unknown.into(), |kind| facts.building_name(kind));
+        let count = facts.domain.isolated.len();
+        let first = if count == 1 { format!("{name}.") } else { Key::NameAndOthers.with(name) };
+        let text = format!("{first} {}", Key::WorksAlone.with(alone_percent()));
+        all.push(Alert::new(Worry::NoStreet, count, text, Go::Cell(*cell)));
     }
     let lord = facts.player.lord.as_ref();
     let stock = lord.and_then(|lord| facts.stock.get_inventory(lord.id)).into_iter().flatten();

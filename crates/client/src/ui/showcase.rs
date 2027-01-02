@@ -528,6 +528,8 @@ fn cell_sheet(theme: &Theme) -> CellSheet {
         beasts: vec![],
         lords: vec![],
         tends: None,
+        alone: false,
+        market: Some(6),
     }
 }
 
@@ -653,6 +655,7 @@ fn offers(theme: &Theme, categories: &[BuildingCategoryEnum]) -> Vec<Offer> {
                 2..4 => Room::Size(2),
                 _ => Room::Size(3),
             }),
+            refused: (kind == BuildingTypeEnum::Briqueterie).then(|| shared::territory::Refusal::NoStreet.phrase("")),
         })
         .collect()
 }
@@ -1016,7 +1019,10 @@ fn works(p: &mut ChildSpawnerCommands, kit: &mut Kit, tab: usize, painted: bool)
         street: Some((3, 160)),
         home: 0,
         homes: offers(&theme, sheet::HOMES),
-        free: true,
+        stopped: None,
+        there: Some(2),
+        useless: false,
+        free: Some(Ok(())),
         sites: 1,
         fields: fields(painted),
     }
@@ -1026,6 +1032,7 @@ fn works(p: &mut ChildSpawnerCommands, kit: &mut Kit, tab: usize, painted: bool)
 /// The crops to choose from, or wheat being painted.
 fn fields(painted: bool) -> fields::Fields {
     use shared::farming::{Plant, Reach, Refusal};
+    use shared::territory::Refusal::{NoStreet, Occupied};
     let game = sample::game();
     let plants = game.farming.crops.iter().map(|crop| fields::Line {
         id: crop.id,
@@ -1037,10 +1044,10 @@ fn fields(painted: bool) -> fields::Fields {
         counts: vec![
             (Verdict::Field(Reach::Near), 6),
             (Verdict::Field(Reach::Far), 3),
-            (Verdict::Refused(Refusal::Built), 1),
-            (Verdict::Refused(Refusal::NoRoad), 2),
+            (Verdict::Refused(Refusal::Place(Occupied)), 1),
+            (Verdict::Refused(Refusal::Place(NoStreet)), 2),
         ],
-        under: Some(Refusal::NoRoad),
+        under: Some(Refusal::Place(NoStreet)),
         promise: Some(fields::Promise {
             kilos: "1\u{a0}458 kg".into(),
             hours: Key::HoursAWeek.with(104),
