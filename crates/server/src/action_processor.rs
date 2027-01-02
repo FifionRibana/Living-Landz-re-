@@ -11,7 +11,7 @@ use tokio::sync::{Mutex, RwLock};
 
 use crate::road::{RoadSegment, street_path};
 use crate::database::client::DatabaseTables;
-use crate::database::tables::{BuildingsTable, Goods, Place, hold, inventory, stores, take, transfer};
+use crate::database::tables::{BuildingsTable, Goods, Place, hold, hold_land, inventory, stores, take, transfer};
 use crate::dev::DevConfig;
 use crate::networking::server::bridge::{BridgeEvent, BridgeSender};
 use crate::wildlife::Wilds;
@@ -343,6 +343,7 @@ impl ActionProcessor {
                     } else {
                         tracing::info!("Building {} marked as built", action_id);
                         show_building(&self.db_tables, &self.bridge_sender, action_info.cell).await;
+                        self.show_domain(action_info.player_id).await;
 
                         // Notify client of updated population capacity
                         self.send_population_update(action_info.player_id).await;
@@ -547,6 +548,11 @@ impl ActionProcessor {
         let tier = shared::Tier::new(kind, Some([info.start_time, info.completion_time]));
 
         let mut tx = self.db_tables.pool.begin().await.map_err(|e| e.to_string())?;
+        // Things may have changed since the player asked.
+        hold_land(&mut tx).await.map_err(|e| e.to_string())?;
+        if grows.is_none() {
+            self.check_building(&mut tx, lord, info.cell, kind).await?;
+        }
         hold(&mut tx, &[Place::Person(lord)]).await.map_err(|e| e.to_string())?;
         let places = stores(&mut tx, lord).await.map_err(|e| e.to_string())?;
         for cost in costs {
@@ -581,6 +587,7 @@ impl ActionProcessor {
 
         self.show_stock(info.player_id, lord).await;
         show_building(&self.db_tables, &self.bridge_sender, info.cell).await;
+        self.show_domain(info.player_id).await;
         tracing::info!("Site {action_id} started: {kind:?} on ({},{})", info.cell.q, info.cell.r);
         Ok(())
     }
@@ -613,6 +620,8 @@ impl ActionProcessor {
         let cell_path = street_path(start_cell, end_cell)?;
         // Something may have been built since the player asked.
         can_lay_street(&self.db_tables, &self.grid_config.layout, &cell_path).await?;
+        let lord = self.find_lord_unit_id(action_info.player_id).await?.ok_or("Aucun seigneur trouvé")?;
+        self.check_street(lord, &cell_path).await?;
 
         // Convertir le cell_path en positions monde
         let cell_positions: Vec<Vec2> = cell_path.iter().map(cell_to_world_pos).collect();
@@ -666,6 +675,7 @@ impl ActionProcessor {
 
         // Régénérer et envoyer immédiatement la SDF de route pour TOUS les chunks où ce segment est visible
         self.regenerate_road_sdf_for_segment(final_segment_id).await;
+        self.show_domains_near(&cell_path, 0).await;
 
         Ok(())
     }
@@ -1352,6 +1362,12 @@ impl ActionProcessor {
             chunks
         );
 
+        self.show_streets(chunks).await;
+    }
+
+    /// Sends again the streets of these chunks, and the ground they are drawn on.
+    pub(crate) async fn show_streets(&self, chunks: impl IntoIterator<Item = (i32, i32)>) {
+        let chunks: Vec<_> = chunks.into_iter().collect();
         self.send_streets(&chunks).await;
 
         // Régénérer le SDF pour chaque chunk affecté
@@ -1552,6 +1568,7 @@ impl ActionProcessor {
                 } else {
                     tracing::info!("Building {} deleted after action failure", action_id);
                     show_building(&self.db_tables, &self.bridge_sender, action_info.cell).await;
+                    self.show_domain(action_info.player_id).await;
                 }
             }
 

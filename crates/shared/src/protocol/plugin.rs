@@ -18,7 +18,7 @@ use crate::protocol::{
         OrganizationAtCellMsg, PlayerOrganizationDataMsg, PopulationChangedMsg,
         RequestInventoryMsg,
         RequestOrganizationAtCellMsg,
-        RoadChunkSdfUpdateMsg, BuildingUpdateMsg, StreetsUpdateMsg, FieldsUpdateMsg, PaintFieldsMsg, SetRotationMsg, TendFieldsMsg,
+        RoadChunkSdfUpdateMsg, BuildingUpdateMsg, StreetsUpdateMsg, FieldsUpdateMsg, DomainMsg, EraseStreetMsg, PaintFieldsMsg, SetRotationMsg, TendFieldsMsg,
         TerritoryBorderCellsMsg, TerritoryBorderSdfUpdateMsg, TerritoryContourUpdateMsg,
         UnitPositionUpdatedMsg, UnitProfessionChangedMsg, UnitSlotUpdatedMsg,
         UnitWorkStatusUpdateMsg,
@@ -148,6 +148,8 @@ impl Plugin for ProtocolPlugin {
             .add_direction(NetworkDirection::ServerToClient);
         app.register_message::<StreetsUpdateMsg>()
             .add_direction(NetworkDirection::ServerToClient);
+        app.register_message::<DomainMsg>()
+            .add_direction(NetworkDirection::ServerToClient);
         app.register_message::<FieldsUpdateMsg>()
             .add_direction(NetworkDirection::ServerToClient);
         app.register_message::<TerritoryContourUpdateMsg>()
@@ -207,6 +209,8 @@ impl Plugin for ProtocolPlugin {
         app.register_message::<StopWorkMsg>()
             .add_direction(NetworkDirection::ClientToServer);
         app.register_message::<EquipItemMsg>()
+            .add_direction(NetworkDirection::ClientToServer);
+        app.register_message::<EraseStreetMsg>()
             .add_direction(NetworkDirection::ClientToServer);
         app.register_message::<PaintFieldsMsg>()
             .add_direction(NetworkDirection::ClientToServer);

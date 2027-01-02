@@ -1,7 +1,7 @@
 //! Where a plant may be grown, and what it would give there. The client foretells with it, the
 //! server decides with it.
 
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use bevy::math::Vec2;
 use hexx::HexLayout;
@@ -10,110 +10,67 @@ use super::{Climate, FARMING, Plant, growth_per_day, harvest, planting_hours, st
 use crate::goods::temperature;
 use crate::grid::GridCell;
 use crate::ground::{chance, to_ground};
-use crate::{BiomeTypeEnum, StreetData};
+use crate::StreetData;
+use crate::territory::{self, Land, Rank, Wanted, reach, stand};
 
 /// Cells that one gesture may paint.
 pub const MAX_PAINTED: usize = 200;
 
 const DAYS: f64 = 365.0;
 
-/// What a cell is now.
-#[derive(Debug, Clone, Copy)]
-pub struct Land {
-    pub biome: BiomeTypeEnum,
-    /// Temperature of the year, in °C.
-    pub mean: f64,
-    /// Something stands there, a site included.
-    pub built: bool,
-    pub field: bool,
-    /// A street goes through its centre.
-    pub street: bool,
-}
-
 /// Why nothing can be grown on a cell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Refusal {
-    Built,
-    /// Water, ice, or a land nobody has seen.
+    /// What holds for all that is put on the map.
+    Place(territory::Refusal),
+    /// Ice, or a land where nothing lives.
     Barren,
     TooCold,
     /// For a fruit tree.
     TooHot,
     NoFarm,
-    NoRoad,
-    /// From the road, through the other fields.
-    TooFar,
 }
 
-/// For each cell of a gesture, its distance to the nearest farm, or what forbids it.
+impl From<territory::Refusal> for Refusal {
+    fn from(why: territory::Refusal) -> Self {
+        Self::Place(why)
+    }
+}
+
+/// For each cell of a gesture, its distance to the nearest farm, or what forbids it. `mean` is the
+/// temperature of the year, in °C. A field already there may get another plant wherever it is.
 pub fn survey(
     cells: &[GridCell],
     plant: Plant,
     farms: &[GridCell],
     land: impl Fn(&GridCell) -> Option<Land>,
+    mean: impl Fn(&GridCell) -> Option<f64>,
 ) -> Vec<Result<u32, Refusal>> {
     // Whole chunks have the same climate.
     let mut suits: HashMap<u64, Result<(), Refusal>> = HashMap::new();
     let mut alone = |cell: &GridCell| {
-        let land = land(cell).ok_or(Refusal::Barren)?;
-        if land.built {
-            return Err(Refusal::Built);
+        let unknown = territory::Refusal::Unknown;
+        let (here, mean) = (land(cell).ok_or(unknown)?, mean(cell).ok_or(unknown)?);
+        if !here.field {
+            stand(cell, Wanted::Field, Rank::City, &land)?;
         }
-        starting_fertility(land.biome).ok_or(Refusal::Barren)?;
-        (*suits.entry(land.mean.to_bits()).or_insert_with(|| suits_climate(plant, land.mean)))?;
+        starting_fertility(here.biome).ok_or(Refusal::Barren)?;
+        (*suits.entry(mean.to_bits()).or_insert_with(|| suits_climate(plant, mean)))?;
         let far = |farm: &GridCell| farm.to_hex().unsigned_distance_to(cell.to_hex());
         farms.iter().map(far).min().ok_or(Refusal::NoFarm)
     };
-    let mut found: Vec<_> = cells.iter().map(&mut alone).collect();
+    let found: Vec<_> = cells.iter().map(&mut alone).collect();
 
+    // The fields of the gesture give way to one another.
     let kept = cells.iter().zip(&found).filter(|(_, found)| found.is_ok()).map(|(cell, _)| *cell);
-    let roads = roads(kept.collect(), &land);
-    for (cell, found) in cells.iter().zip(&mut found) {
-        if found.is_ok() {
-            *found = match roads.get(cell) {
-                None => Err(Refusal::NoRoad),
-                Some(&steps) if steps > FARMING.road_depth => Err(Refusal::TooFar),
-                _ => *found,
-            };
-        }
-    }
-    found
-}
-
-/// How many cells from a street each field is, old or new: 1 beside it. Fields give way to one
-/// another; those that no street reaches are not there.
-fn roads(new: HashSet<GridCell>, land: &impl Fn(&GridCell) -> Option<Land>) -> HashMap<GridCell, u32> {
-    let has_street = |cell: &GridCell| land(cell).is_some_and(|land| land.street);
-    let mut fields = new.clone();
-    let mut left: Vec<_> = new.into_iter().collect();
-    while let Some(cell) = left.pop() {
-        for next in cell.neighbors() {
-            if !fields.contains(&next) && land(&next).is_some_and(|land| land.field) {
-                fields.insert(next);
-                left.push(next);
-            }
-        }
-    }
-    let mut steps = HashMap::new();
-    let mut beside = VecDeque::new();
-    for cell in &fields {
-        if has_street(cell) {
-            steps.insert(*cell, 0);
-            beside.push_front(*cell);
-        } else if cell.neighbors().iter().any(has_street) {
-            steps.insert(*cell, 1);
-            beside.push_back(*cell);
-        }
-    }
-    while let Some(cell) = beside.pop_front() {
-        for next in cell.neighbors() {
-            if fields.contains(&next) && !steps.contains_key(&next) {
-                steps.insert(next, steps[&cell] + 1);
-                beside.push_back(next);
-            }
-        }
-    }
-    steps
+    let kept: HashSet<_> = kept.collect();
+    let sown = |cell: &GridCell| land(cell).map(|here| Land { field: here.field || kept.contains(cell), ..here });
+    let reached = |(cell, found): (&GridCell, Result<u32, Refusal>)| {
+        let distance = found?;
+        reach(cell, Wanted::Field, &sown)?;
+        Ok(distance)
+    };
+    cells.iter().zip(found).map(reached).collect()
 }
 
 /// Whether a plant can give anything where the mean of the year is `mean` °C.
@@ -246,9 +203,11 @@ mod tests {
     use super::super::tests::catalogue;
     use super::*;
     use crate::constants::{HEX_RATIO, HEX_SIZE};
+    use crate::territory::Owner;
+    use crate::{BiomeTypeEnum, BuildingTypeEnum};
 
     const MEADOW: Land =
-        Land { biome: BiomeTypeEnum::Grassland, mean: 10.0, built: false, field: false, street: false };
+        Land { biome: BiomeTypeEnum::Grassland, owner: Owner::Us, built: None, field: false, street: false };
 
     fn at(q: i32) -> GridCell {
         GridCell { q, r: 0 }
@@ -260,24 +219,32 @@ mod tests {
         let wheat = farming.plant(1).unwrap();
         // A line of cells: the street goes through 0, a house stands on 3.
         let land = |cell: &GridCell| {
-            let built = *cell == at(3);
+            let built = (*cell == at(3)).then_some(BuildingTypeEnum::HuttePalierI);
             (cell.q < 20).then_some(Land { built, street: *cell == at(0), ..MEADOW })
         };
+        let survey = |cells: &[GridCell], farms: &[GridCell], land: &dyn Fn(&GridCell) -> Option<Land>| {
+            super::survey(cells, wheat, farms, land, |_| Some(10.0))
+        };
         let line: Vec<_> = (0..5).map(at).collect();
-        let found = survey(&line, wheat, &[at(-2)], land);
-        use Refusal::*;
-        assert_eq!(found, [Ok(2), Ok(3), Ok(4), Err(Built), Err(NoRoad)]);
-        assert_eq!(survey(&line[..1], wheat, &[], land), [Err(NoFarm)]);
+        let found = survey(&line, &[at(-2)], &land);
+        use territory::Refusal::*;
+        let (taken, alone) = (Err(Refusal::Place(Occupied)), Err(Refusal::Place(NoStreet)));
+        assert_eq!(found, [Ok(2), Ok(3), Ok(4), taken, alone]);
+        assert_eq!(survey(&line[..1], &[], &land), [Err(Refusal::NoFarm)]);
         // Without the house, the road serves five fields in a row.
-        let open = |cell: &GridCell| land(cell).map(|land| Land { built: false, ..land });
+        let open = |cell: &GridCell| land(cell).map(|land| Land { built: None, ..land });
         let line: Vec<_> = (0..8).map(at).collect();
-        let found = survey(&line, wheat, &[at(-1)], open);
-        assert_eq!(found[5..], [Ok(6), Err(TooFar), Err(TooFar)]);
+        let found = survey(&line, &[at(-1)], &open);
+        let deep = Err(Refusal::Place(TooDeep));
+        assert_eq!(found[5..], [Ok(6), deep, deep]);
         // Fields already there are a way too.
         let fields = |cell: &GridCell| open(cell).map(|land| Land { field: (1..5).contains(&cell.q) && cell.r == 0, ..land });
-        assert_eq!(survey(&[at(5)], wheat, &[at(-1)], fields), [Ok(6)]);
-        assert_eq!(survey(&[at(5)], wheat, &[at(-1)], open), [Err(NoRoad)]);
-        assert_eq!(survey(&[at(25)], wheat, &[at(-1)], open), [Err(Barren)]);
+        assert_eq!(survey(&[at(5)], &[at(-1)], &fields), [Ok(6)]);
+        assert_eq!(survey(&[at(5)], &[at(-1)], &open), [alone]);
+        assert_eq!(survey(&[at(25)], &[at(-1)], &open), [Err(Refusal::Place(Unknown))]);
+        // Those left outside the domain may change their plant, but not spread.
+        let lost = |cell: &GridCell| fields(cell).map(|land| Land { owner: Owner::Nobody, ..land });
+        assert_eq!(survey(&[at(2), at(5)], &[at(-1)], &lost), [Ok(3), Err(Refusal::Place(Outside))]);
     }
 
     #[test]

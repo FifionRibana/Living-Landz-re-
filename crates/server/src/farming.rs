@@ -1,57 +1,30 @@
 //! What players do with the fields. The rules are in `shared::farming`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
-use shared::StreetData;
 use shared::farming::{
-    Climate, FARMING, Field, FieldState, Land, MAX_PAINTED, Refusal, row_angles, starting_fertility, survey,
+    Climate, Field, FieldState, MAX_PAINTED, Refusal, row_angles, starting_fertility, survey,
 };
-use shared::grid::{CellData, GridCell};
+use shared::grid::GridCell;
 use shared::protocol::messages::PaintFieldsMsg;
-use shared::{BuildingTypeEnum, TerrainChunkId};
+use shared::{BuildingTypeEnum, territory};
 use sqlx::PgConnection;
 
 use crate::action_processor::ActionProcessor;
-use crate::database::tables::{hold_field, hold_land, load_fields, save_field};
+use crate::database::tables::{hold_field, hold_land, save_field};
 use crate::networking::server::bridge::BridgeEvent;
-use crate::road::streets_around;
 
 fn failed(e: sqlx::Error) -> String {
     format!("Erreur DB: {e}")
 }
 
-fn why(refusal: Refusal) -> String {
+fn why(refusal: Refusal, place: impl Fn(territory::Refusal) -> String) -> String {
     match refusal {
-        Refusal::Built => "Une case est bâtie".into(),
+        Refusal::Place(why) => place(why),
         Refusal::Barren => "Rien ne pousse sur une de ces cases".into(),
         Refusal::TooCold => "Il fait trop froid ici pour cette plante".into(),
         Refusal::TooHot => "Il fait trop chaud ici pour cette plante".into(),
         Refusal::NoFarm => "Il faut d'abord une ferme".into(),
-        Refusal::NoRoad => "Un champ doit toucher une rue, ou un champ qui en touche une".into(),
-        Refusal::TooFar => format!("Une case est à plus de {} cases de la rue", FARMING.road_depth),
-    }
-}
-
-/// The cells a gesture is judged on, and what the server knows of them.
-struct Around {
-    cells: HashMap<GridCell, CellData>,
-    means: HashMap<TerrainChunkId, f64>,
-    fields: HashMap<GridCell, Field>,
-    built: HashSet<GridCell>,
-    streets: Vec<StreetData>,
-    crossed: HashSet<GridCell>,
-}
-
-impl Around {
-    fn land(&self, cell: &GridCell) -> Option<Land> {
-        let data = self.cells.get(cell)?;
-        Some(Land {
-            biome: data.biome,
-            mean: self.means[&data.chunk],
-            built: self.built.contains(cell),
-            field: self.fields.contains_key(cell),
-            street: self.crossed.contains(cell),
-        })
     }
 }
 
@@ -104,13 +77,15 @@ impl ActionProcessor {
         };
 
         let plant = self.game_state.farming.plant(id).ok_or("Cette plante est inconnue")?;
-        let around = self.look_around(&mut tx, &cells).await?;
+        let around = self.look_around(&mut tx, lord, &cells).await?;
         // Painted again with the same plant, a field goes on as it is.
         cells.retain(|cell| around.fields.get(cell).is_none_or(|field| field.crop != Some(id)));
         let farms = farms(&mut tx, lord).await.map_err(failed)?;
         let places: Vec<_> = farms.iter().map(|(_, cell)| *cell).collect();
-        if let Some(refusal) = survey(&cells, plant, &places, |cell| around.land(cell)).into_iter().find_map(Result::err) {
-            return Err(why(refusal));
+        let mean = |cell: &GridCell| around.means.get(&around.cells.get(cell)?.chunk).copied();
+        let found = survey(&cells, plant, &places, |cell| around.land(cell), mean);
+        if let Some((cell, refusal)) = cells.iter().zip(found).find_map(|(cell, found)| Some((cell, found.err()?))) {
+            return Err(why(refusal, |why| around.phrase(cell, why)));
         }
         let beside = |cell: &GridCell| {
             around.fields.get(cell).filter(|field| field.crop == Some(id)).map(|field| field.row_angle)
@@ -161,40 +136,6 @@ impl ActionProcessor {
         let now = now();
         field.pass(plant, &climate, ((now - field.computed_at) / 86_400.0).max(0.0));
         field.computed_at = now;
-    }
-
-    /// The chunks of these cells and those that touch them.
-    async fn look_around(&self, db: &mut PgConnection, cells: &[GridCell]) -> Result<Around, String> {
-        let chunks: HashSet<TerrainChunkId> = cells
-            .iter()
-            .map(|cell| cell.to_chunk_id(&self.grid_config.layout))
-            .collect::<HashSet<_>>()
-            .into_iter()
-            .flat_map(|TerrainChunkId { x, y }| {
-                (-1..=1).flat_map(move |i| (-1..=1).map(move |j| TerrainChunkId { x: x + i, y: y + j }))
-            })
-            .collect();
-        let mut around = Around {
-            cells: HashMap::new(),
-            means: HashMap::new(),
-            fields: HashMap::new(),
-            built: built_cells(db, &chunks).await.map_err(failed)?,
-            streets: Vec::new(),
-            crossed: HashSet::new(),
-        };
-        for chunk in chunks {
-            around.means.insert(chunk, self.world.chunk_mean(&chunk));
-            let known = self.db_tables.cells.load_chunk_cells(&chunk).await.map_err(|e| e.to_string())?;
-            around.cells.extend(known.into_iter().map(|cell| (cell.cell, cell)));
-            let fields = load_fields(db, chunk).await.map_err(failed)?;
-            around.fields.extend(fields.into_iter().filter(|field| !field.is_left()).map(|field| (field.cell, field)));
-            let segments = self.db_tables.road_segments.load_road_segments_with_neighbors(chunk.x, chunk.y).await;
-            around.streets.extend(streets_around(segments.map_err(|e| e.to_string())?, &chunk));
-        }
-        // A cell on the edge is known by its two chunks.
-        around.cells.retain(|_, data| around.means.contains_key(&data.chunk));
-        around.crossed = around.streets.iter().flat_map(|street| street.cells).collect();
-        Ok(around)
     }
 
     /// The fields of a domain that ends go back to the grass.
@@ -271,19 +212,4 @@ pub(crate) async fn farms(db: &mut PgConnection, lord: u64) -> Result<Vec<(u64, 
     .fetch_all(db)
     .await?;
     Ok(farms.into_iter().map(|(id, q, r)| (id as u64, GridCell { q, r })).collect())
-}
-
-async fn built_cells(
-    db: &mut PgConnection,
-    chunks: &HashSet<TerrainChunkId>,
-) -> Result<HashSet<GridCell>, sqlx::Error> {
-    let cells: Vec<(i32, i32)> = sqlx::query_as(
-        "SELECT cell_q, cell_r FROM buildings.buildings_base
-         WHERE (chunk_x, chunk_y) IN (SELECT * FROM unnest($1::int[], $2::int[]))",
-    )
-    .bind(chunks.iter().map(|chunk| chunk.x).collect::<Vec<_>>())
-    .bind(chunks.iter().map(|chunk| chunk.y).collect::<Vec<_>>())
-    .fetch_all(db)
-    .await?;
-    Ok(cells.into_iter().map(|(q, r)| GridCell { q, r }).collect())
 }

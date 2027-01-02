@@ -24,6 +24,7 @@ mod keeping;
 mod outlook;
 mod population;
 mod road;
+mod siting;
 mod units;
 mod upkeep;
 mod utils;

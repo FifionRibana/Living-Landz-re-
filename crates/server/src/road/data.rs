@@ -188,6 +188,35 @@ impl RoadSegment {
     }
 }
 
+/// What is left of a segment without the pieces of this way, if it loses some.
+pub fn pieces_left(segment: &RoadSegment, way: &[GridCell]) -> Option<Vec<RoadSegment>> {
+    let gone = |pair: &[GridCell]| way.windows(2).any(|w| w == pair || (w[0] == pair[1] && w[1] == pair[0]));
+    let mut left = vec![vec![*segment.cell_path.first()?]];
+    for pair in segment.cell_path.windows(2) {
+        match gone(pair) {
+            true => left.push(vec![pair[1]]),
+            false => left.last_mut()?.push(pair[1]),
+        }
+    }
+    if left.len() == 1 {
+        return None;
+    }
+    let config = RoadConfig::default();
+    let segment_of = |cells: Vec<GridCell>| {
+        let centers: Vec<Vec2> = cells.iter().map(cell_center).collect();
+        RoadSegment {
+            id: 0,
+            start_cell: cells[0],
+            end_cell: cells[cells.len() - 1],
+            points: super::generate_path_spline(&centers, config.samples_per_segment),
+            cell_path: cells,
+            importance: segment.importance,
+            road_type: segment.road_type.clone(),
+        }
+    };
+    Some(left.into_iter().filter(|cells| cells.len() > 1).map(segment_of).collect())
+}
+
 /// The streets in a chunk and up to two cells around it: the houses near its edge depend on
 /// them.
 pub fn streets_around(mut segments: Vec<RoadSegment>, chunk: &TerrainChunkId) -> Vec<StreetData> {
@@ -326,6 +355,21 @@ mod tests {
         let long = streets_around(vec![segment(2, &path)], &ORIGIN);
         assert_eq!(short[..2], long[..2]);
         assert_ne!(short[2], long[2]);
+    }
+
+    #[test]
+    fn a_street_erased_in_its_middle_leaves_both_ends() {
+        let whole = segment(1, &[(3, 3), (4, 3), (5, 2), (6, 2), (7, 1)]);
+        let at = |i: usize| whole.cell_path[i];
+        let paths = |way: &[GridCell]| {
+            let left = pieces_left(&whole, way)?;
+            assert!(left.iter().all(|one| one.start_cell == one.cell_path[0] && one.points.len() > 8));
+            Some(left.into_iter().map(|one| one.cell_path).collect::<Vec<_>>())
+        };
+        assert_eq!(paths(&[at(3), at(2)]), Some(vec![vec![at(0), at(1), at(2)], vec![at(3), at(4)]]));
+        assert_eq!(paths(&[at(2), at(3), at(4)]), Some(vec![vec![at(0), at(1), at(2)]]));
+        assert_eq!(paths(&whole.cell_path), Some(vec![]));
+        assert_eq!(paths(&[at(0), at(2)]), None);
     }
 
     #[test]

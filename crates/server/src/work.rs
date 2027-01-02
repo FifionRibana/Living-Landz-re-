@@ -458,6 +458,8 @@ impl ActionProcessor {
         if ease == 0.0 {
             return Err("Ce bâtiment est fermé : il faut d'abord le réparer".into());
         }
+        // No street leads there: people work, but less well.
+        let ease = ease * self.ease_of_way(standing.as_ref()).await?;
         let lines = standing.map(|standing| standing.production_lines());
         {
             let actions = self.active_actions.read().await;
@@ -543,7 +545,8 @@ impl ActionProcessor {
                 }
                 let seconds = f64::from(recipe.craft_duration_seconds)
                     * f64::from(quantity)
-                    * pace.rule().time;
+                    * pace.rule().time
+                    * (1.0 + self.lost_to_market(cell).await?);
                 Ok(Plan {
                     name: self.game_state.item_name(recipe.result_item_id, FRENCH),
                     hours: seconds / 3600.0 / speed_of(&workers, skill) / ease,

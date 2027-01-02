@@ -11,7 +11,7 @@ use shared::protocol::components::LordLook;
 use crate::wildlife::Keeper;
 use crate::work::{Order, Post};
 use crate::world;
-use crate::world::placement::{can_grow, can_lay_street, place_anyhow, show_building};
+use crate::world::placement::{can_lay_street, place_anyhow, show_building};
 use crate::world::resources::WorldGlobalState;
 use shared::grid::GridCell;
 use shared::protocol::ColorData;
@@ -181,6 +181,9 @@ pub fn start_action_rpc_handler(
                 ActionRequest::PaintFields { player_id, asked } => {
                     action_processor.paint_fields(player_id, asked).await;
                 }
+                ActionRequest::EraseStreet { player_id, asked } => {
+                    action_processor.erase_street(player_id, asked).await;
+                }
                 ActionRequest::SetUpkeep { player_id, rule } => {
                     action_processor.set_upkeep(player_id, rule).await;
                 }
@@ -223,6 +226,7 @@ pub fn start_action_rpc_handler(
                         wildlife.watch(player_id).await;
                     }
                     fights.watch(player_id).await;
+                    action_processor.show_domain(player_id).await;
                 }
                 ActionRequest::PlayerLeft { player_id } => {
                     if let Some(wildlife) = &wildlife {
@@ -275,6 +279,7 @@ pub fn start_action_rpc_handler(
                         &grid_config,
                         &dev_config,
                         &world_global_state,
+                        &action_processor,
                     )
                     .await;
                 }
@@ -561,7 +566,11 @@ async fn handle_build_building(
     };
 
     // 2. The land must be free
-    if let Err(reason) = can_build_on(db_tables, lord_unit_id, cell, building_type).await {
+    let free = match db_tables.pool.acquire().await {
+        Ok(mut db) => action_processor.check_building(&mut db, lord_unit_id, cell, building_type).await,
+        Err(e) => Err(format!("Erreur DB: {e}")),
+    };
+    if let Err(reason) = free {
         bridge_sender.send(BridgeEvent::SendActionError { player_id, reason });
         return;
     }
@@ -683,38 +692,6 @@ async fn handle_build_building(
     }
 }
 
-/// Why a lord cannot build on a cell, if so: another domain's land, or something already there
-/// that is not the same building, which grows.
-/// Trees make way.
-async fn can_build_on(
-    db_tables: &DatabaseTables,
-    lord_id: u64,
-    cell: GridCell,
-    kind: BuildingTypeEnum,
-) -> Result<(), String> {
-    let elsewhere: bool = sqlx::query_scalar(
-        "SELECT EXISTS (
-            SELECT 1 FROM organizations.territory_cells tc
-            JOIN organizations.organizations o ON o.id = tc.organization_id
-            WHERE tc.cell_q = $1 AND tc.cell_r = $2 AND o.leader_unit_id IS DISTINCT FROM $3
-        )",
-    )
-    .bind(cell.q)
-    .bind(cell.r)
-    .bind(lord_id as i64)
-    .fetch_one(&db_tables.pool)
-    .await
-    .map_err(|e| format!("Erreur DB: {e}"))?;
-    if elsewhere {
-        return Err("Cette terre appartient à un autre domaine".to_string());
-    }
-    if is_field(&db_tables.pool, cell).await.map_err(|e| format!("Erreur DB: {e}"))? {
-        return Err(IS_FIELD.to_string());
-    }
-    let standing = db_tables.buildings.load_on(&cell).await?;
-    standing.map_or(Ok(()), |building| can_grow(&building, kind).map(|_| ()))
-}
-
 // ─── BuildRoad ───────────────────────────────────────────────────────
 
 async fn handle_build_road(
@@ -741,11 +718,13 @@ async fn handle_build_road(
         end_cell.r
     );
 
-    let free = match crate::road::street_path(start_cell, end_cell) {
-        Ok(path) => can_lay_street(db_tables, &grid_config.layout, &path).await,
-        Err(reason) => Err(reason),
+    let check = async {
+        let path = crate::road::street_path(start_cell, end_cell)?;
+        let lord = action_processor.find_lord_unit_id(player_id).await?.ok_or("Aucun seigneur trouvé")?;
+        action_processor.check_street(lord, &path).await?;
+        can_lay_street(db_tables, &grid_config.layout, &path).await
     };
-    if let Err(reason) = free {
+    if let Err(reason) = check.await {
         let reason = format!("La rue n'est pas tracée. {reason}");
         bridge_sender.send(BridgeEvent::SendActionError { player_id, reason });
         return;
@@ -1246,6 +1225,7 @@ async fn handle_found_hamlet(
     grid_config: &Arc<shared::grid::GridConfig>,
     dev_config: &DevConfig,
     world: &Arc<WorldGlobalState>,
+    action_processor: &Arc<ActionProcessor>,
 ) {
     tracing::info!("Player {} requesting to found a hamlet", player_id);
 
@@ -1310,6 +1290,7 @@ async fn handle_found_hamlet(
     let db_tables = db_tables.clone();
     let grid_config = grid_config.clone();
     let world = world.clone();
+    let action_processor = action_processor.clone();
     tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(duration_ms)).await;
         finish_hamlet(
@@ -1323,6 +1304,7 @@ async fn handle_found_hamlet(
             &world,
         )
         .await;
+        action_processor.show_land_taken(cell).await;
     });
 }
 
@@ -1950,6 +1932,7 @@ async fn handle_destroy_building(
     }
 
     show_building(db_tables, bridge_sender, cell).await;
+    action_processor.show_domain(player_id).await;
     action_processor.show_worn(player_id, None).await;
     // What was in it is theirs again.
     action_processor.show_stock(player_id, lord.id).await;
@@ -2040,6 +2023,8 @@ async fn handle_liquidate_organization(
         y: r.get("chunk_y"),
     })
     .collect();
+
+    let land = db_tables.organizations.load_territory_cells(org_id).await.unwrap_or_default();
 
     // Order matters: the fields know their farms and the buildings their territory
     action_processor.leave_fields(org_id).await;
@@ -2135,4 +2120,8 @@ async fn handle_liquidate_organization(
         organization_id: org_id,
         affected_chunks,
     });
+    action_processor.show_domain(player_id).await;
+    if let Some(cell) = land.first() {
+        action_processor.show_land_taken(*cell).await;
+    }
 }

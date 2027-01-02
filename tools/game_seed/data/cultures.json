@@ -11,7 +11,6 @@
     "farm_near": 3,
     "farm_far": 6,
     "travel_per_cell": 0.07,
-    "road_depth": 5,
     "orchard_first_days": 60,
     "orchard_full_days": 120,
     "orchard_h": 3.5,

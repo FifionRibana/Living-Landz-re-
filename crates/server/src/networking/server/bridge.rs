@@ -5,7 +5,7 @@ use shared::{
     TerrainChunkId,
 };
 use shared::protocol::InventoryItemData;
-use shared::protocol::messages::{EquipItemMsg, PaintFieldsMsg, ProtectMsg, SetRotationMsg, TendFieldsMsg};
+use shared::protocol::messages::{DomainMsg, EquipItemMsg, EraseStreetMsg, PaintFieldsMsg, ProtectMsg, SetRotationMsg, TendFieldsMsg};
 use shared::protocol::combat::FightChoiceMsg;
 use shared::protocol::components::LordLook;
 use shared::protocol::people::{ForecastMsg, PeopleMsg, RequestForecastMsg};
@@ -177,6 +177,10 @@ pub enum BridgeEvent {
         named_unit_count: i32,
         population_capacity: i32,
         immigrant: Option<shared::UnitData>,
+    },
+    SendDomain {
+        player_id: u64,
+        domain: DomainMsg,
     },
     SendHamletFounded {
         player_id: u64,
@@ -400,6 +404,10 @@ pub enum ActionRequest {
     SetRotation {
         player_id: u64,
         asked: SetRotationMsg,
+    },
+    EraseStreet {
+        player_id: u64,
+        asked: EraseStreetMsg,
     },
     PaintFields {
         player_id: u64,

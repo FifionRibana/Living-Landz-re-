@@ -17,6 +17,7 @@ pub mod keeping;
 pub mod outlook;
 pub mod population;
 pub mod road;
+pub mod siting;
 pub mod units;
 pub mod upkeep;
 pub mod utils;

@@ -273,7 +273,7 @@ impl ActionProcessor {
         }
         // An object is repaired in the workshop, a building where it stands.
         let ease = match job.target {
-            RepairTarget::Object(_) => ease_of(standing.as_ref()),
+            RepairTarget::Object(_) => ease_of(standing.as_ref()) * self.ease_of_way(standing.as_ref()).await?,
             RepairTarget::Building(_) => 1.0,
         };
         let plan = Plan {
@@ -582,6 +582,7 @@ impl ActionProcessor {
             if let Ok(Some(player)) = player {
                 self.show_worn(player as u64, None).await;
                 if closed {
+                    self.show_domain(player as u64).await;
                     self.send_population_update(player as u64).await;
                 }
             }
