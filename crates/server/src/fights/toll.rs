@@ -148,6 +148,12 @@ impl Fights {
             readers.push((*player, lord));
         }
 
+        if players.len() == 1 {
+            let raiders = battle.groups.iter().filter(|group| group.side == 1);
+            let missing: u32 = raiders.map(|group| group.first.saturating_sub(group.count)).sum();
+            report.push(format!("{} : {missing} hors de combat.", sides[1]));
+        }
+
         // Their work first: it still counts them.
         let dead = |side: usize| {
             let dead = ends.iter().filter(move |end| end.0 == side && end.3 == Aftermath::Dead);
@@ -198,7 +204,9 @@ fn headline(sides: &[String; 2], winner: Option<usize>) -> String {
     let Some(winner) = winner else {
         return format!("{} et {} se sont battus sans se départager : chacun garde le terrain qu'il tient.", sides[0], sides[1]);
     };
-    format!("{} : bataille gagnée contre {}.", sides[winner], sides[1 - winner])
+    let beaten = &sides[1 - winner];
+    let beaten = beaten.strip_prefix("Les ").map_or_else(|| beaten.clone(), |them| format!("les {them}"));
+    format!("{} : bataille gagnée contre {beaten}.", sides[winner])
 }
 
 /// « Aldric : 2 morts (Odon, Jehan), 1 blessé (Mahaut), aucun dispersé. »

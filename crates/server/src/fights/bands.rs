@@ -106,7 +106,7 @@ impl Fights {
             };
             let given = |one: &Worker| one.name.split(' ').next().unwrap_or_default().to_string();
             let band = Band {
-                name: officer.map_or_else(|| format!("Gens de {}", given(first)), |one| given(one)),
+                name: officer.map_or_else(|| format!("la bande de {}", given(first)), |one| given(one)),
                 face,
                 posture: officer.and_then(|one| stances.get(&one.id)).copied().unwrap_or_default().posture,
                 officer: officer.map(|one| one.id),
@@ -156,9 +156,9 @@ pub(super) fn raiders(count: u32, at: GridCell) -> Vec<(Band, Group)> {
         (band, Group::new(1, kind, body.clone(), count, at, Some(officer)))
     };
     let all = [
-        band("Pillards", GroupKind::Infantry, &foot, count - archers - second),
-        band("Archers pillards", GroupKind::Archers, &bow, archers),
-        band("Rôdeurs", GroupKind::Infantry, &foot, second),
+        band("la bande de pillards", GroupKind::Infantry, &foot, count - archers - second),
+        band("la bande d'archers", GroupKind::Archers, &bow, archers),
+        band("la bande de rôdeurs", GroupKind::Infantry, &foot, second),
     ];
     all.into_iter().filter(|(_, group)| group.count > 0).collect()
 }
@@ -178,8 +178,10 @@ pub(super) fn settle(groups: &mut [Group], ground: &HashMap<GridCell, String>) -
         };
         let around = wanted.to_hex().range(PLACE_REACH as u32).map(|hex| GridCell::from_hex(&hex));
         let free = around.filter(|cell| !blocked(cell) && !placed.iter().any(|other| other.heart() == *cell));
+        // A cell between two groups of a side, for those who spread and to read them on the map.
+        let crowd = |cell: GridCell| placed.iter().filter(|other| steps(other.heart(), cell) < 2).count();
         // Far from the enemy first, then near their people.
-        let best = free.min_by_key(|cell| (-gap(*cell), steps(*cell, wanted), cell.q, cell.r));
+        let best = free.min_by_key(|cell| (-gap(*cell), crowd(*cell), steps(*cell, wanted), cell.q, cell.r));
         group.cells = vec![best.ok_or("Il n'y a pas la place de se battre ici")?];
     }
     Ok(())
@@ -246,7 +248,7 @@ mod tests {
             assert!(!water.contains_key(&one.heart()));
             for other in &groups[..i] {
                 let far = steps(one.heart(), other.heart());
-                assert!(far >= if one.side == other.side { 1 } else { APART }, "{far}");
+                assert!(far >= if one.side == other.side { 2 } else { APART }, "{far}");
             }
         }
     }
