@@ -91,3 +91,9 @@ impl GridCell {
         all
     }
 }
+
+/// How many steps there are between two cells.
+pub fn hex_distance(a: GridCell, b: GridCell) -> i32 {
+    let (q, r) = (a.q - b.q, a.r - b.r);
+    (q.abs() + r.abs() + (q + r).abs()) / 2
+}

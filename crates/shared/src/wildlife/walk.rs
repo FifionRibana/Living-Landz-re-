@@ -1,7 +1,7 @@
 use super::settings::{SUMMER, WOLF};
 use super::{Active, Avoided, Diet, Herd, Mood, Species, Temper, WILDLIFE};
 use crate::grid::GridCell;
-use crate::voronoi::hex_distance;
+use crate::grid::hex_distance;
 
 /// What a herd finds on a cell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

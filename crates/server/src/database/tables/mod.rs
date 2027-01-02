@@ -18,7 +18,6 @@ mod territory_contours_table;
 mod troops;
 pub mod types;
 mod units_table;
-mod voronoi_zones_table;
 mod wildlife;
 
 pub use actions_table::*;
@@ -40,5 +39,4 @@ pub use terrains_table::*;
 pub use territory_contours_table::*;
 pub use troops::*;
 pub use units_table::*;
-pub use voronoi_zones_table::*;
 pub use wildlife::*;

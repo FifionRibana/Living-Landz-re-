@@ -13,6 +13,7 @@ use crate::work::{Order, Post};
 use crate::world;
 use crate::world::placement::{can_lay_street, place_anyhow, show_building};
 use crate::world::resources::WorldGlobalState;
+use crate::world::territory::parcels;
 use shared::grid::GridCell;
 use shared::protocol::ColorData;
 use shared::{
@@ -1136,9 +1137,16 @@ async fn handle_create_lord(
             }
         };
 
-    let Some(starting_cell) =
-        crate::world::spawn::random_coast(world_global_state, &grid_config.layout)
-    else {
+    // Where they can found, if the coast still has such a place.
+    let mut born = None;
+    for _ in 0..20 {
+        born = crate::world::spawn::random_coast(world_global_state, &grid_config.layout);
+        let Some(cell) = born else { break };
+        if matches!(parcels::holder_near(&db_tables.pool, cell).await, Ok(None)) {
+            break;
+        }
+    }
+    let Some(starting_cell) = born else {
         bridge_sender.send(BridgeEvent::SendLordCreateError {
             player_id,
             reason: "Cette carte n'a pas de côte où naître".to_string(),
@@ -1314,16 +1322,8 @@ async fn can_found_hamlet(
     lord_id: u64,
     cell: GridCell,
 ) -> Result<(), String> {
-    let owner: Option<i64> = sqlx::query_scalar(
-        "SELECT organization_id FROM organizations.territory_cells WHERE cell_q = $1 AND cell_r = $2",
-    )
-    .bind(cell.q)
-    .bind(cell.r)
-    .fetch_optional(&db_tables.pool)
-    .await
-    .map_err(|e| format!("Erreur DB: {e}"))?;
-    if owner.is_some() {
-        return Err("Cette cellule appartient déjà à un territoire".to_string());
+    if let Some(name) = parcels::holder_near(&db_tables.pool, cell).await? {
+        return Err(format!("Trop près du domaine « {name} » : fondez plus loin"));
     }
 
     let led: Option<i64> = sqlx::query_scalar(
@@ -1343,6 +1343,22 @@ async fn can_found_hamlet(
         Some(id) => Err(format!("Vous avez déjà une organisation (ID: {id})")),
         None => Ok(()),
     }
+}
+
+/// The parcel of a new domain. Without land there is no domain.
+async fn claim_or_undo(db_tables: &DatabaseTables, org_id: u64, cell: GridCell) -> Result<Vec<GridCell>, String> {
+    let claimed = parcels::claim_home(&db_tables.pool, org_id, cell).await;
+    if let Err(e) = &claimed {
+        tracing::error!("Domain {org_id} is not founded: {e}");
+        let undone = sqlx::query("DELETE FROM organizations.organizations WHERE id = $1")
+            .bind(org_id as i64)
+            .execute(&db_tables.pool)
+            .await;
+        if let Err(e) = undone {
+            tracing::error!("Domain {org_id} stays without land: {e}");
+        }
+    }
+    claimed.map_err(|_| "Cette terre n'est pas libre".to_string())
 }
 
 /// One founding at a time, so that two of them never claim the same land.
@@ -1392,6 +1408,14 @@ async fn finish_hamlet(
                 player_id,
                 reason: format!("Échec de la création: {}", e),
             });
+            return;
+        }
+    };
+
+    let claimed_cells = match claim_or_undo(db_tables, org_id, cell).await {
+        Ok(cells) => cells,
+        Err(reason) => {
+            bridge_sender.send(BridgeEvent::SendHamletFoundError { player_id, reason });
             return;
         }
     };
@@ -1453,8 +1477,6 @@ async fn finish_hamlet(
         .bind(org_id as i64)
         .execute(&db_tables.pool)
         .await;
-
-    let claimed_cells = world::territory::claim_zone(db_tables, org_id, &cell).await;
 
     // Generate territory contours
     if let Ok(territory_cells) = db_tables.organizations.load_territory_cells(org_id).await
@@ -1687,7 +1709,10 @@ async fn handle_debug_create_organization(
 
     match db_tables.organizations.create_organization(request).await {
         Ok(org_id) => {
-            world::territory::claim_zone(db_tables, org_id, &cell).await;
+            if let Err(reason) = claim_or_undo(db_tables, org_id, cell).await {
+                bridge_sender.send(BridgeEvent::SendDebugError { player_id, reason });
+                return;
+            }
 
             // Generate contours
             if let Ok(territory_cells) = db_tables.organizations.load_territory_cells(org_id).await

@@ -14,6 +14,7 @@ use server::dev::DevConfig;
 use server::networking::server::bridge::{BridgeEvent, NetworkBridge, create_bridge};
 use server::road::RoadSegment;
 use server::world::resources::YmirMap;
+use server::world::territory::parcels::{Parcels, claim_home, give_old_domains_a_home, holder_near};
 use server::world::systems::{build_ymir_globals, setup_grid_config};
 use shared::grid::GridCell;
 use shared::protocol::messages::{DomainMsg, EraseStreetMsg};
@@ -203,6 +204,75 @@ async fn nobody_erases_the_street_of_another() {
         }
         let left: i64 = sqlx::query_scalar("SELECT count(*) FROM terrain.road_segments").fetch_one(&pool).await.unwrap();
         assert_eq!(left, 2);
+    })
+    .await;
+}
+
+/// Ana founds: a domain with one person at its head.
+async fn domain(pool: &PgPool, id: i64, at: GridCell) {
+    sqlx::query(
+        "INSERT INTO organizations.organizations (id, name, organization_type_id, leader_unit_id,
+             headquarters_cell_q, headquarters_cell_r) VALUES ($1, 'D' || $1, 1, 1, $2, $3)",
+    )
+    .bind(id)
+    .bind(at.q)
+    .bind(at.r)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_parcel_has_only_one_master() {
+    on_new_database("parcels", LAND, |pool| async move {
+        let parcels = Parcels::read(&pool).await.unwrap();
+        // Far from Ana and Bo, two cells of the same parcel and one of the next.
+        let first = cell(200, 200);
+        let whole = parcels.cells_of(parcels.parcel_of(first));
+        let beside = whole.iter().flat_map(|cell| cell.neighbors()).find(|next| !whole.contains(next)).unwrap();
+        assert_eq!(holder_near(&pool, first).await.unwrap(), None);
+        for (id, at) in [(3, first), (4, whole[0]), (5, beside)] {
+            domain(&pool, id, at).await;
+        }
+        let mut got = claim_home(&pool, 3, first).await.unwrap();
+        got.sort_by_key(|cell| (cell.q, cell.r));
+        let mut expected = whole.clone();
+        expected.sort_by_key(|cell| (cell.q, cell.r));
+        assert_eq!(got, expected);
+        assert_eq!(holder_near(&pool, whole[0]).await.unwrap().as_deref(), Some("D3"));
+        claim_home(&pool, 4, whole[0]).await.unwrap_err();
+        let held = "SELECT count(*) FROM organizations.territory_cells WHERE organization_id = 4";
+        assert_eq!(sqlx::query_scalar::<_, i64>(held).fetch_one(&pool).await.unwrap(), 0);
+        claim_home(&pool, 5, beside).await.unwrap();
+
+        // Ended, a domain leaves its parcel to others.
+        sqlx::query("DELETE FROM organizations.organizations WHERE id = 3").execute(&pool).await.unwrap();
+        claim_home(&pool, 4, whole[0]).await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_old_domain_keeps_its_cells() {
+    on_new_database("old_domains", LAND, |pool| async move {
+        let count = "SELECT organization_id, count(*) FROM organizations.territory_cells GROUP BY 1 ORDER BY 1";
+        let before: Vec<(i64, i64)> = sqlx::query_as(count).fetch_all(&pool).await.unwrap();
+        // Twice: the second time changes nothing.
+        for _ in 0..2 {
+            give_old_domains_a_home(&pool).await.unwrap();
+        }
+        let after: Vec<(i64, i64)> = sqlx::query_as(count).fetch_all(&pool).await.unwrap();
+        assert_eq!(before, after);
+        let homes: Vec<(i64, i16, bool)> =
+            sqlx::query_as("SELECT organization_id, steps, home FROM organizations.parcels ORDER BY 1")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        // Bo's twenty cells may all lie in the parcel of Ana.
+        assert_eq!(homes[0], (1, 0, true));
+        assert!(homes.len() <= 2);
+        // Nobody starts in what they only hold in part.
+        assert!(holder_near(&pool, cell(9, 9)).await.unwrap().is_some());
     })
     .await;
 }

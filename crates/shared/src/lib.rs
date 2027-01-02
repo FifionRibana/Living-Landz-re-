@@ -13,7 +13,6 @@ pub mod river_course;
 pub mod rivers;
 pub mod territory;
 pub mod types;
-pub mod voronoi;
 pub mod wildlife;
 
 pub use types::*;

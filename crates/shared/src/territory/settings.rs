@@ -13,6 +13,7 @@ pub static TERRITORY: LazyLock<Territory> = LazyLock::new(|| read(FILE).expect("
 
 pub struct Territory {
     pub placement: Placement,
+    pub parcels: Cut,
     pub ranks: Vec<RankName>,
     pub buildings: HashMap<BuildingTypeEnum, Needs>,
     pub(super) refusals: HashMap<String, String>,
@@ -27,6 +28,16 @@ pub struct Placement {
     pub field_depth: u32,
     pub isolated: Isolated,
     pub distance: Distance,
+}
+
+/// How the land is cut in parcels, in cells. The `world_seed` beside these two is the one of the
+/// reference: the real one is a secret of the database, that only the server reads.
+#[derive(Debug, Deserialize)]
+pub struct Cut {
+    /// Between two seeds before the jitter.
+    pub spacing: i32,
+    /// The largest move of a seed, on each axis.
+    pub jitter: i32,
 }
 
 /// What becomes of a building that no street reaches.
@@ -98,6 +109,7 @@ fn read(file: &str) -> Result<Territory, String> {
     #[derive(Deserialize)]
     struct File {
         placement: Placement,
+        parcels: Cut,
         ranks: Vec<RankName>,
         refusals: HashMap<String, String>,
         ground_fr: HashMap<Ground, String>,
@@ -120,6 +132,7 @@ fn read(file: &str) -> Result<Territory, String> {
         Some(slug) => Err(format!("{slug}: no such building")),
         None => Ok(Territory {
             placement: file.placement,
+            parcels: file.parcels,
             ranks: file.ranks,
             buildings,
             refusals: file.refusals,

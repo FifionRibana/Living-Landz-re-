@@ -302,29 +302,6 @@ impl OrganizationsTable {
     // TERRITORY
     // ========================================================================
 
-    /// Add a territory cell to the organization
-    pub async fn add_territory_cell(
-        &self,
-        organization_id: u64,
-        cell: &GridCell,
-    ) -> Result<(), String> {
-        sqlx::query(
-            r#"
-            INSERT INTO organizations.territory_cells
-            (organization_id, cell_q, cell_r)
-            VALUES ($1, $2, $3)
-            "#,
-        )
-        .bind(organization_id as i64)
-        .bind(cell.q)
-        .bind(cell.r)
-        .execute(&self.pool)
-        .await
-        .map_err(|e| format!("Failed to add territory cell: {}", e))?;
-
-        Ok(())
-    }
-
     /// Load all territory cells for an organization
     pub async fn load_territory_cells(
         &self,
