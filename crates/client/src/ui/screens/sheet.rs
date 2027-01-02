@@ -253,13 +253,14 @@ pub(super) fn update(
     mut last: Local<Option<GridCell>>,
     mut rooms: Local<Rooms>,
     grid: Res<GridConfig>,
+    battles: Res<super::battle::Battles>,
 ) {
     let cell = match view.get() {
         GameView::Cell => inside.cell(),
         GameView::Map => selected.ids.last().map(GridCell::from_hex),
         _ => None,
     }
-    .filter(|_| *overlay.get() == Overlay::None && !nav.closed);
+    .filter(|_| *overlay.get() == Overlay::None && !nav.closed && battles.now.is_none());
     if cell.is_some() && *last != cell {
         *last = cell;
         nav.page = Page::Overview;

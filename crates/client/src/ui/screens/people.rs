@@ -19,6 +19,8 @@ use super::pages::{STATS, Subject, Topic};
 use super::person::{link, task};
 use super::sheet::time_left;
 use super::todo::{face, state};
+use super::battle::Troops;
+use super::troops::{self, Muster};
 use super::{Drawn, Go, Group, Kit, Nav, Region, clock, fight, show};
 use crate::states::{GameView, Overlay};
 use crate::ui::resources::UnitSelectionState;
@@ -26,12 +28,13 @@ use crate::ui::text::{self, Key};
 use crate::ui::theme::{self, Theme};
 use crate::ui::widgets::*;
 
-const TABS: [(&str, Key); 5] = [
+const TABS: [(&str, Key); 6] = [
     ("pers", Key::Detail),
     ("liste", Key::List),
     ("assiette", Key::Needs),
     ("arbreg", Key::Families),
     ("ecole", Key::Training),
+    ("drapeau", Key::Troops),
 ];
 
 /// Where people wear something, as it is listed.
@@ -42,6 +45,8 @@ const SLOTS: [EquipmentSlotEnum; 9] = {
 
 /// The tab where a trade is chosen.
 pub const TRAINING: usize = 4;
+/// The tab where groups are made.
+pub const TROOPS: usize = 5;
 
 /// Titles and widths of the list. Tools wait for the server.
 const COLUMNS: [(Key, f32); 9] = [
@@ -82,6 +87,7 @@ pub struct People {
     pub trades: Vec<TradeLine>,
     pub lesson: Option<LessonView>,
     pub tree: Option<Tree>,
+    pub muster: Muster,
 }
 
 /// The wheel and the skill chosen on it.
@@ -144,6 +150,7 @@ pub(super) fn update(
     view: Res<State<GameView>>,
     overlay: Res<State<Overlay>>,
     chosen: Res<UnitSelectionState>,
+    troops: Res<Troops>,
 ) {
     let open = *view.get() == GameView::People && *overlay.get() != Overlay::Events;
     let screen = open.then(|| {
@@ -229,6 +236,7 @@ pub(super) fn update(
                 .kin
                 .or(person.map(|person| person.id))
                 .and_then(|id| tree(&facts, id)),
+            muster: troops::read(&facts, &troops.0, nav.at(Group::Troop)),
             tab: nav.at(Group::People),
             detail: nav.at(Group::Detail),
             filter: nav.at(Group::Filter),
@@ -588,6 +596,7 @@ impl Region for People {
                     });
                 });
             }
+            TROOPS => self.muster.draw(p, kit, &theme, &self.people, tabs_of),
             _ => {
                 tabs_of(p);
                 self.training(p, kit, &theme);

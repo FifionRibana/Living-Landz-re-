@@ -5,6 +5,7 @@ use bevy::window::PrimaryWindow;
 use shared::grid::GridCell;
 
 use super::alerts::{Alert, Heard, alerts, unheard};
+use super::battle::Battles;
 use super::facts::{Facts, Person};
 use super::{Drawn, Go, Kit, Nav, Region, at, show};
 use crate::grid::resources::SelectedHexes;
@@ -38,9 +39,10 @@ pub(super) fn update_buttons(
     nav: Res<Nav>,
     view: Res<State<GameView>>,
     overlay: Res<State<Overlay>>,
+    battles: Res<Battles>,
 ) {
-    let shown =
-        *view.get() == GameView::Map && !matches!(overlay.get(), Overlay::Region | Overlay::Events);
+    let shown = battles.now.is_none()
+        && *view.get() == GameView::Map && !matches!(overlay.get(), Overlay::Region | Overlay::Events);
     let buttons = shown.then(|| {
         let alerts = alerts(&facts);
         MapButtons {
@@ -133,8 +135,10 @@ pub(super) fn update_people(
     chosen: Res<UnitSelectionState>,
     center: Res<CurrentOrganization>,
     window: Single<&Window, With<PrimaryWindow>>,
+    battles: Res<Battles>,
 ) {
-    let shown = matches!(view.get(), GameView::Map | GameView::Cell)
+    let shown = battles.now.is_none()
+        && matches!(view.get(), GameView::Map | GameView::Cell)
         && !matches!(overlay.get(), Overlay::Region | Overlay::Events);
     let people = shown.then(|| {
         let cell = inside

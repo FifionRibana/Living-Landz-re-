@@ -251,6 +251,9 @@ fn happened(memory: &Memory, game: &GameDataCache) -> String {
             let foes = if *count > 1 { format!("{count} {foe}{}", if foe.ends_with('s') { "" } else { "s" }) } else { foe };
             with_wound(if *won { Key::BeatBeasts } else { Key::LostToBeasts }.with(foes), *wound)
         }
+        LifeEvent::Battle { against, won, wound } => {
+            with_wound(if *won { Key::WonABattle } else { Key::FoughtABattle }.with(against), *wound)
+        }
         LifeEvent::Duel { rival, won, wound } => {
             with_wound(if *won { Key::WonADuel } else { Key::LostADuel }.with(rival), *wound)
         }

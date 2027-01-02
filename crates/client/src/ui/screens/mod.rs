@@ -21,6 +21,7 @@ use crate::state::resources::{GameDataCache, WorldCache};
 use crate::states::{AppState, GameView, Overlay};
 
 pub mod alerts;
+pub mod battle;
 pub mod beasts;
 pub mod book;
 pub mod clock;
@@ -52,6 +53,7 @@ pub mod settings;
 pub mod sheet;
 pub mod time;
 pub mod todo;
+pub mod troops;
 pub mod works;
 
 /// Clicks are read after the map has: a button redrawn by its own click must not let it through.
@@ -72,6 +74,8 @@ impl Plugin for ScreensPlugin {
             .init_resource::<fields::Fields>()
             .init_resource::<fight::Fights>()
             .init_resource::<lords::Lords>()
+            .init_resource::<battle::Battles>()
+            .init_resource::<battle::Troops>()
             .configure_sets(
                 Update,
                 ScreenSet
@@ -109,7 +113,7 @@ impl Plugin for ScreensPlugin {
                         messages::update,
                         (settings::dye, settings::follow_weather, settings::follow_speed, settings::update).chain(),
                     ),
-                    (lords::update, lords::place).chain(),
+                    (lords::update, battle::receive, battle::update, battle::paint, lords::place).chain(),
                     question::update,
                     (fight::receive, fight::update, fight::count_down).chain(),
                     alerts::hear,
@@ -239,6 +243,8 @@ pub enum Group {
     Filter,
     Sort,
     Trade,
+    /// The group of people being made.
+    Troop,
     /// Where an object is about to be put on, from 1; 0 for nowhere.
     Slot,
     /// Of a work, in the order of `Pace::ALL`.
@@ -293,6 +299,8 @@ pub enum Go {
     Kin(u64),
     /// Choose these people, and them only.
     Crew(Vec<u64>),
+    /// Choose them, then where on the map they go.
+    March(Vec<u64>),
     /// Where to build a home.
     Homes,
     ClosePeople,
@@ -431,6 +439,11 @@ fn follow_clicks(
                 open(&mut nav, GameView::People);
             }
             Go::Crew(ids) => chosen.select_multiple(ids),
+            Go::March(ids) => {
+                chosen.select_multiple(ids);
+                open(&mut nav, GameView::Map);
+                nav.moving = true;
+            }
             Go::Homes => {
                 nav.tabs.insert(Group::Works, works::HOMES_TAB);
                 next_view.set(GameView::Map);

@@ -43,7 +43,7 @@ use crate::states::{GameView, Overlay};
 type Draw = fn(&mut ChildSpawnerCommands, &mut Kit);
 
 /// File name, close to the capture's, fabric tint, content.
-const SCREENS: [(&str, f32, Draw); 64] = [
+const SCREENS: [(&str, f32, Draw); 70] = [
     ("00_connexion", 0.0, login),
     ("00_compte", 0.0, register),
     ("00_personnage", 0.0, |p, kit| {
@@ -80,6 +80,12 @@ const SCREENS: [(&str, f32, Draw); 64] = [
     ("09_duel_reagir", 0.3, |p, kit| duel_screen(p, kit, 2)),
     ("09_duel_attendre", 0.3, |p, kit| duel_screen(p, kit, 3)),
     ("09_duel_fini", 0.3, |p, kit| duel_screen(p, kit, 4)),
+    ("19_bataille_appel", 0.3, |p, kit| battle_screen(p, kit, 0)),
+    ("19_bataille_choisir", 0.3, |p, kit| battle_screen(p, kit, 1)),
+    ("19_bataille_en_cours", 0.3, |p, kit| battle_screen(p, kit, 2)),
+    ("19_bataille_reagir", 0.3, |p, kit| battle_screen(p, kit, 3)),
+    ("19_bataille_finie", 0.3, |p, kit| battle_screen(p, kit, 4)),
+    ("20_gens_groupes", 0.3, |p, kit| people(p, kit, people::TROOPS, 0)),
     ("10_a_faire", 0.3, |p, kit| side(p, kit, Overlay::Todo)),
     ("12_rues", 0.3, |p, kit| works(p, kit, 0, false)),
     ("13_maisons", 0.3, |p, kit| works(p, kit, 1, false)),
@@ -538,6 +544,7 @@ fn cell_screen(p: &mut ChildSpawnerCommands, kit: &mut Kit) {
             name: "Thierry de Valmont".into(),
             face: everyone(&kit.theme.clone())[3].face.clone(),
             near: true,
+            in_reach: true,
         }],
         ..cell_sheet(&kit.theme.clone())
     }
@@ -872,6 +879,113 @@ fn duel_screen(p: &mut ChildSpawnerCommands, kit: &mut Kit, stage: usize) {
     fight::FightPanel { fight: msg, faces, target: None, until: 12.0, picture }.draw(p, kit);
 }
 
+fn muster(everyone: &[Person]) -> troops::Muster {
+    use shared::protocol::combat::Troop;
+    let ids: Vec<u64> = everyone.iter().filter(|one| !one.lord).map(|one| one.id).collect();
+    troops::Muster {
+        troops: vec![
+            Troop { id: 1, officer: Some(ids[0]), members: ids[..3].to_vec() },
+            Troop { id: 2, officer: Some(ids[3]), members: ids[3..5].to_vec() },
+        ],
+        chosen: 0,
+        arms: [(ids[0], "Épée en fer".to_string()), (ids[1], "Arc en bois".to_string())].into(),
+    }
+}
+
+/// As on the first two captures: four groups of ours, two bands and one in the woods.
+fn battle_screen(p: &mut ChildSpawnerCommands, kit: &mut Kit, step: usize) {
+    use shared::combat::{Battle, BattleStep, COMBAT, Fighter, Group, GroupKind, Officer, Posture, Reaction::*};
+    use shared::protocol::combat::{BattleMsg, BattleStage, GroupView, OwnGroup};
+    let theme = kit.theme.clone();
+    map_with(p, kit, Overlay::None, None);
+    let body = |side| Fighter::foe(COMBAT.foe("bandit").unwrap(), side, 50.0);
+    let leads = Some(Officer { presence: 14.0, command: 8.0 });
+    let group = |side, kind, count, q, r| Group::new(side, kind, body(side), count, GridCell { q, r }, leads);
+    let groups = vec![
+        group(0, GroupKind::Infantry, 24, 6, 0),
+        group(0, GroupKind::Archers, 16, 4, 0),
+        group(0, GroupKind::Spears, 20, 4, 2),
+        group(0, GroupKind::Archers, 8, 7, -2),
+        group(1, GroupKind::Infantry, 34, 10, 0),
+        group(1, GroupKind::Archers, 14, 11, -1),
+        group(1, GroupKind::Infantry, 24, 9, 1),
+    ];
+    let ground = [(GridCell { q: 9, r: 1 }, "forest".to_string()), (GridCell { q: 4, r: 0 }, "forge".to_string())];
+    let mut battle = Battle::new(groups, ground.into(), 3);
+    let postures = [Posture::Defensive, Posture::Cautious, Posture::Defensive, Posture::Cautious];
+    let posture = |i: usize| postures.get(i).copied().unwrap_or(Posture::Aggressive);
+    let turns = [0, 0, 3, 3, 8][step];
+    loop {
+        match battle.step() {
+            BattleStep::Over => break,
+            BattleStep::TurnOver if battle.turn >= turns => break,
+            BattleStep::React { .. } => battle.react(battle.usual().unwrap_or(Brace)),
+            BattleStep::TurnOver => battle.plan(&(0..7).map(|i| battle.habit(i, posture(i))).collect::<Vec<_>>()),
+        }
+    }
+    let commands: Vec<_> = (0..7).map(|i| battle.habit(i, posture(i))).collect();
+    let names = ["Odon", "Maël", "Renaud", "Ysolde", "la bande de pillards", "la bande d'archers", "la bande de rôdeurs"];
+    let view = |(i, one): (usize, &Group)| {
+        let hidden = one.side == 1 && battle.is_hidden(i);
+        GroupView {
+            side: one.side,
+            name: if hidden { String::new() } else { names[i].into() },
+            face: None,
+            kind: Some(one.kind).filter(|_| !hidden),
+            shields: i == 0,
+            count: Some(one.count).filter(|_| !hidden),
+            first: one.first,
+            cells: one.cells.clone(),
+            officer: one.officer.is_some(),
+            lord: i == 0 && step == 2,
+            routs: one.routs,
+            active: one.is_active(),
+            ours: (one.side == 0).then(|| OwnGroup {
+                morale: one.morale as f32,
+                allowed: battle.allowed(i),
+                order: commands[i].0,
+                target: commands[i].1,
+                chosen: i == 0,
+                risk: 0.24,
+            }),
+        }
+    };
+    let orders: Vec<_> = commands.iter().map(|one| one.0).collect();
+    let msg = BattleMsg {
+        id: 1,
+        cell: GridCell { q: 6, r: 0 },
+        mine: if step == 0 { 1 } else { 0 },
+        sides: ["Ana".into(), if step == 0 { "Hugues".into() } else { "Les pillards".into() }],
+        turn: battle.turn,
+        stage: match step {
+            0 => BattleStage::Challenge { seconds: 52.0 },
+            3 => BattleStage::React {
+                seconds: 5.0,
+                by: 4,
+                on: 0,
+                order: shared::combat::GroupOrder::Charge,
+                choices: vec![(Dodge, 0.42), (Parry, 0.61), (Brace, 1.0), (Counter, 0.35)],
+                usual: Some(Brace),
+            },
+            4 => BattleStage::Over {
+                won: true,
+                report: vec![
+                    "Ana : bataille gagnée contre les pillards.".into(),
+                    "Ana : 2 morts (Jehan, Colin), 3 blessés (Maël, Bo, Guy), 1 dispersé (Remi).".into(),
+                ],
+            },
+            _ => BattleStage::Choose { seconds: 38.0, ready: false },
+        },
+        groups: battle.groups.iter().enumerate().map(view).collect(),
+        order: battle.likely_order(&orders).into_iter().map(|(i, quick)| (i, quick as f32)).collect(),
+        log: battle.log.iter().filter(|event| event.turn == battle.turn).cloned().collect(),
+        ground: battle.ground.iter().map(|(cell, slug)| (*cell, slug.clone())).collect(),
+        lord_able: true,
+    };
+    let faces = everyone(&theme).into_iter().skip(1).take(4).map(|one| Some(one.face)).chain([None, None, None]);
+    battle::BattlePanel { battle: msg, faces: faces.collect(), chosen: 0, until: 38.0, map: true }.draw(p, kit);
+}
+
 fn side(p: &mut ChildSpawnerCommands, kit: &mut Kit, side: Overlay) {
     let theme = kit.theme.clone();
     map_with(p, kit, side, None);
@@ -967,6 +1081,7 @@ fn people(p: &mut ChildSpawnerCommands, kit: &mut Kit, tab: usize, detail: usize
         trades: sample::trade_lines(&game, &everyone[chosen]),
         lesson: Some(sample::lesson()),
         tree: sample::family(&game, &everyone),
+        muster: muster(&everyone),
         people: everyone,
         chosen,
         worn: vec![

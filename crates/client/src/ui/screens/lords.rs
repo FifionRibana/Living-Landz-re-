@@ -3,9 +3,10 @@
 
 use bevy::prelude::*;
 use shared::grid::{GridCell, GridConfig};
-use shared::protocol::combat::ChallengeMsg;
+use shared::protocol::combat::{BATTLE_REACH, ChallengeMsg};
 use shared::protocol::components::{LordLook, LordPosition, OwnedByPlayer};
 
+use super::battle::Battles;
 use super::facts::Facts;
 use super::frame::spacer;
 use super::orders::Order;
@@ -45,9 +46,9 @@ pub struct Sign {
 #[derive(PartialEq)]
 pub struct Signs(pub Vec<Sign>);
 
-/// Stays over its cell when the map moves.
+/// Stays over its cell when the map moves, its corner at this distance from the middle.
 #[derive(Component)]
-pub(super) struct Over(GridCell, usize);
+pub(super) struct Over(pub GridCell, pub Vec2);
 
 /// A lord in the sheet of their cell.
 #[derive(Clone, PartialEq)]
@@ -55,8 +56,9 @@ pub struct Visitor {
     pub player: u64,
     pub name: String,
     pub face: Handle<Image>,
-    /// Ours is close enough to defy them.
+    /// Ours is close enough to defy them, and to call them to battle.
     pub near: bool,
+    pub in_reach: bool,
 }
 
 pub(super) fn follow(
@@ -85,8 +87,9 @@ pub(super) fn update(
     facts: Facts,
     view: Res<State<GameView>>,
     overlay: Res<State<Overlay>>,
+    battles: Res<Battles>,
 ) {
-    let shown = *view.get() == GameView::Map && *overlay.get() != Overlay::Region;
+    let shown = battles.now.is_none() && *view.get() == GameView::Map && *overlay.get() != Overlay::Region;
     let signs = (shown && !facts.lords.0.is_empty()).then(|| {
         let lords = &facts.lords.0;
         let sign = |(i, lord): (usize, &Lord)| Sign {
@@ -105,7 +108,7 @@ pub(super) fn place(
     grid: Res<GridConfig>,
     mut signs: Query<(&Over, &mut Node)>,
 ) {
-    for (Over(cell, rank), mut node) in &mut signs {
+    for (Over(cell, shift), mut node) in &mut signs {
         let at = grid.layout.hex_to_world_pos(cell.to_hex());
         let Ok(at) = camera.0.world_to_viewport(camera.1, at.extend(0.0)) else {
             if node.display != Display::None {
@@ -113,7 +116,7 @@ pub(super) fn place(
             }
             continue;
         };
-        let (left, top) = (px(at.x - WIDTH / 2.0 + *rank as f32 * FACE.x), px(at.y - FACE.y / 2.0));
+        let (left, top) = (px(at.x + shift.x), px(at.y + shift.y));
         if (node.left, node.top, node.display) != (left, top, Display::Flex) {
             (node.left, node.top, node.display) = (left, top, Display::Flex);
         }
@@ -132,7 +135,8 @@ impl Region for Signs {
                 ..column(1.0)
             };
             // Under every panel.
-            p.spawn((node, Over(sign.cell, sign.rank), GlobalZIndex(-1), Pickable::IGNORE)).with_children(|p| {
+            let shift = vec2(sign.rank as f32 * FACE.x - WIDTH / 2.0, -FACE.y / 2.0);
+            p.spawn((node, Over(sign.cell, shift), GlobalZIndex(-1), Pickable::IGNORE)).with_children(|p| {
                 let face =
                     Token { image: Some(sign.face.clone()), frame: Some((theme::ACCENT, 1.0)), ..default() };
                 token(p, &mut kit.tokens, face, FACE).insert((Button, Go::Cell(sign.cell), Pickable::default()));
@@ -144,13 +148,15 @@ impl Region for Signs {
 
 pub fn read(facts: &Facts, cell: &GridCell) -> Vec<Visitor> {
     let ours = facts.player.lord.as_ref().map(|lord| lord.current_cell);
-    let near = ours.is_some_and(|ours| ours.to_hex().unsigned_distance_to(cell.to_hex()) <= 1);
+    let within = |reach: i32| ours.is_some_and(|ours| ours.to_hex().unsigned_distance_to(cell.to_hex()) as i32 <= reach);
+    let (near, in_reach) = (within(1), within(BATTLE_REACH));
     let here = facts.lords.0.iter().filter(|lord| lord.cell == *cell);
     here.map(|lord| Visitor {
         player: lord.player,
         name: lord.look.name.clone(),
         face: facts.face_of(&lord.look.face),
         near,
+        in_reach,
     })
     .collect()
 }
@@ -161,13 +167,18 @@ impl Visitor {
             token(p, &mut kit.tokens, Token { image: Some(self.face.clone()), ..default() }, vec2(31.0, 36.0));
             p.spawn(Node { flex_grow: 1.0, flex_basis: px(0), ..column(-1.0) }).with_children(|p| {
                 p.spawn(theme.bold(self.name.clone(), 15.0, theme::TEXT));
-                p.spawn(theme.text(if self.near { Key::Lord } else { Key::TooFarToDefy }, theme::MUTED));
+                p.spawn(theme.text(if self.in_reach { Key::Lord } else { Key::TooFarToDefy }, theme::MUTED));
             });
             spacer(p);
             if self.near {
-                let asked = ChallengeMsg { player_id: self.player };
+                let asked = ChallengeMsg { player_id: self.player, battle: false };
                 button(p, theme, ButtonLook::Quiet, Some("epees"), Key::Defy.fr(), 0.0)
                     .insert((Order::Challenge(asked), Tooltip(Key::DuelRule.into())));
+            }
+            if self.in_reach {
+                let asked = ChallengeMsg { player_id: self.player, battle: true };
+                button(p, theme, ButtonLook::Quiet, Some("drapeau"), Key::Battle.fr(), 0.0)
+                    .insert((Order::Challenge(asked), Tooltip(Key::BattleRule.into())));
             }
         });
     }

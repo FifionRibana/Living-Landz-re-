@@ -10,6 +10,7 @@ use shared::{BuildingTypeEnum, Manner, ProfessionEnum, ResourceSpecificTypeEnum,
 
 use super::question::{Question, Work};
 use super::sheet::Page;
+use super::troops::{self, Change};
 use super::{Group, Nav, facts::Facts};
 use crate::grid::resources::{FieldBrush, SelectedHexes, Tool, Verdicts};
 use crate::networking::client::game_client::*;
@@ -63,6 +64,8 @@ pub enum Order {
     Challenge(ChallengeMsg),
     /// What someone does in a fight when nobody chooses for them.
     Stance(SetStanceMsg),
+    /// The people of a group, or of a new one.
+    Troop(Option<u64>, Change),
 }
 
 #[derive(SystemParam)]
@@ -88,7 +91,10 @@ pub(super) struct Orders<'w> {
     fights: MessageWriter<'w, SendFightChoice>,
     stances: MessageWriter<'w, SendStance>,
     challenges: MessageWriter<'w, SendChallenge>,
+    musters: MessageWriter<'w, SendTroop>,
+    troops: Res<'w, super::battle::Troops>,
     under_way: ResMut<'w, super::fight::Fights>,
+    battles: ResMut<'w, super::battle::Battles>,
     question: ResMut<'w, Question>,
 }
 
@@ -173,6 +179,7 @@ pub(super) fn send(
             }
             Order::CloseFight(id) => {
                 orders.under_way.all.remove(&id);
+                orders.battles.now.take_if(|(battle, _)| battle.id == id);
                 continue;
             }
             Order::Challenge(asked) => {
@@ -181,6 +188,11 @@ pub(super) fn send(
             }
             Order::Stance(asked) => {
                 orders.stances.write(SendStance(asked));
+                continue;
+            }
+            Order::Troop(id, change) => {
+                let asked = troops::changed(&orders.troops.0, &facts.people(), id, change);
+                orders.musters.write(SendTroop(asked));
                 continue;
             }
             Order::GiveUp => {
@@ -289,6 +301,7 @@ pub(super) fn send(
             | Order::CloseFight(_)
             | Order::Challenge(_)
             | Order::Stance(_)
+            | Order::Troop(..)
             | Order::GiveUp => {}
         }
         nav.page = Page::Overview;
