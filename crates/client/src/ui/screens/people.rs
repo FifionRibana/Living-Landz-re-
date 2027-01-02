@@ -19,7 +19,7 @@ use super::pages::{STATS, Subject, Topic};
 use super::person::{link, task};
 use super::sheet::time_left;
 use super::todo::{face, state};
-use super::{Drawn, Go, Group, Kit, Nav, Region, clock, show};
+use super::{Drawn, Go, Group, Kit, Nav, Region, clock, fight, show};
 use crate::states::{GameView, Overlay};
 use crate::ui::resources::UnitSelectionState;
 use crate::ui::text::{self, Key};
@@ -43,7 +43,7 @@ const SLOTS: [EquipmentSlotEnum; 9] = {
 /// The tab where a trade is chosen.
 pub const TRAINING: usize = 4;
 
-/// Titles and widths of the list. Health and tools wait for the server.
+/// Titles and widths of the list. Tools wait for the server.
 const COLUMNS: [(Key, f32); 9] = [
     (Key::Name, 228.0),
     (Key::Trade_, 133.0),
@@ -854,7 +854,16 @@ impl People {
                         let best = format!("{name} {}", state.best.level as i32);
                         p.spawn(theme.bold(best, 15.0, theme::TEXT));
                     });
-                    unknown(p, widths[5]);
+                    cell(p, widths[5]).with_children(|p| {
+                        let (words, why, bad) = match &state.wound {
+                            Some(wound) => {
+                                let why = format!("{}\n{}", wound.name, wound.more);
+                                (wound.severity.rule().name_fr.clone(), why, true)
+                            }
+                            None => (Key::GoodHealth.into(), Key::NotWounded.into(), false),
+                        };
+                        value(p, theme, words, bad).insert((Interaction::default(), Tooltip(why)));
+                    });
                     cell(p, widths[6]).with_children(|p| {
                         value(p, theme, state.energy.to_string(), state.tired);
                     });
@@ -1290,6 +1299,15 @@ fn life(p: &mut ChildSpawnerCommands, theme: &Theme, person: &Person, state: &Ho
             bad,
             100.0,
         );
+        if let Some(wound) = &state.wound {
+            p.spawn(Node { min_height: px(44), flex_shrink: 0.0, ..row(12.0) }).with_children(|p| {
+                p.spawn(theme.icon("sante", 20.0, theme::WARN));
+                p.spawn(column(0.0)).with_children(|p| {
+                    p.spawn(theme.bold(wound.name.clone(), 15.0, theme::WARN));
+                    p.spawn(theme.text(wound.more.clone(), theme::MUTED));
+                });
+            });
+        }
         p.spawn((
             Node {
                 min_height: px(31),
@@ -1370,6 +1388,7 @@ fn life(p: &mut ChildSpawnerCommands, theme: &Theme, person: &Person, state: &Ho
             Key::Purse,
             text::number(person.coins),
         );
+        fight::stance(p, theme, person.id, state.stance);
         if !state.story.is_empty() {
             p.spawn((
                 Node {

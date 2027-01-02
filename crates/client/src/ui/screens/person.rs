@@ -105,8 +105,14 @@ impl Region for PersonSheet {
                     Some(state) => format!("{}\n{}", title.fr(), told(state).why),
                     None => title.into(),
                 };
+                let wound = self.person.state.as_deref().and_then(|state| state.wound.as_ref());
+                let (health, hurt) = match (wound, &self.person.state) {
+                    (Some(wound), _) => (format!("{}\n{}", wound.name, wound.more), (wound.severity.rule().name_fr.clone(), true)),
+                    (None, Some(_)) => (Key::NotWounded.into(), (Key::GoodHealth.into(), false)),
+                    (None, None) => (Key::Health.into(), none()),
+                };
                 for (icon, tip, (number, bad)) in [
-                    ("sante", Key::Health.into(), none()),
+                    ("sante", health, hurt),
                     ("energie", Key::Energy.into(), energy),
                     (
                         "stress",

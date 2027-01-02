@@ -42,7 +42,7 @@ use crate::states::{GameView, Overlay};
 type Draw = fn(&mut ChildSpawnerCommands, &mut Kit);
 
 /// File name, close to the capture's, fabric tint, content.
-const SCREENS: [(&str, f32, Draw); 54] = [
+const SCREENS: [(&str, f32, Draw); 59] = [
     ("00_connexion", 0.0, login),
     ("00_compte", 0.0, register),
     ("00_personnage", 0.0, |p, kit| {
@@ -69,6 +69,11 @@ const SCREENS: [(&str, f32, Draw); 54] = [
     }),
     ("06_choisir_batiment", 0.3, choice_screen),
     ("07_fiche_personne", 0.3, person_screen),
+    ("08_combat_offre", 0.3, |p, kit| fight_screen(p, kit, 0)),
+    ("08_combat_choisir", 0.3, |p, kit| fight_screen(p, kit, 1)),
+    ("08_combat_reagir", 0.3, |p, kit| fight_screen(p, kit, 2)),
+    ("08_combat_en_cours", 0.3, |p, kit| fight_screen(p, kit, 3)),
+    ("08_combat_fini", 0.3, |p, kit| fight_screen(p, kit, 4)),
     ("10_a_faire", 0.3, |p, kit| side(p, kit, Overlay::Todo)),
     ("12_rues", 0.3, |p, kit| works(p, kit, 0, false)),
     ("13_maisons", 0.3, |p, kit| works(p, kit, 1, false)),
@@ -678,6 +683,93 @@ fn person_screen(p: &mut ChildSpawnerCommands, kit: &mut Kit) {
         can_found: false,
     }
     .draw(p, kit);
+}
+
+/// Two people against two wolves, as the engine plays it.
+fn fight_screen(p: &mut ChildSpawnerCommands, kit: &mut Kit, stage: usize) {
+    use shared::combat::{Action::*, COMBAT, Fight, Fighter, Person, Posture, Reaction::*};
+    use shared::people::Stats;
+    use shared::protocol::combat::{FightMsg, FighterView, Stage};
+    let theme = kit.theme.clone();
+    map_with(p, kit, Overlay::None, None);
+    let ours: Vec<_> = everyone(&theme).into_iter().skip(1).take(2).collect();
+    let person = Person {
+        side: 0,
+        stats: Stats { vigor: 12, dexterity: 12, perception: 11, mind: 11, will: 12, presence: 11 },
+        level: 4.0,
+        ranged_level: 0.0,
+        weapon: COMBAT.weapon("ironSword").unwrap(),
+        quality: 60.0,
+        armor: COMBAT.armor("none").unwrap(),
+        shield: false,
+        posture: Posture::Defensive,
+        habit: None,
+    };
+    let wolf = || Fighter::foe(COMBAT.foe("wolf").unwrap(), 1, 50.0);
+    let mut fight = Fight::new(vec![Fighter::person(&person), Fighter::person(&person), wolf(), wolf()], 3, 1);
+    if stage > 0 {
+        fight.run_on();
+        while fight.log.len() < 9 {
+            match fight.step() {
+                shared::combat::Step::Act { by, .. } => {
+                    let order = fight.habit(by);
+                    fight.order(order);
+                }
+                shared::combat::Step::React { on, choices, .. } => {
+                    let usual = fight.fighters[on].usual(&choices);
+                    fight.react(usual);
+                }
+                shared::combat::Step::TurnOver => {}
+                shared::combat::Step::Over => break,
+            }
+        }
+    }
+    let stage = match stage {
+        0 => Stage::Offer { fights: true, seconds: 14.0 },
+        1 => Stage::Choose {
+            seconds: 11.0,
+            who: vec![(0, vec![Strike, Heavy, Feint, Guard, Flee], false), (1, vec![Strike, Heavy, Feint, Guard, Flee], true)],
+        },
+        2 => Stage::React {
+            seconds: 5.0,
+            by: 2,
+            on: 0,
+            action: Strike,
+            choices: vec![(Dodge, 0.58), (Parry, 0.47), (Brace, 1.0), (Counter, 0.34)],
+            usual: Some(Dodge),
+        },
+        3 => Stage::Continuous,
+        _ => Stage::Over {
+            won: true,
+            report: vec![
+                format!("{} et {} ont vaincu deux loups.", ours[0].first_name, ours[1].first_name),
+                format!("{} : blessure légère, 3 jours.", ours[1].first_name),
+                "Butin : 2 × Fourrure.".into(),
+            ],
+        },
+    };
+    let fighters = fight.fighters.iter().enumerate().map(|(i, one)| FighterView {
+        unit_id: ours.get(i).map(|person| person.id),
+        name: ours.get(i).map(|person| person.first_name.clone()).unwrap_or_default(),
+        foe: one.foe.clone(),
+        life: one.life.max(0),
+        max_life: one.max_life,
+        breath: (one.breath * 5 / one.max_breath) as u8,
+        stands: one.stands(),
+        habit: one.habit,
+    });
+    let msg = FightMsg {
+        id: 1,
+        cell: cell_at(0),
+        fighters: fighters.collect(),
+        turn: fight.turn,
+        stage,
+        dangerous: true,
+        rank: 0,
+        log: fight.log,
+    };
+    let faces = ours.iter().map(|person| Some(person.face.clone())).chain([None, None]).collect();
+    fight::FightPanel { fight: msg, faces, target: Some(2), until: 12.0 }.draw(p, kit);
 }
 
 fn side(p: &mut ChildSpawnerCommands, kit: &mut Kit, side: Overlay) {

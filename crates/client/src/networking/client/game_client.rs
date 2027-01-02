@@ -154,6 +154,12 @@ pub struct SendSetRotation(pub SetRotationMsg);
 pub struct SendProtect(pub ProtectMsg);
 
 #[derive(Message, Clone)]
+pub struct SendFightChoice(pub shared::protocol::combat::FightChoiceMsg);
+
+#[derive(Message, Clone)]
+pub struct SendStance(pub shared::protocol::combat::SetStanceMsg);
+
+#[derive(Message, Clone)]
 pub struct SendSetUpkeep(pub shared::UpkeepRule);
 
 #[derive(Message, Clone)]
@@ -248,6 +254,8 @@ impl Plugin for GameClientPlugin {
             .add_message::<SendEquipItem>()
             .add_message::<SendSetUpkeep>()
             .add_message::<SendProtect>()
+            .add_message::<SendFightChoice>()
+            .add_message::<SendStance>()
             .add_message::<SendPaintFields>()
             .add_message::<SendTendFields>()
             .add_message::<SendSetRotation>()
@@ -282,7 +290,7 @@ impl Plugin for GameClientPlugin {
                     send_debug_delete_organization,
                     send_debug_spawn_unit,
                     send_destroy_building,
-                    (send_liquidate_organization, send_debug_time, send_stop_work, send_equip_item, send_set_upkeep, send_protect, send_paint_fields, send_farm_orders),
+                    (send_liquidate_organization, send_debug_time, send_stop_work, send_equip_item, send_set_upkeep, send_protect, send_fight, send_paint_fields, send_farm_orders),
                     receive_lord_created,
                     receive_lord_create_error,
                 ),
@@ -1921,6 +1929,20 @@ fn send_paint_fields(
         if let Some(mut sender) = senders.iter_mut().next() {
             sender.send::<ReliableGameChannel>(event.0.clone());
         }
+    }
+}
+
+fn send_fight(
+    mut choices: MessageReader<SendFightChoice>,
+    mut stances: MessageReader<SendStance>,
+    mut fights: Query<&mut MessageSender<shared::protocol::combat::FightChoiceMsg>>,
+    mut people: Query<&mut MessageSender<shared::protocol::combat::SetStanceMsg>>,
+) {
+    if let Some(mut sender) = fights.iter_mut().next() {
+        choices.read().for_each(|event| sender.send::<ReliableGameChannel>(event.0));
+    }
+    if let Some(mut sender) = people.iter_mut().next() {
+        stances.read().for_each(|event| sender.send::<ReliableGameChannel>(event.0));
     }
 }
 

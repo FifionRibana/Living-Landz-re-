@@ -4,6 +4,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use shared::constants::CHUNK_SIZE;
 use shared::grid::{GridCell, GridConfig};
+use shared::protocol::combat::{FightChoiceMsg, SetStanceMsg};
 use shared::protocol::messages::{DebugTimeMsg, EquipItemMsg, PaintFieldsMsg, ProtectMsg, Protection, SetRotationMsg, TendFieldsMsg};
 use shared::{BuildingTypeEnum, Manner, ProfessionEnum, ResourceSpecificTypeEnum, TerrainChunkId, UpkeepRule};
 
@@ -55,6 +56,11 @@ pub enum Order {
     Upkeep(UpkeepRule),
     /// Keep the wild animals away from the flock or the field.
     Protect(Protection),
+    /// An answer in a fight.
+    Fight(FightChoiceMsg),
+    CloseFight(u64),
+    /// What someone does in a fight when nobody chooses for them.
+    Stance(SetStanceMsg),
 }
 
 #[derive(SystemParam)]
@@ -77,6 +83,9 @@ pub(super) struct Orders<'w> {
     equips: MessageWriter<'w, SendEquipItem>,
     upkeeps: MessageWriter<'w, SendSetUpkeep>,
     guards: MessageWriter<'w, SendProtect>,
+    fights: MessageWriter<'w, SendFightChoice>,
+    stances: MessageWriter<'w, SendStance>,
+    under_way: ResMut<'w, super::fight::Fights>,
     question: ResMut<'w, Question>,
 }
 
@@ -153,6 +162,18 @@ pub(super) fn send(
             }
             Order::Upkeep(rule) => {
                 orders.upkeeps.write(SendSetUpkeep(rule));
+                continue;
+            }
+            Order::Fight(choice) => {
+                orders.fights.write(SendFightChoice(choice));
+                continue;
+            }
+            Order::CloseFight(id) => {
+                orders.under_way.all.remove(&id);
+                continue;
+            }
+            Order::Stance(asked) => {
+                orders.stances.write(SendStance(asked));
                 continue;
             }
             Order::GiveUp => {
@@ -257,6 +278,9 @@ pub(super) fn send(
             | Order::Answer(_)
             | Order::Equip(_)
             | Order::Upkeep(_)
+            | Order::Fight(_)
+            | Order::CloseFight(_)
+            | Order::Stance(_)
             | Order::GiveUp => {}
         }
         nav.page = Page::Overview;

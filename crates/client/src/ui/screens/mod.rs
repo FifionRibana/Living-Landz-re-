@@ -29,6 +29,7 @@ pub mod events;
 pub mod facts;
 pub mod families;
 pub mod field;
+pub mod fight;
 pub mod flock;
 pub mod fields;
 pub mod frame;
@@ -67,6 +68,7 @@ impl Plugin for ScreensPlugin {
             .init_resource::<facts::Portraits>()
             .init_resource::<question::Question>()
             .init_resource::<fields::Fields>()
+            .init_resource::<fight::Fights>()
             .configure_sets(
                 Update,
                 ScreenSet
@@ -104,6 +106,7 @@ impl Plugin for ScreensPlugin {
                         (settings::dye, settings::follow_weather, settings::follow_speed, settings::update).chain(),
                     ),
                     question::update,
+                    (fight::receive, fight::update, fight::count_down).chain(),
                     alerts::hear,
                     orders::ask_stock,
                     (outlook::receive, outlook::ask),

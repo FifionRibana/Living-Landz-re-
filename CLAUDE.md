@@ -38,7 +38,7 @@ cargo test --release -p shared
 ```
 
 Sous Linux, ajoute `--features bevy/x11`.
-Les tests des biens, des champs et des bêtes (`crates/server/tests`) créent leur propre base puis la suppriment : `TEST_DATABASE_URL=postgres://postgres:…@localhost/postgres` dit où. Sans elle, ils ne testent rien.
+Les tests des biens, des champs, des bêtes et des combats (`crates/server/tests`) créent leur propre base puis la suppriment : `TEST_DATABASE_URL=postgres://postgres:…@localhost/postgres` dit où. Sans elle, ils ne testent rien.
 
 ## Repères
 
@@ -51,6 +51,7 @@ Les tests des biens, des champs et des bêtes (`crates/server/tests`) créent le
 - Les bêtes sauvages sont comptées par zone de 24 × 24 cases, une ligne par espèce (`wildlife.populations`). Une zone jamais vue n'a pas de ligne : elle vaut ce que la terre nourrit. `open_zone` (`server/src/wildlife`) rattrape les jours passés. Près des gens et de leurs terres, la zone s'éveille : ses bêtes marchent en troupeaux, en mémoire (`Wilds`), et `Keeper` les écrit toutes les dix minutes et sur Ctrl+C. La ligne de la zone compte aussi les bêtes des troupeaux. `DEV_HOUR=22` choisit leur heure, `DEV_WOLF_MOON=true` leur donne la Lune des Loups chaque nuit (sinon trois nuits autour d'une pleine lune sur six, `is_wolf_moon`). Réglages dans `tools/game_seed/data/betes.json`. Un joueur ne reçoit que les troupeaux que ses gens voient et les traces que ses chasseurs et ses éclaireurs lisent (`Keeper::show`) : l'espèce, le nombre, la case, jamais une bête seule. Le client les place (`rendering/beasts`), et toutes tiennent dans un seul maillage.
 - Ce que les bêtes font aux gens est dans `shared/src/wildlife/deeds.rs` : vols (`Flock`, `Guard`), dégâts, rencontres (`meet`). Un cheptel est un nombre par bâtiment (`wildlife.livestock`), une visite une ligne par nuit et par lieu (`wildlife.raids`), la part mangée d'une récolte est dans `farming.fields.eaten`. `Wilds` décide, `Keeper` écrit, `server/src/guarding.rs` pose les clôtures et fait rentrer les gens. Un troupeau ne s'éloigne pas à plus de 13 cases de son gîte. Une rencontre (`Meeting`) est l'endroit où un combat pourra commencer.
 - Le moteur de combat est dans `shared/src/combat`, sans base ni horloge. `Fight::step` avance jusqu'à ce qu'il faille un choix (`plan`, `order`, `react`), et `Fight::act` résout toute action, par tours ou en continu. Un `Fight` enregistré puis relu continue à l'identique : d'où `float_roundtrip` dans `serde_json`. Chiffres et phrases dans `tools/game_seed/data/combat.json`. Le client ne calcule rien.
+- Les combats contre les bêtes sont dans `server/src/fights.rs` : une tâche et une file de choix par combat, à part de la file des demandes. `muster.rs` arme les gens, `ending.rs` écrit d'un seul coup blessures, stress, usure, butin, fiche et message. L'état est en base à chaque tour fini (`combat.fights.state`) et `resume` le reprend au démarrage ; un état illisible libère tout le monde. Au combat, `check_no_fight` refuse travail, départ et changement d'arme. Une blessure s'applique par `Worker::pace`. `DEV_ENCOUNTER=wolf` (ou `bear`) provoque une rencontre trente secondes après l'arrivée du joueur, si quelqu'un est dehors.
 - Une alerte par sujet, quel que soit le nombre : `alerts.rs`. La fiche d'un objet est dans `object.rs`.
 - `GameView` et `Overlay` (`states.rs`) pilotent les écrans.
 
