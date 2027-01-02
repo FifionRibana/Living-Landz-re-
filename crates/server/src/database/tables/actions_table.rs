@@ -156,6 +156,8 @@ impl ScheduledActionsTable {
                 .await
                 .map_err(|e| format!("DB error: {}", e))?;
             }
+            // The parcel is chosen at the end.
+            SpecificAction::Guard => {}
             SpecificAction::Repair(a) => {
                 let (object, building) = match a.target {
                     RepairTarget::Object(id) => (Some(id as i64), None),
@@ -395,7 +397,7 @@ impl ScheduledActionsTable {
                         content: r.get("message_content"),
                     })
                 }
-                ActionSpecificTypeEnum::Repair | ActionSpecificTypeEnum::Farm => continue,
+                ActionSpecificTypeEnum::Repair | ActionSpecificTypeEnum::Farm | ActionSpecificTypeEnum::Guard => continue,
                 ActionSpecificTypeEnum::TrainUnit => {
                     let train_row = sqlx::query(
                         r#"

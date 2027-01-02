@@ -164,6 +164,11 @@ pub fn start_action_rpc_handler(
                 ActionRequest::SetStance { player_id, asked } => {
                     action_processor.set_stance(player_id, asked).await;
                 }
+                ActionRequest::LookAtStanding { player_id } => action_processor.show_standing(player_id, true).await,
+                ActionRequest::Guard { player_id, asked } => {
+                    let post = Post { player_id, chunk_id: asked.chunk_id, cell: asked.cell };
+                    action_processor.order_work(post, Order::Guard, asked.unit_ids, asked.manner).await;
+                }
                 ActionRequest::Survey { player_id, asked } => action_processor.survey(player_id, asked).await,
                 ActionRequest::SetTroop { player_id, asked } => action_processor.set_troop(player_id, asked).await,
                 ActionRequest::Challenge { player_id, asked } => match asked.battle {
@@ -229,6 +234,7 @@ pub fn start_action_rpc_handler(
                     fights.watch(player_id).await;
                     action_processor.show_domain(player_id).await;
                     action_processor.show_expansion(player_id).await;
+                    action_processor.show_standing(player_id, true).await;
                 }
                 ActionRequest::PlayerLeft { player_id } => {
                     if let Some(wildlife) = &wildlife {

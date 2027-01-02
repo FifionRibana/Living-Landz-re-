@@ -546,6 +546,14 @@ pub fn poll_bridge_events(
                 }
             }
 
+            BridgeEvent::SendStanding { player_id, standing } => {
+                let Some(srv) = srv else { continue; };
+                let target = NetworkTarget::Single(PeerId::Netcode(player_id));
+                if let Err(e) = msg_sender.send::<_, ReliableGameChannel>(&standing, srv, &target) {
+                    tracing::error!("Failed to send StandingMsg to player {}: {:?}", player_id, e);
+                }
+            }
+
             BridgeEvent::SendExpansion { player_id, expansion } => {
                 let Some(srv) = srv else { continue; };
                 let target = NetworkTarget::Single(PeerId::Netcode(player_id));
@@ -1441,8 +1449,22 @@ fn receive_paint_fields_messages(
     mut receivers: Query<(&mut MessageReceiver<PaintFieldsMsg>, &RemoteId)>,
     mut erased: Query<(&mut MessageReceiver<EraseStreetMsg>, &RemoteId)>,
     mut surveys: Query<(&mut MessageReceiver<shared::protocol::survey::SurveyMsg>, &RemoteId)>,
+    mut looks: Query<(&mut MessageReceiver<shared::protocol::standing::LookAtStandingMsg>, &RemoteId)>,
+    mut guards: Query<(&mut MessageReceiver<shared::protocol::standing::GuardLandMsg>, &RemoteId)>,
     bridge: Res<NetworkBridge>,
 ) {
+    for (mut receiver, remote_id) in looks.iter_mut() {
+        let player_id = remote_id.0.to_bits();
+        for _ in receiver.receive() {
+            bridge.send_action(super::bridge::ActionRequest::LookAtStanding { player_id });
+        }
+    }
+    for (mut receiver, remote_id) in guards.iter_mut() {
+        let player_id = remote_id.0.to_bits();
+        for asked in receiver.receive() {
+            bridge.send_action(super::bridge::ActionRequest::Guard { player_id, asked });
+        }
+    }
     for (mut receiver, remote_id) in surveys.iter_mut() {
         let player_id = remote_id.0.to_bits();
         for asked in receiver.receive() {

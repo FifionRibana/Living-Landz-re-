@@ -13,6 +13,8 @@ pub struct ExpansionMsg {
     pub stage: Option<(Stage, Stage)>,
     /// Where a team may be sent: cells of ours. None while one is away.
     pub sides: Vec<GridCell>,
+    /// Those of them that lead to a parcel whose master no longer guards it.
+    pub weak: Vec<GridCell>,
     pub team: Option<TeamView>,
     /// How the last one ended, until the player has read it.
     pub report: Option<Report>,

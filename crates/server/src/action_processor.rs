@@ -17,7 +17,7 @@ use crate::networking::server::bridge::{BridgeEvent, BridgeSender};
 use crate::wildlife::Wilds;
 use crate::world::placement::{can_grow, can_lay_street, choose_place, show_building};
 use crate::world::resources::WorldGlobalState;
-use shared::{GameState, goods::Pile};
+use shared::{GameState, goods::Pile, protocol::standing::StandingMsg};
 
 /// Convertit une cellule hexagonale en position monde (en pixels)
 fn cell_to_world_pos(cell: &GridCell) -> Vec2 {
@@ -74,6 +74,8 @@ pub struct ActionProcessor {
     pub(crate) world: Arc<WorldGlobalState>,
     /// The wild animals awake, for the hunters. `Keeper` makes them live.
     pub wilds: Arc<Mutex<Wilds>>,
+    /// The rank and the parcels of each player, as they were last told.
+    pub(crate) standings: Mutex<HashMap<u64, StandingMsg>>,
 }
 
 impl ActionProcessor {
@@ -97,6 +99,7 @@ impl ActionProcessor {
             map_name,
             world,
             wilds: Arc::default(),
+            standings: Mutex::default(),
         }
     }
 

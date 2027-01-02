@@ -6,6 +6,7 @@ use shared::people::{
     Catalogue, Domain, Dweller, Home, NeedRule, Satisfaction, Trait, comforts, lacks, settings,
     soothes,
 };
+use shared::territory::Rank;
 use shared::{BuildingTypeEnum, OrganizationType, ProfessionEnum};
 use sqlx::postgres::PgRow;
 use sqlx::{PgConnection, Row};
@@ -267,7 +268,7 @@ pub(crate) async fn open_domain(
         .into_iter()
         .filter_map(|(kind, condition)| Some((BuildingTypeEnum::from_id(kind as i16)?, condition)))
         .collect();
-    let rank = row.get::<i16, _>("organization_type_id") - OrganizationType::Hamlet.to_id();
+    let rank = Rank::of(OrganizationType::from_id(row.get("organization_type_id"))) as i16;
     let (home, soothed) = home(rank, row.get::<i32, _>("month") as u32, &buildings);
 
     let people = sqlx::query(

@@ -7,6 +7,7 @@ use crate::protocol::{
     },
     components::{LordLook, LordPosition, OwnedByPlayer},
     combat::{BattleMsg, ChallengeMsg, FightChoiceMsg, FightMsg, SetStanceMsg, SetTroopMsg, TroopsMsg},
+    standing::{GuardLandMsg, LookAtStandingMsg, StandingMsg},
     survey::{ExpansionMsg, SurveyMsg},
     people::{ForecastMsg, PeopleMsg, RequestForecastMsg, RequestPeopleMsg},
     messages::{
@@ -127,6 +128,12 @@ impl Plugin for ProtocolPlugin {
             .add_direction(NetworkDirection::ServerToClient);
         app.register_message::<ExpansionMsg>()
             .add_direction(NetworkDirection::ServerToClient);
+        app.register_message::<StandingMsg>()
+            .add_direction(NetworkDirection::ServerToClient);
+        app.register_message::<GuardLandMsg>()
+            .add_direction(NetworkDirection::ClientToServer);
+        app.register_message::<LookAtStandingMsg>()
+            .add_direction(NetworkDirection::ClientToServer);
         app.register_message::<SurveyMsg>()
             .add_direction(NetworkDirection::ClientToServer);
         app.register_message::<SetTroopMsg>()

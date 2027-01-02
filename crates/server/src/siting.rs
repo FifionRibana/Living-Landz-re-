@@ -7,7 +7,7 @@ use shared::farming::Field;
 use shared::grid::{CellData, GridCell};
 use shared::protocol::messages::{DomainMsg, EraseStreetMsg, Neighbour};
 use shared::territory::{
-    Land, Owner, Rank, Refusal, TERRITORY, Wanted, along, is_isolated, lay, lost_on_the_way, place,
+    Land, Owner, Refusal, TERRITORY, Wanted, along, is_isolated, lay, lost_on_the_way, place,
 };
 use shared::{BiomeTypeEnum, BuildingData, BuildingTypeEnum, StreetData, TerrainChunkId};
 use sqlx::PgConnection;
@@ -21,8 +21,6 @@ use crate::world::placement::can_grow;
 
 /// The land of others is told this far from a domain, in cells.
 const IN_SIGHT: i32 = 24;
-/// No rank is asked for until domains can rise.
-const ANY_RANK: Rank = Rank::City;
 
 /// What stands in some chunks, and the cells their streets go through.
 struct Ways {
@@ -181,7 +179,8 @@ impl ActionProcessor {
         {
             return can_grow(&building, kind).map(|_| ());
         }
-        let found = place(&cell, Wanted::Building(kind), ANY_RANK, &|cell| around.land(cell));
+        let rank = self.rank_of(db, lord).await?;
+        let found = place(&cell, Wanted::Building(kind), rank, &|cell| around.land(cell));
         found.map_err(|why| around.phrase(&cell, why))
     }
 

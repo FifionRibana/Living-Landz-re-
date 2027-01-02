@@ -25,6 +25,7 @@ mod outlook;
 mod population;
 mod road;
 mod siting;
+mod standing;
 mod surveys;
 mod units;
 mod upkeep;

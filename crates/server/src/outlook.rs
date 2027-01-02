@@ -242,6 +242,8 @@ impl ActionProcessor {
                 let chore = self.next_chore(asked.cell, &asked.unit_ids).await?;
                 (self.farming_skill()?, chore.ok_or("the fields need nothing")?.hours * HOURS, None)
             }
+            // It makes nothing and teaches nothing.
+            WorkOrder::Guard => return Err("nothing to forecast for a guard".into()),
             WorkOrder::Train(trade) => {
                 let skill = self.skill(catalogue.trade(trade.to_id()).main)?;
                 (skill, settings::TRAINING_HOURS * HOURS, None)

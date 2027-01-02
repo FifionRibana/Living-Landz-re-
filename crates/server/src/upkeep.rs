@@ -175,7 +175,7 @@ impl ActionProcessor {
             Order::Craft { recipe, .. } => self.recipe(recipe)?.required_skill_id,
             Order::Harvest(_) | Order::Tend => None,
             // A pupil is no craftsman yet.
-            Order::Train(_) => return Ok(false),
+            Order::Train(_) | Order::Guard => return Ok(false),
         };
         self.repair_something(post, people, skill, Some(action_id)).await
     }

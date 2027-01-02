@@ -116,6 +116,10 @@ pub enum BridgeEvent {
         player_id: u64,
         battle: shared::protocol::combat::BattleMsg,
     },
+    SendStanding {
+        player_id: u64,
+        standing: shared::protocol::standing::StandingMsg,
+    },
     SendExpansion {
         player_id: u64,
         expansion: shared::protocol::survey::ExpansionMsg,
@@ -395,6 +399,14 @@ pub enum ActionRequest {
     SetStance {
         player_id: u64,
         asked: shared::protocol::combat::SetStanceMsg,
+    },
+    LookAtStanding {
+        player_id: u64,
+    },
+    /// People go and guard the parcels.
+    Guard {
+        player_id: u64,
+        asked: shared::protocol::standing::GuardLandMsg,
     },
     Survey {
         player_id: u64,

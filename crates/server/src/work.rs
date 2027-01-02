@@ -222,7 +222,7 @@ impl ActionProcessor {
                 yields.first()?.required_tool_item_id.or_else(|| self.named("tools"))
             }
             Order::Tend => self.named("tools"),
-            Order::Train(_) => None,
+            Order::Train(_) | Order::Guard => None,
         }
     }
 
@@ -455,7 +455,7 @@ impl ActionProcessor {
         let standing = self.db_tables.buildings.load_on(&post.cell).await?;
         let standing = building.and(standing);
         let ease = ease_of(standing.as_ref());
-        if ease == 0.0 {
+        if ease == 0.0 && order != Order::Guard {
             return Err("Ce bâtiment est fermé : il faut d'abord le réparer".into());
         }
         // No street leads there: people work, but less well.
@@ -480,7 +480,7 @@ impl ActionProcessor {
                 .filter(|a| a.unit_ids.is_empty() || stays(a))
                 .count();
             if let Some(lines) = lines
-                && !matches!(order, Order::Train(_) | Order::Tend)
+                && !matches!(order, Order::Train(_) | Order::Tend | Order::Guard)
                 && taken >= lines
             {
                 return Err(format!(
@@ -501,6 +501,20 @@ impl ActionProcessor {
         let Post { player_id, chunk_id, cell } = post;
 
         match order {
+            Order::Guard => {
+                let hours = self.next_guard(player_id, unit_ids).await?;
+                let hours = hours.ok_or("Vos terres sont gardées pour l'instant")?;
+                Ok(Plan {
+                    name: "Garde des terres".into(),
+                    hours: hours / workers.iter().map(Worker::pace).sum::<f64>(),
+                    action: SpecificAction::Guard,
+                    action_type: ActionTypeEnum::Guard,
+                    specific_type: ActionSpecificTypeEnum::Guard,
+                    lesson: None,
+                    workers,
+                    lord,
+                })
+            }
             Order::Tend => {
                 if building != Some(BuildingTypeEnum::Ferme) {
                     return Err("Les champs se travaillent depuis une ferme".into());
@@ -686,6 +700,9 @@ impl ActionProcessor {
         if info.action_type == ActionTypeEnum::Repair {
             return self.finish_repair(info).await;
         }
+        if info.action_type == ActionTypeEnum::Guard {
+            return self.finish_guard(info).await;
+        }
         let catalogue = &self.game_state.people;
         let order = self.load_order(info).await?;
         let lord = self.find_lord_unit_id(info.player_id).await?.ok_or("Aucun seigneur trouvé")?;
@@ -718,6 +735,7 @@ impl ActionProcessor {
                 field = self.finish_chore(&mut tx, info, &places, &workers, standing.as_ref(), workshop).await?;
                 self.farming_skill()?
             }
+            Order::Guard => return Err("Cet ordre n'existe plus".into()),
             Order::Craft { recipe, quantity, pace, least } => {
                 let recipe = self.recipe(recipe)?;
                 let skill = self.skill(recipe.required_skill_id)?;
@@ -922,6 +940,9 @@ impl ActionProcessor {
             ActionTypeEnum::Farm if matches!(self.next_chore(post.cell, &tied).await, Ok(None)) => {
                 return self.free(info.player_id, &tied).await;
             }
+            ActionTypeEnum::Guard if matches!(self.next_guard(post.player_id, &tied).await, Ok(None)) => {
+                return self.free(info.player_id, &tied).await;
+            }
             _ => self.next_round(info, post, &tied, true).await,
         };
         if let Err(reason) = next {
@@ -980,6 +1001,7 @@ impl ActionProcessor {
                 actions.load_harvest_data(id).await?.map(|(_, resource)| Order::Harvest(resource))
             }
             ActionTypeEnum::Farm => Some(Order::Tend),
+            ActionTypeEnum::Guard => Some(Order::Guard),
             _ => actions.load_train_unit_data(id).await?.map(|(_, trade)| Order::Train(trade)),
         };
         order.ok_or_else(|| "Cet ordre n'existe plus".into())

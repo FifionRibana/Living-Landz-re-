@@ -606,6 +606,10 @@
   {
    "id": 9,
    "name": "Farm"
+  },
+  {
+   "id": 10,
+   "name": "Guard"
   }
  ],
  "organization_types": [
@@ -657,6 +661,11 @@
   {
    "id": 9,
    "name": "Empire",
+   "category": "Territorial"
+  },
+  {
+   "id": 10,
+   "name": "Metropolis",
    "category": "Territorial"
   },
   {
@@ -809,6 +818,10 @@
   {
    "id": 10,
    "name": "Farm"
+  },
+  {
+   "id": 11,
+   "name": "Guard"
   }
  ],
  "road_categories": [

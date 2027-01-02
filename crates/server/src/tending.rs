@@ -20,7 +20,7 @@ use crate::database::tables::{
 };
 use crate::farming::{farms, of_another};
 use crate::networking::server::bridge::BridgeEvent;
-use crate::work::{best_at, failed, tool_of};
+use crate::work::{Post, best_at, failed, tool_of};
 
 const FRENCH: i16 = 1;
 const MANURE: &str = "manure";
@@ -163,18 +163,24 @@ impl ActionProcessor {
             if self.next_chore(post.cell, &[id]).await?.is_none() {
                 continue;
             }
-            self.feel(&[id]).await?;
-            let mut db = self.db_tables.pool.acquire().await.map_err(failed)?;
-            let farmer = load_workers(&mut db, &self.game_state.people, &[id]).await.map_err(failed)?;
-            drop(db);
-            if farmer.iter().any(|one| one.condition.needs_rest()) {
-                continue;
-            }
-            // A closed farm waits for its repair.
-            match self.plan_work(post, Order::Tend, &[id]).await {
-                Ok(plan) => self.start_work(post, plan, &[id], false).await?,
-                Err(reason) => tracing::debug!("Farmer {id} stays idle: {reason}"),
-            }
+            self.set_to_work(post, Order::Tend, id).await?;
+        }
+        Ok(())
+    }
+
+    /// Someone idle begins an order that no player gave, unless they are tired.
+    pub(crate) async fn set_to_work(&self, post: Post, order: Order, id: u64) -> Result<(), String> {
+        self.feel(&[id]).await?;
+        let mut db = self.db_tables.pool.acquire().await.map_err(failed)?;
+        let worker = load_workers(&mut db, &self.game_state.people, &[id]).await.map_err(failed)?;
+        drop(db);
+        if worker.iter().any(|one| one.condition.needs_rest()) {
+            return Ok(());
+        }
+        // A closed building waits for its repair.
+        match self.plan_work(post, order, &[id]).await {
+            Ok(plan) => self.start_work(post, plan, &[id], false).await?,
+            Err(reason) => tracing::debug!("{id} stays idle: {reason}"),
         }
         Ok(())
     }

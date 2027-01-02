@@ -15,11 +15,12 @@ use sqlx::PgConnection;
 
 use crate::action_processor::ActionProcessor;
 use crate::database::tables::{
-    Member, Place, Survey, Worker, close_survey, due_surveys, hold, hold_up_survey, load_workers, move_team,
-    open_survey, practise, save_step, standing_at, start_survey, survey_members, unread_report,
+    Held, Member, Place, Survey, Worker, close_survey, due_surveys, hold, hold_up_survey, load_workers, lose_parcel,
+    move_team, open_survey, parcels_at, practise, save_step, standing_at, start_survey, survey_members, unread_report,
 };
 use crate::networking::server::bridge::BridgeEvent;
 use crate::population::{close_stores, open_stores};
+use crate::standing::{measure_steps, now};
 use crate::work::failed;
 use crate::world::components::tree_density;
 use crate::world::territory::border::draw_border;
@@ -55,6 +56,8 @@ struct Target {
     holder: Option<(i64, String)>,
     /// Someone else has it, or all that it is made of.
     gone: bool,
+    /// The domain that no longer guards it, and would lose it.
+    weak: Option<i64>,
 }
 
 impl Target {
@@ -77,7 +80,7 @@ impl Target {
 enum Step {
     Waits,
     Post(GridCell),
-    Over(Vec<(u64, String, i32)>, Report),
+    Over { back: Vec<(u64, String, i32)>, report: Report, loser: Option<i64> },
 }
 
 impl ActionProcessor {
@@ -103,7 +106,7 @@ impl ActionProcessor {
         }
     }
 
-    async fn domain_led_by(&self, db: &mut PgConnection, player_id: u64) -> Result<Option<(u64, u64)>, String> {
+    pub(crate) async fn domain_led_by(&self, db: &mut PgConnection, player_id: u64) -> Result<Option<(u64, u64)>, String> {
         let found: Option<(i64, i64)> = sqlx::query_as(
             "SELECT o.id, u.id FROM organizations.organizations o JOIN units.units u ON u.id = o.leader_unit_id
              WHERE u.player_id = $1 AND u.is_lord LIMIT 1",
@@ -115,7 +118,7 @@ impl ActionProcessor {
         Ok(found.map(|(domain, lord)| (domain as u64, lord as u64)))
     }
 
-    pub(crate) async fn expansion_of(&self, player_id: u64) -> Result<ExpansionMsg, String> {
+    pub async fn expansion_of(&self, player_id: u64) -> Result<ExpansionMsg, String> {
         // The team does not move meanwhile.
         let mut db = self.db_tables.pool.begin().await.map_err(failed)?;
         let Some((domain, _)) = self.domain_led_by(&mut db, player_id).await? else { return Ok(ExpansionMsg::default()) };
@@ -126,9 +129,18 @@ impl ActionProcessor {
         };
         let Some(survey) = open_survey(&mut db, domain).await.map_err(failed)? else {
             let ours = self.land(domain).await?;
-            told.sides = self.sides(&ours).await?.into_values().collect();
-            told.sides.sort_by_key(|cell| (cell.q, cell.r));
-            told.sides.dedup();
+            let sides = self.sides(&ours).await?;
+            let seeds: Vec<GridCell> = sides.keys().copied().collect();
+            let held = parcels_at(&mut db, &seeds).await.map_err(failed)?;
+            let weak = held.iter().filter(|one| self.is_weak(one)).map(|one| sides[&one.seed]);
+            let in_order = |cells: &mut Vec<GridCell>| {
+                cells.sort_by_key(|cell| (cell.q, cell.r));
+                cells.dedup();
+            };
+            told.weak = weak.collect();
+            told.sides = sides.into_values().collect();
+            in_order(&mut told.weak);
+            in_order(&mut told.sides);
             return Ok(told);
         };
         let members = survey_members(&mut db, survey.id).await.map_err(failed)?;
@@ -180,7 +192,7 @@ impl ActionProcessor {
         Ok((has, if self.dev_config.survey { Stage::default() } else { needs(parcels as usize) }))
     }
 
-    async fn land(&self, domain: u64) -> Result<HashSet<GridCell>, String> {
+    pub(crate) async fn land(&self, domain: u64) -> Result<HashSet<GridCell>, String> {
         Ok(self.db_tables.organizations.load_territory_cells(domain).await?.into_iter().collect())
     }
 
@@ -190,6 +202,13 @@ impl ActionProcessor {
         let mut sides = parcels.sides(ours);
         sides.retain(|seed, _| parcels.cells_of(*seed).iter().any(|cell| self.biome_far(*cell).is_some()));
         Ok(sides)
+    }
+
+    /// Whether another domain may take it.
+    fn is_weak(&self, parcel: &Held) -> bool {
+        let mut parcel = parcel.clone();
+        parcel.pass(now(), self.week());
+        parcel.is_contestable()
     }
 
     async fn target(&self, db: &mut PgConnection, domain: u64, seed: GridCell) -> Result<Target, String> {
@@ -215,13 +234,16 @@ impl ActionProcessor {
         .bind(q)
         .bind(r)
         .bind(domain as i64)
-        .fetch_all(db)
+        .fetch_all(&mut *db)
         .await
         .map_err(failed)?;
-        let taken = others.iter().map(|(q, r, ..)| GridCell { q: *q, r: *r }).collect();
-        let gone = holder.is_some();
+        let held = parcels_at(&mut *db, &[seed]).await.map_err(failed)?;
+        let weak = held.iter().find(|one| one.domain != domain as i64 && self.is_weak(one)).map(|one| one.domain);
+        let kept = others.iter().filter(|(_, _, id, _)| Some(*id) != weak);
+        let taken = kept.map(|(q, r, ..)| GridCell { q: *q, r: *r }).collect();
+        let gone = holder.is_some() && weak.is_none();
         let holder = holder.or_else(|| others.into_iter().next().map(|(_, _, id, name)| (id, name)));
-        let mut target = Target { cells, ours: self.land(domain).await?, taken, holder, gone };
+        let mut target = Target { cells, ours: self.land(domain).await?, taken, holder, gone, weak };
         target.gone |= target.free().is_empty();
         Ok(target)
     }
@@ -475,11 +497,17 @@ impl ActionProcessor {
         match step {
             Step::Waits => return Ok(false),
             Step::Post(cell) => self.tell_moves(survey.player, &members, |_| cell),
-            Step::Over(back, report) => {
+            Step::Over { back, report, loser } => {
                 self.tell_back(&survey, &members, back).await;
                 if let Err(e) = self.tell_land(&survey, &report).await {
                     tracing::error!("The end of the survey of domain {domain} is not told: {e}");
                 }
+                if let Some(loser) = loser
+                    && let Err(e) = self.tell_loss(&survey, loser).await
+                {
+                    tracing::error!("Domain {loser} is not told that it lost a parcel: {e}");
+                }
+                self.show_standing(survey.player, false).await;
             }
         }
         self.show_expansion(survey.player).await;
@@ -527,12 +555,13 @@ impl ActionProcessor {
             return self.over(db, survey, Report::Taken { by: holder.map(|(_, name)| name), at: here }).await;
         }
         let report = self.look_at(db, walk, &target.free(), level).await?;
-        self.over(db, survey, report).await
+        let back = self.finish(db, survey, &report).await?;
+        Ok(Step::Over { back, report, loser: target.weak })
     }
 
     async fn over(&self, db: &mut PgConnection, survey: &Survey, report: Report) -> Result<Step, String> {
         let back = self.finish(db, survey, &report).await?;
-        Ok(Step::Over(back, report))
+        Ok(Step::Over { back, report, loser: None })
     }
 
     /// The free cells of the parcel are theirs, unless another domain was faster.
@@ -545,6 +574,9 @@ impl ActionProcessor {
             .filter(|next| target.ours.contains(next))
             .map(|next| parcels.parcel_of(next))
             .collect();
+        if let Some(loser) = target.weak {
+            lose_parcel(db, loser, survey.seed, &target.cells).await.map_err(failed)?;
+        }
         let (q, r): (Vec<i32>, Vec<i32>) = beside.iter().map(|seed| (seed.q, seed.r)).unzip();
         // The base refuses a parcel that has a master. One that an old domain starts from is theirs.
         let claimed = sqlx::query(
@@ -572,9 +604,12 @@ impl ActionProcessor {
         .bind(survey.domain as i64)
         .bind(q)
         .bind(r)
-        .execute(db)
+        .execute(&mut *db)
         .await
         .map_err(failed)?;
+        for domain in target.weak.into_iter().map(|id| id as u64).chain([survey.domain]) {
+            measure_steps(db, &parcels, domain).await.map_err(failed)?;
+        }
         Ok(true)
     }
 
@@ -666,6 +701,28 @@ impl ActionProcessor {
                 slot_position,
             });
         }
+    }
+
+    /// A domain learns that it lost a parcel: what stands there stays, in the land of another.
+    async fn tell_loss(&self, survey: &Survey, loser: i64) -> Result<(), String> {
+        let layout = &self.grid_config.layout;
+        draw_border(&self.db_tables, layout, &self.bridge_sender, loser as u64).await?;
+        let (player, taker): (Option<i64>, String) = sqlx::query_as(
+            "SELECT u.player_id, (SELECT name FROM organizations.organizations WHERE id = $2)
+             FROM organizations.organizations o JOIN units.units u ON u.id = o.leader_unit_id WHERE o.id = $1",
+        )
+        .bind(loser)
+        .bind(survey.domain as i64)
+        .fetch_one(&self.db_tables.pool)
+        .await
+        .map_err(failed)?;
+        let Some(player_id) = player.map(|id| id as u64) else { return Ok(()) };
+        let reason = format!("{taker} a borné une de vos terres que personne ne gardait : elle est à eux");
+        self.bridge_sender.send(BridgeEvent::SendActionError { player_id, reason });
+        self.show_domain(player_id).await;
+        self.show_expansion(player_id).await;
+        self.show_standing(player_id, false).await;
+        Ok(())
     }
 
     /// Those who have to know whose land it is now, or that someone came.

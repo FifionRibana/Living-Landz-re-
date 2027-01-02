@@ -149,6 +149,8 @@ pub enum WorkOrder {
     Train(ProfessionEnum),
     /// What the fields of the farm on the cell ask for, one after the other.
     Tend,
+    /// Rounds along the parcels of the domain that ask for it. Wherever they are.
+    Guard,
 }
 
 /// Client asks what everyone on a cell would do of an order.

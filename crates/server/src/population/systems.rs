@@ -103,6 +103,8 @@ impl PopulationSystem {
         // Now that everyone ate and that those who leave have left.
         self.action_processor.look_after(org_id, leader_unit_id).await;
         self.action_processor.tend_fields(org_id, leader_unit_id).await;
+        self.action_processor.see_rank(org_id, leader_unit_id).await;
+        self.action_processor.keep_land(org_id, leader_unit_id).await;
 
         for id in grown {
             let unit = self.db_tables.units.load_unit(id).await?;
