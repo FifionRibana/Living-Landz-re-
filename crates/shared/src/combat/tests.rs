@@ -7,11 +7,11 @@ use serde_json::{Value, json};
 use super::*;
 use crate::people::Stats;
 
-fn read<T: DeserializeOwned>(value: &Value) -> T {
+pub(super) fn read<T: DeserializeOwned>(value: &Value) -> T {
     serde_json::from_value(value.clone()).unwrap()
 }
 
-fn stats([vigor, dexterity, perception, mind, will, presence]: [i32; 6]) -> Stats {
+pub(super) fn stats([vigor, dexterity, perception, mind, will, presence]: [i32; 6]) -> Stats {
     Stats { vigor, dexterity, perception, mind, will, presence }
 }
 
@@ -272,7 +272,7 @@ fn each_piece_of_leather_is_worth_half_a_point() {
 const DUELS: i64 = 10_000;
 
 /// Plays fights on several threads and gives the mean of what `count` finds in each.
-fn mean(fights: i64, count: impl Fn(i64) -> f64 + Sync) -> f64 {
+pub(super) fn mean(fights: i64, count: impl Fn(i64) -> f64 + Sync) -> f64 {
     let (threads, count) = (4, &count);
     let sums = std::thread::scope(|scope| {
         let run = |first| move || (first..=fights).step_by(threads as usize).map(count).sum::<f64>();
@@ -297,7 +297,7 @@ fn wins(a: &Person, b: &Person, continuous: bool) -> f64 {
     100.0 * mean(DUELS, |seed| f64::from(duel(a, b, seed, continuous).fighters[0].stands()))
 }
 
-fn near(what: &str, found: f64, wanted: f64, by: f64) {
+pub(super) fn near(what: &str, found: f64, wanted: f64, by: f64) {
     println!("{what}: {found:.1}, rules {wanted}");
     assert!((found - wanted).abs() <= by, "{what}: {found:.1} instead of {wanted}");
 }

@@ -736,6 +736,10 @@
    "dead": 0.22,
    "wounded": 0.48,
    "scattered": 0.3
+  },
+  "spread": {
+   "people_per_cell": 8,
+   "cells_max": 3
   }
  },
  "cover": [

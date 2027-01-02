@@ -23,6 +23,9 @@ pub struct Combat {
     pub wounds: Vec<WoundRule>,
     pub down: Down,
     pub stress: Stress,
+    pub groups: Groups,
+    pub cover: Vec<Cover>,
+    pub walls: Walls,
     /// The sentences of each line, by key. In French, with `{a}`, `{d}`, `{n}` and `{r}`.
     pub log: HashMap<String, Vec<String>>,
 }
@@ -47,6 +50,10 @@ impl Combat {
         let armor = self.armors.iter().max_by_key(|armor| pieces(armor)).unwrap();
         let part = pieces(armor) as f64 / armor.items.len().max(1) as f64;
         Armor { armor: armor.armor * part, weight: armor.weight * part, ..armor.clone() }
+    }
+
+    pub fn cover(&self, slug: &str) -> Option<&Cover> {
+        self.cover.iter().find(|cover| cover.slug == slug)
     }
 
     pub fn foe(&self, slug: &str) -> Option<&Foe> {
@@ -95,6 +102,8 @@ pub struct Initiative {
     /// For someone about to fall.
     pub wound_max: f64,
     pub spread: f64,
+    /// For each level of command, and each point of presence, of the officer of a group.
+    pub group_officer: f64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -492,6 +501,187 @@ impl Stress {
     }
 }
 
+/// The battles of groups.
+#[derive(Debug, Deserialize)]
+pub struct Groups {
+    pub types: Vec<KindRule>,
+    pub orders: Vec<GroupOrderRule>,
+    pub versus: Vec<Versus>,
+    /// How much of the blows lands in a turn.
+    pub pace: f64,
+    /// No more people than this fight at once.
+    pub front: u32,
+    /// The part of a blow that the one struck gives back.
+    pub return_blow: f64,
+    pub max_turns: u32,
+    pub morale: Morale,
+    pub officer: OfficerRule,
+    pub commander: CommanderRule,
+    pub losses: Losses,
+    /// Not in the reference, where a group holds on one cell.
+    pub spread: Spread,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GroupKind {
+    Infantry,
+    Spears,
+    Archers,
+    Cavalry,
+}
+
+impl GroupKind {
+    pub fn rule(self) -> &'static KindRule {
+        COMBAT.groups.types.iter().find(|rule| rule.slug == self).unwrap()
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct KindRule {
+    pub slug: GroupKind,
+    pub name_fr: String,
+    /// Cells of meadow in a turn.
+    #[serde(rename = "move")]
+    pub walk: f64,
+    pub reach: u32,
+    #[serde(default = "one")]
+    pub damage: f64,
+}
+
+fn one() -> f64 {
+    1.0
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GroupOrder {
+    Charge,
+    Hold,
+    Flank,
+    Shoot,
+    Withdraw,
+}
+
+impl GroupOrder {
+    pub const ALL: [Self; 5] = [Self::Charge, Self::Hold, Self::Flank, Self::Shoot, Self::Withdraw];
+
+    pub fn rule(self) -> &'static GroupOrderRule {
+        COMBAT.groups.orders.iter().find(|rule| rule.slug == self).unwrap()
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct GroupOrderRule {
+    pub slug: GroupOrder,
+    pub name_fr: String,
+    pub help_fr: String,
+    pub damage: f64,
+    /// Instead of `damage` when a friend holds the same enemy.
+    pub with_ally: Option<f64>,
+    /// The part of the blows received.
+    pub taken: f64,
+    pub speed: f64,
+    /// The part of a blow given back, if not the usual one.
+    pub returns: Option<f64>,
+    #[serde(default)]
+    pub breaks_cover: bool,
+    #[serde(default)]
+    pub morale: f64,
+}
+
+/// What a kind of group is worth against another.
+#[derive(Debug, Deserialize)]
+pub struct Versus {
+    pub who: GroupKind,
+    pub order: GroupOrder,
+    pub against: GroupKind,
+    pub target_order: Option<GroupOrder>,
+    pub factor: f64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Morale {
+    pub base: f64,
+    pub per_presence: f64,
+    pub per_level: f64,
+    /// For the loss of the whole group.
+    pub lost_share: f64,
+    pub ally_routs: f64,
+    pub officer_lost: f64,
+    pub commander_lost: f64,
+    pub surrounded: f64,
+    pub back_per_turn: f64,
+    pub rout_below: f64,
+    pub rally_from: f64,
+    pub max: f64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct OfficerRule {
+    /// The chance to lose them with the whole group.
+    pub lost_per_share: f64,
+    pub lost_factor: HashMap<GroupOrder, f64>,
+    pub initiative_if_lost: f64,
+}
+
+/// A lord who fights beside a group.
+#[derive(Debug, Deserialize)]
+pub struct CommanderRule {
+    pub morale: f64,
+    pub initiative: f64,
+    pub damage: f64,
+    /// The chance to be wounded if the whole group is lost.
+    pub wounded_per_share: f64,
+}
+
+/// What becomes of the missing: the rest are scattered, and come back.
+#[derive(Debug, Deserialize)]
+pub struct Losses {
+    pub dead: f64,
+    pub wounded: f64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Spread {
+    pub people_per_cell: u32,
+    pub cells_max: usize,
+}
+
+/// What a cell is worth for those who hold it.
+#[derive(Debug, Deserialize)]
+pub struct Cover {
+    pub slug: String,
+    pub name_fr: String,
+    /// The part of the arrows that it stops. Half of that in close combat.
+    #[serde(default)]
+    pub cover: f64,
+    #[serde(default = "one")]
+    pub slow: f64,
+    #[serde(default)]
+    pub blocked: bool,
+    #[serde(default)]
+    pub hides: bool,
+    /// What the first blow of those who were hidden is worth.
+    #[serde(default)]
+    pub ambush: f64,
+    /// Cells more for a shot.
+    #[serde(default)]
+    pub reach: u32,
+    /// So many cells around: what the blows are worth, and the courage given back each turn.
+    pub damage_near: Option<(i32, f64)>,
+    pub morale_near: Option<(i32, f64)>,
+    #[serde(default)]
+    pub stops_charge: bool,
+}
+
+/// A wall multiplies those who hold it. Nothing in the game has one yet.
+#[derive(Debug, Deserialize)]
+pub struct Walls {
+    pub levels: Vec<f64>,
+    pub men_per_cell: f64,
+}
+
 // Not in the file: the reference writes them in its formulas.
 
 /// Those against whom turns are offered, however few they are.
@@ -522,3 +712,23 @@ pub(super) const TOO_HARD: f64 = -0.25;
 pub(super) const HEAD_START: f64 = 0.8;
 pub(super) const TREMBLE_S: f64 = 0.6;
 pub(super) const QUICK_S: f64 = 0.15;
+/// Of a group: what its dexterity and its weight are worth for its initiative, and what everyone has.
+pub(super) const GROUP_AGILITY: f64 = 0.5;
+pub(super) const GROUP_INITIATIVE: f64 = 8.0;
+/// Arrows stopped by a cover, against blows.
+pub(super) const COVER_AT_CONTACT: f64 = 0.5;
+/// A shot at someone who is already there, and a charge without a run.
+pub(super) const GROUP_SHOT_AT_CONTACT: f64 = 0.55;
+pub(super) const CHARGE_AT_CONTACT: f64 = 0.8;
+/// What a group gives back to one that a friend helps, or after a counter-attack, won or lost.
+pub(super) const RETURN_WHEN_FLANKED: f64 = 0.4;
+pub(super) const RETURN_BY_COUNTER: [f64; 2] = [1.8, 0.3];
+/// Of a blow that comes out of the woods.
+pub(super) const AMBUSH_DAMAGE: f64 = 0.8;
+/// What a slow cell is worth when a group chooses its way, and what it may owe to enter one.
+pub(super) const SLOW_WEIGHT: f64 = 0.2;
+pub(super) const LAST_STEP: f64 = 0.34;
+/// A group in rout that is this far from any enemy is gone.
+pub(super) const GONE_BEYOND: i32 = 5;
+/// Someone cautious steps back under this part of their people.
+pub(super) const CAUTIOUS_BELOW: f64 = 0.6;

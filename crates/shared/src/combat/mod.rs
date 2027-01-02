@@ -4,6 +4,7 @@
 
 mod fight;
 mod fighter;
+mod groups;
 mod habits;
 mod log;
 mod rules;
@@ -11,10 +12,13 @@ mod settings;
 mod wounds;
 
 #[cfg(test)]
+mod battles;
+#[cfg(test)]
 mod tests;
 
 pub use fight::*;
 pub use fighter::*;
+pub use groups::*;
 pub use log::*;
 pub use rules::*;
 pub use settings::*;
