@@ -132,6 +132,8 @@ impl ActionProcessor {
                 fertility: starting_fertility(land.biome).unwrap_or_default(),
                 waiting_days: 0.0,
                 age_days: 0.0,
+                eaten: 0.0,
+                fenced: false,
                 rotation: vec![],
                 computed_at: now(),
             });

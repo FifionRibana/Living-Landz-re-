@@ -13,6 +13,8 @@ pub enum Ground {
     /// A bare field: nothing to eat.
     Bare,
     Orchard,
+    /// Too young to bear fruit.
+    YoungOrchard,
     Pasture,
     Coop,
     Hives,
@@ -22,11 +24,11 @@ pub enum Ground {
 }
 
 impl Ground {
-    fn is_open(self) -> bool {
+    pub fn is_open(self) -> bool {
         !matches!(self, Self::Village | Self::Water)
     }
 
-    fn has_livestock(self) -> bool {
+    pub fn has_livestock(self) -> bool {
         matches!(self, Self::Pasture | Self::Coop | Self::Hives)
     }
 }
@@ -56,6 +58,11 @@ impl Moment {
         self.hour >= 20 || self.hour < 6
     }
 
+    /// Hours until people go out again, to the nearest one.
+    pub fn hours_to_morning(&self) -> f64 {
+        f64::from((29 - self.hour) % 24 + 1)
+    }
+
     fn is_winter(&self) -> bool {
         WILDLIFE.winter.den_months.contains(&self.month)
     }
@@ -67,7 +74,7 @@ fn appeal(diet: Diet, ground: Ground) -> f64 {
     match (diet, ground) {
         (Diet::Leaves, Forest) => 1.0,
         (Diet::Leaves, GreenField) => 1.5,
-        (Diet::Leaves, Orchard) => 1.2,
+        (Diet::Leaves, Orchard | YoungOrchard) => 1.2,
         (Diet::Leaves, Meadow) => 0.5,
         (Diet::Grass, Meadow) => 1.0,
         (Diet::Grass, Pasture) => 0.8,
@@ -75,7 +82,7 @@ fn appeal(diet: Diet, ground: Ground) -> f64 {
         (Diet::Grass, Forest) => 0.2,
         (Diet::Omnivore, Forest) => 0.8,
         (Diet::Omnivore, RipeField) => 2.4,
-        (Diet::Omnivore, Orchard) => 1.6,
+        (Diet::Omnivore, Orchard | YoungOrchard) => 1.6,
         (Diet::Omnivore, Hives) => 2.6,
         (Diet::Omnivore, Meadow) => 0.4,
         (Diet::Meat, Forest) => 0.6,
@@ -204,7 +211,7 @@ pub fn decide(
                 -3.0
             };
         }
-        if matches!(ground, Ground::RipeField | Ground::GreenField | Ground::Orchard) && !moment.is_night() {
+        if matches!(ground, Ground::RipeField | Ground::GreenField | Ground::Orchard | Ground::YoungOrchard) && !moment.is_night() {
             score -= 2.0;
         }
         score -= 0.35 * herd.trace.iter().filter(|past| **past == cell).count() as f64;

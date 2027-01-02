@@ -84,7 +84,7 @@ pub fn read(facts: &Facts, grid: &GridConfig, cell: &GridCell, choosing: bool) -
     let harvest = plant.map(|plant| match plant {
         Plant::Crop(crop) => {
             let kilos = Key::Kilos.with(thousands(field.expected(&crop.params, level)));
-            let causes = harvest_causes(field.fertility, level, field.care_at_harvest(), field.waiting_days);
+            let causes = harvest_causes(field.fertility, level, field.care_at_harvest(), field.waiting_days, field.eaten);
             let causes = causes.into_iter().filter(|(_, by)| (by - 1.0).abs() >= LEAST_EFFECT).take(CAUSES);
             (kilos, causes.map(|(cause, by)| describe(cause, by, field.fertility, level)).collect())
         }
@@ -131,6 +131,7 @@ fn describe(cause: HarvestCause, by: f64, soil: f64, level: f64) -> String {
         HarvestCause::Knowledge => Key::BecauseOfFarmer.with(level.round()),
         HarvestCause::Care => Key::BecauseOfCare.into(),
         HarvestCause::Waiting => Key::BecauseOfWaiting.into(),
+        HarvestCause::Beasts => Key::BecauseOfBeasts.into(),
     };
     let percent = ((by - 1.0) * 100.0).round();
     let sign = if percent < 0.0 { "−" } else { "+" };

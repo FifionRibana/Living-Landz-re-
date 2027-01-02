@@ -27,6 +27,9 @@ pub struct SpeciesParams {
     pub temper: Temper,
     pub active: Active,
     pub minutes_per_cell: f64,
+    /// What a hunter brings back from one: meat, hide, pelt, antler or ivory.
+    #[serde(default)]
+    pub loot: HashMap<String, i32>,
 }
 
 /// What it does in front of people.

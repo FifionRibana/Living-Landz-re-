@@ -126,6 +126,8 @@ fn sample(farming: &Farming, slug: &str, column: i32, row: i32, angle: i16, grow
         waiting_days: 0.0,
         // For an orchard.
         age_days: growth * FARMING.orchard_full_days,
+        eaten: 0.0,
+        fenced: false,
         rotation: vec![],
         computed_at: 0.0,
     }

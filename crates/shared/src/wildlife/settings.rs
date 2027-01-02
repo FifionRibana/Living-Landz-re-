@@ -44,6 +44,13 @@ pub struct Settings {
     pub wild_hunt_season: HuntSeason,
     /// The chance of an attack, by hunter, then by prey or by guard.
     pub attack: HashMap<String, HashMap<String, f64>>,
+    /// The least and the most animals that a successful attack takes.
+    pub taken: HashMap<String, [u16; 2]>,
+    /// For how many days a guard keeps away those it drove back.
+    pub repelled_days: HashMap<String, f64>,
+    /// The part of the harvest of a cell that six of them eat in a night, by species then by
+    /// ground.
+    pub damage: HashMap<String, HashMap<String, f64>>,
     pub people: PeopleSettings,
     pub winter: WinterSettings,
 }
@@ -58,6 +65,9 @@ pub struct HuntSeason {
 pub struct PeopleSettings {
     /// From this many together, people are left alone.
     pub safe_group: u32,
+    /// The stress of someone who meets wolves or a bear.
+    pub lone_night_stress: f64,
+    pub lone_day_stress: f64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -93,3 +103,20 @@ pub const ORDINARY_EYE: i32 = 11;
 pub const HUNT_PAUSE_H: f64 = 4.0;
 /// The part of the newcomers that settle.
 pub(super) const SETTLE: f64 = 0.5;
+/// Days without an attack where no guard says better.
+pub(super) const ORDINARY_RESPITE_DAYS: f64 = 2.0;
+/// Those that a fence keeps out of the fields.
+pub(super) const FENCE_STOPS: [&str; 3] = ["redDeer", "reindeer", "boar"];
+/// Hours of a night, for what is eaten in one.
+pub const NIGHT_H: f64 = 10.0;
+/// From how many cells away people meet a herd.
+pub const MEETING: i32 = 1;
+/// What a fence costs, in wood: around a building, and for each cell of a field.
+pub const FENCE_WOOD: i32 = 20;
+pub const FENCE_WOOD_PER_CELL: i32 = 5;
+/// Days after which a domain left alone brings its animals in by itself.
+pub const ABSENT_DAYS: f64 = 3.0;
+/// An outing of a hunter: from how many cells away they look for a herd, and the chance to bring
+/// one animal back. Its three hours are in `harvest.json`.
+pub const HUNT_REACH: i32 = 6;
+pub const HUNT_LUCK: f64 = 0.05;

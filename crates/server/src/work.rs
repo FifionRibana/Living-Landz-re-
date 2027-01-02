@@ -378,13 +378,18 @@ impl ActionProcessor {
     }
 
     /// People tied to a finished round rest, all together, before the next one.
-    async fn rest(&self, mut info: ActionInfo, workers: &[Worker]) -> Result<(), String> {
+    async fn rest(&self, info: ActionInfo, workers: &[Worker]) -> Result<(), String> {
+        let rest = self.dev_config.apply_speed((rest_of(workers) * MS_PER_HOUR) as u64);
+        // Rounded up, so as not to wake them just before the end.
+        self.rest_until(info, now() + rest / 1000 + 1).await
+    }
+
+    pub(crate) async fn rest_until(&self, mut info: ActionInfo, until: u64) -> Result<(), String> {
         self.set_resting(&info.unit_ids, true).await?;
         info.status = ActionStatusEnum::Resting;
         info.start_time = now();
-        info.duration_ms = self.dev_config.apply_speed((rest_of(workers) * MS_PER_HOUR) as u64);
-        // Rounded up, so as not to wake them just before the end.
-        info.completion_time = info.start_time + info.duration_ms / 1000 + 1;
+        info.duration_ms = until.saturating_sub(info.start_time) * 1000;
+        info.completion_time = until;
         self.send_status(&info);
         self.add_action(info).await;
         Ok(())

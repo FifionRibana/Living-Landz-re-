@@ -121,6 +121,7 @@ fn ground(name: &Value) -> Ground {
         "field_green" => Ground::GreenField,
         "field_ripe" => Ground::RipeField,
         "orchard" => Ground::Orchard,
+        "orchard_young" => Ground::YoungOrchard,
         "pasture" => Ground::Pasture,
         "coop" => Ground::Coop,
         "hives" => Ground::Hives,
@@ -296,4 +297,58 @@ fn a_track_tells_where_it_went_and_not_where_it_is() {
     assert_eq!(herd.track(&eye(0, false), 600.0), None);
     let view = herd.view(600.0);
     assert_eq!((view.from, view.cell, view.arrives_at), (at(4), at(4), 0.0));
+}
+
+#[test]
+fn they_steal_and_eat_as_in_the_reference() {
+    for row in file()["attacks"].as_array().unwrap() {
+        let mut draws = row["draws"].as_array().unwrap().iter().map(|draw| draw.as_f64().unwrap());
+        let (flock, guard) = match row["target"].as_str().unwrap() {
+            "hives" => (Flock::Hives, Guard::OpenFlock),
+            _ => (Flock::Sheep, serde_json::from_value(row["target"].clone()).unwrap()),
+        };
+        let found = flock.attacked(row["species"].as_str().unwrap(), guard, || draws.next().unwrap());
+        assert_eq!(u64::from(found), row["out"].as_u64().unwrap(), "{row}");
+    }
+    for row in file()["damages"].as_array().unwrap() {
+        let count = row["count"].as_u64().unwrap() as u16;
+        let found = damage(row["species"].as_str().unwrap(), count, ground(&row["ground"]));
+        assert!((found - row["out"].as_f64().unwrap()).abs() < 1e-9, "{row}: {found}");
+    }
+    // The numbers of regles.md.
+    assert_eq!((damage("boar", 7, Ground::RipeField) * 100.0).round(), 9.0);
+    assert_eq!((damage("redDeer", 8, Ground::GreenField) * 100.0).round(), 6.0);
+    assert!(is_fenced_out("redDeer") && is_fenced_out("boar") && !is_fenced_out("hare"));
+}
+
+#[test]
+fn people_meet_them_as_in_the_reference() {
+    let species = species();
+    for row in file()["meetings"].as_array().unwrap() {
+        let one = named(&species, &row["species"]);
+        let (hunger, night) = (row["hunger"].as_f64().unwrap(), row["night"].as_bool().unwrap());
+        let bold = hunger >= WILDLIFE.bold_from;
+        let found = meet(one, bold, row["people"].as_u64().unwrap() as u32, row["torch"].as_bool().unwrap(), night);
+        let (says, stress) = (row["out"][0].as_str().unwrap(), row["out"][1].as_f64().unwrap());
+        let meeting = match says {
+            "elles s’éloignent" => Meeting::TheyLeave,
+            "elles gardent leurs distances" => Meeting::TheyKeepAway,
+            "il file" => Meeting::ItRunsOff,
+            _ if says.starts_with("il se dresse") => Meeting::ItStandsUp,
+            _ => Meeting::TheyFollow,
+        };
+        assert_eq!(found, (meeting, stress), "{row}");
+        assert_eq!(meeting.stops_work(), says.ends_with("le travail s’arrête"));
+    }
+}
+
+#[test]
+fn the_best_guard_counts_and_each_has_its_enemies() {
+    assert_eq!(Guard::of(true, false, false), Guard::Fence);
+    assert_eq!(Guard::of(true, true, false), Guard::Shepherd);
+    assert_eq!(Guard::of(false, true, true), Guard::Shed);
+    assert!(Flock::Sheep.is_raided_by("wolf") && !Flock::Sheep.is_raided_by("fox"));
+    assert!(Flock::Hens.is_raided_by("fox") && !Flock::Hens.is_raided_by("wolf"));
+    assert_eq!((Flock::Hives.risk("bear", Guard::Shed), Flock::Hives.respite_days(Guard::Shed)), (0.8, 2.0));
+    assert_eq!((Flock::Sheep.risk("wolf", Guard::Fence), Flock::Sheep.respite_days(Guard::Fence)), (0.3, 5.0));
 }

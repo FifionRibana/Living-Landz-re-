@@ -5,7 +5,7 @@ use shared::{
     TerrainChunkId,
 };
 use shared::protocol::InventoryItemData;
-use shared::protocol::messages::{EquipItemMsg, PaintFieldsMsg, SetRotationMsg, TendFieldsMsg};
+use shared::protocol::messages::{EquipItemMsg, PaintFieldsMsg, ProtectMsg, SetRotationMsg, TendFieldsMsg};
 use shared::protocol::people::{ForecastMsg, PeopleMsg, RequestForecastMsg};
 
 // ─── tokio → Bevy events (existing + new) ───────────────────────────
@@ -104,6 +104,10 @@ pub enum BridgeEvent {
     SendWildlife {
         player_id: u64,
         seen: shared::protocol::messages::WildlifeMsg,
+    },
+    SendFlocks {
+        player_id: u64,
+        flocks: shared::protocol::messages::FlocksMsg,
     },
     SendInventoryData {
         player_id: u64,
@@ -360,6 +364,10 @@ pub enum ActionRequest {
     TendFields {
         player_id: u64,
         asked: TendFieldsMsg,
+    },
+    Protect {
+        player_id: u64,
+        asked: ProtectMsg,
     },
     SetRotation {
         player_id: u64,

@@ -237,15 +237,15 @@ impl ActionProcessor {
         if of_another(&mut tx, lord, &[cell]).await.map_err(failed)? {
             return Err("Cette terre appartient à un autre domaine".into());
         }
-        let first = hold_field(&mut tx, cell).await.map_err(failed)?.filter(|field| !field.is_left());
-        let first = first.ok_or("Il n'y a pas de champ ici")?;
-        if matches!(self.plant_of(&first), Some(Plant::Orchard(_))) {
+        let mut fields = self.whole_field(&mut tx, cell).await?;
+        let first = &fields[0];
+        if matches!(self.plant_of(first), Some(Plant::Orchard(_))) {
             return Err("Un verger reste en place".into());
         }
         if first.crop.is_none() && rotation.is_empty() {
             return Err("Un champ au repos attend une culture".into());
         }
-        let mean = self.climate_of(&first).mean;
+        let mean = self.climate_of(first).mean;
         for id in rotation.iter().filter(|&&id| id != 0) {
             match self.game_state.farming.plant(*id) {
                 Some(plant @ Plant::Crop(_)) if suits_climate(plant, mean).is_ok() => {}
@@ -253,12 +253,29 @@ impl ActionProcessor {
                 _ => return Err("On n'y met que des cultures".into()),
             }
         }
+        for field in &mut fields {
+            self.bring_up_to_date(field);
+            field.rotation = rotation.clone();
+            save_field(&mut tx, field).await.map_err(failed)?;
+        }
+        tx.commit().await.map_err(failed)?;
+        Ok(fields)
+    }
+
+    /// The cells of the field around a cell, from one to the next.
+    pub(crate) async fn whole_field(
+        &self,
+        db: &mut PgConnection,
+        cell: GridCell,
+    ) -> Result<Vec<Field>, String> {
+        let first = hold_field(db, cell).await.map_err(failed)?.filter(|field| !field.is_left());
+        let first = first.ok_or("Il n'y a pas de champ ici")?;
         let (mut fields, mut seen) = (vec![first], HashSet::from([cell]));
         let mut done = 0;
         while done < fields.len() {
             for next in fields[done].cell.neighbors() {
                 if seen.insert(next)
-                    && let Some(field) = hold_field(&mut tx, next).await.map_err(failed)?
+                    && let Some(field) = hold_field(db, next).await.map_err(failed)?
                     && field.is_same_field(&fields[0])
                 {
                     fields.push(field);
@@ -266,12 +283,6 @@ impl ActionProcessor {
             }
             done += 1;
         }
-        for field in &mut fields {
-            self.bring_up_to_date(field);
-            field.rotation = rotation.clone();
-            save_field(&mut tx, field).await.map_err(failed)?;
-        }
-        tx.commit().await.map_err(failed)?;
         Ok(fields)
     }
 }

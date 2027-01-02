@@ -5,7 +5,10 @@ use std::collections::{HashMap, HashSet};
 
 use shared::grid::GridCell;
 use shared::ProfessionEnum;
-use shared::wildlife::{Eye, Folk, Herd, Mood, ORDINARY_EYE, Species, WILDLIFE, Zone};
+use shared::wildlife::{
+    ABSENT_DAYS, Eye, Flock, FlockView, Folk, Herd, Mood, ORDINARY_EYE, Raid, Species, WILDLIFE, Zone,
+};
+use shared::{ActionTypeEnum, BuildingTypeEnum};
 use sqlx::types::Json;
 use sqlx::{PgConnection, PgPool, Row};
 
@@ -206,4 +209,133 @@ pub async fn all_places(pool: &PgPool) -> Result<Vec<(GridCell, i16)>, sqlx::Err
     .fetch_all(pool)
     .await?;
     Ok(cells.into_iter().map(|(q, r, kind)| (GridCell { q, r }, kind)).collect())
+}
+
+/// Gives their animals to the buildings that stand and have none yet, then reads all the flocks,
+/// each with its building and its player. `here`: the players who are connected.
+pub async fn load_flocks(pool: &PgPool, here: &[u64]) -> Result<Vec<(u64, Option<u64>, FlockView)>, sqlx::Error> {
+    let kinds = [BuildingTypeEnum::Bergerie, BuildingTypeEnum::Poulailler, BuildingTypeEnum::Rucher];
+    let full = kinds.map(|kind| Flock::of(kind).map_or(0, Flock::full) as i16);
+    sqlx::query(
+        "INSERT INTO wildlife.livestock (building_id, count)
+         SELECT b.id, k.count FROM buildings.buildings_base b
+         JOIN unnest($1::int[], $2::smallint[]) AS k (kind, count) ON k.kind = b.building_type_id
+         WHERE b.is_built ON CONFLICT DO NOTHING",
+    )
+    .bind(kinds.map(|kind| i32::from(kind.to_id())).to_vec())
+    .bind(full.to_vec())
+    .execute(pool)
+    .await?;
+    let rows = sqlx::query(
+        "SELECT b.id, b.building_type_id::smallint AS kind, b.cell_q, b.cell_r, l.count, l.fenced, l.indoors,
+                lord.player_id, p.last_login_at < now() - make_interval(days => $2) AS away,
+                EXISTS (SELECT FROM units.units u WHERE u.current_cell_q = b.cell_q AND u.current_cell_r = b.cell_r
+                    AND (u.id = o.leader_unit_id OR EXISTS (
+                        SELECT FROM organizations.members m WHERE m.organization_id = o.id AND m.unit_id = u.id)))
+                    AS shepherd,
+                raid.species_id, raid.guard, raid.taken, extract(epoch FROM raid.at)::float8 AS at
+         FROM wildlife.livestock l JOIN buildings.buildings_base b ON b.id = l.building_id
+         LEFT JOIN organizations.territory_cells t ON t.cell_q = b.cell_q AND t.cell_r = b.cell_r
+         LEFT JOIN organizations.organizations o ON o.id = t.organization_id
+         LEFT JOIN units.units lord ON lord.id = o.leader_unit_id
+         LEFT JOIN game.players p ON p.id = lord.player_id AND NOT p.id = ANY($1)
+         LEFT JOIN LATERAL (SELECT * FROM wildlife.raids r WHERE r.building_id = b.id
+             AND r.at > now() - make_interval(days => $2) ORDER BY r.night DESC LIMIT 1) raid ON true
+         ORDER BY b.id",
+    )
+    .bind(here.iter().map(|id| *id as i64).collect::<Vec<_>>())
+    .bind(ABSENT_DAYS as i32)
+    .fetch_all(pool)
+    .await?;
+    let mut flocks = Vec::new();
+    for row in rows {
+        let Some(kind) = BuildingTypeEnum::from_id(row.try_get("kind")?).and_then(Flock::of) else { continue };
+        let raid = match row.try_get::<Option<i16>, _>("species_id")? {
+            Some(species) => Some(Raid {
+                species,
+                guard: row.try_get("guard")?,
+                taken: row.try_get::<i16, _>("taken")? as u16,
+                at: row.try_get("at")?,
+            }),
+            None => None,
+        };
+        let view = FlockView {
+            cell: GridCell { q: row.try_get("cell_q")?, r: row.try_get("cell_r")? },
+            kind,
+            count: row.try_get::<i16, _>("count")? as u16,
+            fenced: row.try_get("fenced")?,
+            shepherd: row.try_get("shepherd")?,
+            indoors: row.try_get("indoors")?,
+            alone: row.try_get::<Option<bool>, _>("away")?.unwrap_or(false),
+            raid,
+        };
+        let player: Option<i64> = row.try_get("player_id")?;
+        flocks.push((row.try_get::<i64, _>("id")? as u64, player.map(|id| id as u64), view));
+    }
+    Ok(flocks)
+}
+
+/// An attack on the flock of a building: one row for its night.
+pub async fn save_raid(pool: &PgPool, building: u64, raid: &Raid) -> Result<(), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("UPDATE wildlife.livestock SET count = greatest(count - $2, 0) WHERE building_id = $1")
+        .bind(building as i64)
+        .bind(raid.taken as i16)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO wildlife.raids AS r (building_id, night, species_id, guard, taken, at)
+         SELECT building_id, date '1970-01-01' + $2, $3, $4, $5, to_timestamp($6)
+         FROM wildlife.livestock WHERE building_id = $1
+         ON CONFLICT (building_id, night) DO UPDATE SET species_id = EXCLUDED.species_id,
+             guard = EXCLUDED.guard, taken = r.taken + EXCLUDED.taken, at = EXCLUDED.at",
+    )
+    .bind(building as i64)
+    .bind(raid.night() as i32)
+    .bind(raid.species)
+    .bind(raid.guard)
+    .bind(raid.taken as i16)
+    .bind(raid.at)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await
+}
+
+/// Someone away from the houses, whom wild animals may meet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Outsider {
+    pub id: u64,
+    pub player: u64,
+    pub cell: GridCell,
+}
+
+/// The people of the domains who are on a cell without a building, or at work in a field. Those
+/// who rest are at home.
+pub async fn outsiders(pool: &PgPool) -> Result<Vec<Outsider>, sqlx::Error> {
+    let rows: Vec<(i64, i64, i32, i32)> = sqlx::query_as(
+        "WITH theirs AS (
+             SELECT id AS unit_id, player_id FROM units.units WHERE is_lord AND player_id IS NOT NULL
+             UNION SELECT m.unit_id, l.player_id FROM organizations.members m
+             JOIN organizations.organizations o ON o.id = m.organization_id AND o.organization_type_id BETWEEN 1 AND 19
+             JOIN units.units l ON l.id = o.leader_unit_id WHERE l.player_id IS NOT NULL)
+         SELECT u.id, t.player_id, at.q, at.r FROM theirs t JOIN units.units u ON u.id = t.unit_id
+         LEFT JOIN units.unit_derived_stats d ON d.unit_id = u.id
+         LEFT JOIN actions.scheduled_actions a
+             ON a.id = u.working_on_action_id AND a.status_id IN (1, 2) AND a.action_type_id = $1
+         LEFT JOIN actions.farm_actions f ON f.action_id = a.id
+         CROSS JOIN LATERAL (SELECT coalesce(f.cell_q, u.current_cell_q) AS q,
+             coalesce(f.cell_r, u.current_cell_r) AS r) at
+         WHERE at.q IS NOT NULL AND at.r IS NOT NULL AND d.resting IS NOT TRUE
+           AND NOT EXISTS (SELECT FROM buildings.buildings_base b WHERE b.cell_q = at.q AND b.cell_r = at.r)
+         ORDER BY u.id",
+    )
+    .bind(ActionTypeEnum::Farm.to_id())
+    .fetch_all(pool)
+    .await?;
+    let read = |(id, player, q, r): (i64, i64, i32, i32)| Outsider {
+        id: id as u64,
+        player: player as u64,
+        cell: GridCell { q, r },
+    };
+    Ok(rows.into_iter().map(read).collect())
 }

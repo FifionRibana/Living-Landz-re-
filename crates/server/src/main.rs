@@ -16,6 +16,7 @@ mod exploration;
 mod farming;
 mod tending;
 mod game_data;
+mod guarding;
 mod http;
 mod networking;
 mod keeping;
@@ -260,13 +261,14 @@ fn main() {
             game_state_arc.clone(),
             dev_config_arc.clone(),
             bridge_sender_arc.clone(),
+            action_processor.wilds.clone(),
         )
         .await
         .inspect_err(|e| tracing::error!("No wild animals: {e}"))
         .ok()
         .map(Arc::new);
         if let Some(keeper) = &wildlife {
-            wildlife::start_wildlife(keeper.clone());
+            wildlife::start_wildlife(keeper.clone(), action_processor.clone());
         }
 
         // Start action RPC handler (Bevy→tokio bridge for lightyear action messages)

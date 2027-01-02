@@ -4,6 +4,7 @@
 //! one decision for each cell.
 
 mod catalogue;
+mod deeds;
 mod herd;
 mod look;
 mod population;
@@ -16,6 +17,7 @@ mod zone;
 mod tests;
 
 pub use catalogue::*;
+pub use deeds::*;
 pub use herd::*;
 pub use look::*;
 pub use population::*;

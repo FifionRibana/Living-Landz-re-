@@ -20,7 +20,7 @@ use shared::protocol::{
         OrganizationAtCellMsg, PlayerOrganizationDataMsg, PopulationChangedMsg,
         RequestInventoryMsg,
         RequestOrganizationAtCellMsg,
-        RoadChunkSdfUpdateMsg, BuildingUpdateMsg, StreetsUpdateMsg, FieldsUpdateMsg, PaintFieldsMsg, SetRotationMsg, TendFieldsMsg,
+        RoadChunkSdfUpdateMsg, BuildingUpdateMsg, StreetsUpdateMsg, FieldsUpdateMsg, PaintFieldsMsg, ProtectMsg, SetRotationMsg, TendFieldsMsg,
         TerritoryBorderCellsMsg, TerritoryBorderSdfUpdateMsg,
         TerritoryContourUpdateMsg, UnitPositionUpdatedMsg, UnitProfessionChangedMsg,
         UnitSlotUpdatedMsg, UnitWorkStatusUpdateMsg,
@@ -523,6 +523,14 @@ pub fn poll_bridge_events(
                 let target = NetworkTarget::Single(PeerId::Netcode(player_id));
                 if let Err(e) = msg_sender.send::<_, ReliableGameChannel>(&seen, srv, &target) {
                     tracing::error!("Failed to send WildlifeMsg to player {}: {:?}", player_id, e);
+                }
+            }
+
+            BridgeEvent::SendFlocks { player_id, flocks } => {
+                let Some(srv) = srv else { continue; };
+                let target = NetworkTarget::Single(PeerId::Netcode(player_id));
+                if let Err(e) = msg_sender.send::<_, ReliableGameChannel>(&flocks, srv, &target) {
+                    tracing::error!("Failed to send FlocksMsg to player {}: {:?}", player_id, e);
                 }
             }
 
@@ -1327,6 +1335,7 @@ fn receive_equip_item_messages(
 fn receive_farm_messages(
     mut tending: Query<(&mut MessageReceiver<TendFieldsMsg>, &RemoteId)>,
     mut rotations: Query<(&mut MessageReceiver<SetRotationMsg>, &RemoteId)>,
+    mut protections: Query<(&mut MessageReceiver<ProtectMsg>, &RemoteId)>,
     bridge: Res<NetworkBridge>,
 ) {
     use super::bridge::ActionRequest;
@@ -1340,6 +1349,12 @@ fn receive_farm_messages(
         let player_id = remote_id.0.to_bits();
         for asked in receiver.receive() {
             bridge.send_action(ActionRequest::SetRotation { player_id, asked });
+        }
+    }
+    for (mut receiver, remote_id) in protections.iter_mut() {
+        let player_id = remote_id.0.to_bits();
+        for asked in receiver.receive() {
+            bridge.send_action(ActionRequest::Protect { player_id, asked });
         }
     }
 }

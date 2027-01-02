@@ -228,6 +228,26 @@ pub struct WildlifeMsg {
     pub tracks: Vec<crate::wildlife::Track>,
 }
 
+/// The flocks of the player's domain: all of them, each time something changes.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct FlocksMsg(pub Vec<crate::wildlife::FlockView>);
+
+/// The player protects the flock or the field of a cell.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+pub struct ProtectMsg {
+    pub cell: GridCell,
+    pub what: Protection,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Protection {
+    FenceFlock,
+    /// For the night, or not any more.
+    Indoors(bool),
+    /// All the cells of the field that have none yet.
+    FenceField,
+}
+
 /// All of them, the most worn first.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct WornBuildingsMsg(pub Vec<WornBuilding>);

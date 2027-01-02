@@ -14,6 +14,7 @@ use crate::database::client::DatabaseTables;
 use crate::database::tables::{BuildingsTable, Goods, Place, hold, inventory, stores, take, transfer};
 use crate::dev::DevConfig;
 use crate::networking::server::bridge::{BridgeEvent, BridgeSender};
+use crate::wildlife::Wilds;
 use crate::world::placement::{can_grow, can_lay_street, choose_place, show_building};
 use crate::world::resources::WorldGlobalState;
 use shared::{GameState, goods::Pile};
@@ -71,6 +72,8 @@ pub struct ActionProcessor {
     pub(crate) bridge_sender: Arc<BridgeSender>,
     map_name: String,
     pub(crate) world: Arc<WorldGlobalState>,
+    /// The wild animals awake, for the hunters. `Keeper` makes them live.
+    pub wilds: Arc<Mutex<Wilds>>,
 }
 
 impl ActionProcessor {
@@ -93,6 +96,7 @@ impl ActionProcessor {
             bridge_sender,
             map_name,
             world,
+            wilds: Arc::default(),
         }
     }
 

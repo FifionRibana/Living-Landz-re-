@@ -7,8 +7,12 @@ use shared::ground::chance;
 use shared::protocol::messages::WildlifeMsg;
 use shared::voronoi::hex_distance;
 use shared::wildlife::{
-    Eye, Folk, Ground, HUNT_PAUSE_H, Herd, Moment, Species, TRACE, WILDLIFE, Zone, decide, gather, hunt_chance, hunts, least,
+    Avoided, Eye, FlockView, Folk, Ground, HUNT_PAUSE_H, HUNT_REACH, Herd, MEETING, Meeting, Moment, NIGHT_H, Raid,
+    Species, TRACE, WILDLIFE, Zone, damage, decide, feeds_in_orchards, gather, hunt_chance, hunts, is_bold,
+    is_fenced_out, is_game, least, meet,
 };
+
+use crate::database::tables::Outsider;
 
 /// No herd feels anything farther, nor wakes up nearer to people or to their land: farther than
 /// the best eyes see one.
@@ -27,9 +31,36 @@ pub struct Wilds {
     pub folk: Vec<Folk>,
     /// What people built and sowed.
     pub works: HashMap<GridCell, Ground>,
+    /// The flocks of the buildings, by their cell.
+    pub pens: HashMap<GridCell, Pen>,
+    /// The fields with a fence.
+    pub fences: HashSet<GridCell>,
+    /// Those whom a herd may meet.
+    pub outsiders: Vec<Outsider>,
+    /// Until when nothing more happens to them, and whether they went home.
+    met: HashMap<u64, (f64, bool)>,
+    /// The parts of the harvests eaten since they were last written.
+    pub eaten: HashMap<GridCell, f64>,
+    /// What happened since it was last told.
+    pub deeds: Vec<Deed>,
     /// The land of the zones where herds walk.
     soil: HashMap<Zone, Vec<Ground>>,
     last_id: u64,
+}
+
+/// The flock of a building.
+pub struct Pen {
+    pub building: u64,
+    pub player: Option<u64>,
+    pub view: FlockView,
+}
+
+/// What a herd did to people.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Deed {
+    Raid { building: u64, raid: Raid },
+    /// With the people of one player on a cell. `until`: the next morning.
+    Met { species: i16, meeting: Meeting, stress: f64, player: u64, people: Vec<u64>, until: f64 },
 }
 
 /// The zones within reach of some cells.
@@ -61,6 +92,96 @@ impl Wilds {
         let soil = || Some(self.soil.get(&zone)?[zone.index(cell)]);
         // A zone not looked at yet is a wall.
         self.works.get(&cell).copied().or_else(soil).unwrap_or(Ground::Water)
+    }
+
+    /// A cell as a species finds it: it stays out of what is closed to it, and of a flock it does
+    /// not hunt.
+    fn ground_for(&self, species: &Species, cell: GridCell) -> Ground {
+        let ground = self.ground(cell);
+        let hunts_there = |pen: &Pen| pen.view.count > 0 && pen.view.kind.is_raided_by(&species.slug);
+        let closed = if ground.has_livestock() {
+            !is_game(species) && !self.pens.get(&cell).is_some_and(hunts_there)
+        } else {
+            self.fences.contains(&cell) && is_fenced_out(&species.slug)
+        };
+        if closed { Ground::Village } else { ground }
+    }
+
+    /// What a herd does where it has just arrived: it eats, attacks a flock, meets people.
+    fn act(&mut self, i: usize, one: &Species, moment: &Moment, speed: f64, mut draw: impl FnMut() -> f64) {
+        let herd = &self.herds[i];
+        let (cell, bold) = (herd.cell, is_bold(one, herd, moment));
+        let ground = self.ground_for(one, cell);
+        let part = damage(&one.slug, herd.count, ground) * one.params.minutes_per_cell / 60.0 / NIGHT_H;
+        if part > 0.0 {
+            *self.eaten.entry(cell).or_default() += part;
+        }
+        let chased = herd.avoids.iter().any(|place| (place.q, place.r) == (cell.q, cell.r) && place.until > moment.now);
+        if bold && ground == Ground::Orchard && feeds_in_orchards(&one.slug, &mut draw) {
+            self.herds[i].hunger = 0.0;
+        } else if bold
+            && ground.has_livestock()
+            && !chased
+            && let Some(pen) = self.pens.get_mut(&cell)
+            && pen.view.kind.is_raided_by(&one.slug)
+        {
+            let raid = pen.view.attacked(one, moment, &mut draw);
+            self.deeds.push(Deed::Raid { building: pen.building, raid });
+            let herd = &mut self.herds[i];
+            if raid.taken > 0 {
+                herd.hunger = 0.0;
+            } else {
+                // Without this, a pack before a wall would come back every night.
+                let days = pen.view.kind.respite_days(raid.guard) / speed;
+                herd.avoids.push(Avoided { q: cell.q, r: cell.r, until: moment.now + days * 86_400.0 });
+            }
+        }
+        self.meet(i, one, bold, moment, speed);
+    }
+
+    /// Each person meets herds once a night, or once more if the second time sends them home.
+    fn meet(&mut self, i: usize, one: &Species, bold: bool, moment: &Moment, speed: f64) {
+        let here = self.herds[i].cell;
+        let mut groups: HashMap<(GridCell, u64), Vec<u64>> = HashMap::new();
+        let mut together: HashMap<GridCell, u32> = HashMap::new();
+        for person in self.outsiders.iter().filter(|person| hex_distance(person.cell, here) <= MEETING) {
+            groups.entry((person.cell, person.player)).or_default().push(person.id);
+            *together.entry(person.cell).or_default() += 1;
+        }
+        let until = moment.now + moment.hours_to_morning() * 3600.0 / speed;
+        for ((cell, player), mut people) in groups {
+            let (meeting, stress) = meet(one, bold, together[&cell], false, moment.is_night());
+            let home = meeting.stops_work();
+            people.retain(|id| !self.met.get(id).is_some_and(|(until, was_home)| *until > moment.now && (*was_home || !home)));
+            if people.is_empty() || (stress <= 0.0 && !home) {
+                continue;
+            }
+            self.met.extend(people.iter().map(|id| (*id, (until, home))));
+            self.deeds.push(Deed::Met { species: one.id, meeting, stress, player, people, until });
+        }
+    }
+
+    /// The herd that hunters find from a cell: the nearest one.
+    pub fn game_near(&self, species: &[Species], cell: GridCell) -> Option<usize> {
+        let game = |herd: &Herd| species.iter().any(|one| one.id == herd.species && is_game(one));
+        (0..self.herds.len())
+            .filter(|i| hex_distance(self.herds[*i].cell, cell) <= HUNT_REACH && game(&self.herds[*i]))
+            .min_by_key(|i| (hex_distance(self.herds[*i].cell, cell), self.herds[*i].id))
+    }
+
+    /// One animal less in a herd and in its zone. Gives its species.
+    pub fn kill(&mut self, species: &[Species], i: usize) -> i16 {
+        let (killed, home) = (self.herds[i].species, self.herds[i].home());
+        if let Some(kind) = species.iter().position(|one| one.id == killed)
+            && let Some(total) = self.zones.get_mut(&home)
+        {
+            total[kind] = (total[kind] - 1.0).max(0.0);
+        }
+        self.herds[i].count -= 1;
+        if self.herds[i].count == 0 {
+            self.herds.remove(i);
+        }
+        killed
     }
 
     /// Puts the animals of a zone in herds. `first` when it wakes up: the same zone then always
@@ -148,6 +269,7 @@ impl Wilds {
     pub fn step(&mut self, species: &[Species], moment: &Moment, speed: f64) -> usize {
         let kind = |id: i16| species.iter().position(|one| one.id == id);
         let mut decided = 0;
+        self.met.retain(|_, (until, _)| *until > moment.now);
         for i in 0..self.herds.len() {
             let herd = &self.herds[i];
             if herd.arrives_at > moment.now {
@@ -155,15 +277,17 @@ impl Wilds {
             }
             let Some(one) = kind(herd.species).map(|kind| &species[kind]) else { continue };
             decided += 1;
-            let mut drawn = 0;
+            let (id, mut drawn) = (herd.id as i64, 0);
             let mut draw = || {
                 drawn += 1;
-                f64::from(chance(&[herd.id as i64, moment.now as i64, drawn]))
+                f64::from(chance(&[id, moment.now as i64, drawn]))
             };
+            self.act(i, one, moment, speed, &mut draw);
+            let herd = &self.herds[i];
             let from_den = hex_distance(herd.cell, herd.den);
             let ground = |cell| {
                 let far = hex_distance(cell, herd.den);
-                if far > RANGE && far > from_den { Ground::Village } else { self.ground(cell) }
+                if far > RANGE && far > from_den { Ground::Village } else { self.ground_for(one, cell) }
             };
             let others: Vec<(&Species, GridCell)> = self
                 .herds
@@ -235,7 +359,7 @@ fn near(cell: GridCell, zone: Zone) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shared::wildlife::{Land, Mood, capacity};
+    use shared::wildlife::{Flock, Guard, Land, Mood, capacity};
     use shared::BiomeTypeEnum;
 
     fn species() -> Vec<Species> {
@@ -264,13 +388,18 @@ mod tests {
 
     /// A square of zones of a temperate forest, all awake, with a village in each one in `towns`.
     fn country(species: &[Species], side: i32, towns: i32, minutes: f64) -> Wilds {
+        country_at(species, 0, side, towns, minutes)
+    }
+
+    /// `first`: another one for another number.
+    fn country_at(species: &[Species], first: i32, side: i32, towns: i32, minutes: f64) -> Wilds {
         let land = Land {
             biomes: HashMap::from([(BiomeTypeEnum::TemperateRainForest, 0.55), (BiomeTypeEnum::Grassland, 0.45)]),
             mean: 9.0,
             cover: 1.0,
         };
         let count: Vec<f64> = species.iter().map(|one| capacity(one, &land)).collect();
-        let zones: Vec<Zone> = (0..side * side).map(|i| Zone { x: i % side, y: i / side }).collect();
+        let zones: Vec<Zone> = (0..side * side).map(|i| Zone { x: first * 20 + i % side, y: i / side }).collect();
         let mut wilds = Wilds::default();
         for zone in zones.iter().step_by(towns as usize) {
             let middle = zone.cells().nth(12 * 24 + 12).unwrap();
@@ -404,6 +533,196 @@ mod tests {
         for track in &hunter.tracks {
             assert!(track.steps.iter().all(|(cell, left)| hex_distance(*cell, center) <= 10 && *left <= noon.now));
         }
+    }
+
+    fn pen(cell: GridCell, kind: Flock) -> Pen {
+        let view = FlockView {
+            cell,
+            kind,
+            count: kind.full(),
+            fenced: false,
+            shepherd: false,
+            indoors: false,
+            alone: false,
+            raid: None,
+        };
+        Pen { building: 1, player: Some(5), view }
+    }
+
+    /// Ninety days of winter or of summer around a sheepfold, as in the reference: the sheep lost,
+    /// the nights of alert, and whether two attacks came in a respite.
+    fn season(seed: i32, month: u32, change: impl Fn(&mut FlockView)) -> (u16, usize) {
+        let species = species();
+        let mut wilds = country_at(&species, seed, 1, 9, 0.0);
+        wilds.folk.clear();
+        let cell = Zone { x: seed * 20, y: 0 }.cells().nth(12 * 24 + 12).unwrap();
+        let mut pen = pen(cell, Flock::Sheep);
+        change(&mut pen.view);
+        wilds.works = HashMap::from([(cell, Ground::Pasture)]);
+        wilds.pens.insert(cell, pen);
+        for step in 0..90 * 24 * 12 {
+            wilds.step(&species, &at(f64::from(step) * 5.0, month), 1.0);
+        }
+        let mut nights: Vec<(i64, f64)> = wilds
+            .deeds
+            .iter()
+            .filter_map(|deed| match deed {
+                Deed::Raid { raid, .. } => Some((raid.night(), raid.at)),
+                _ => None,
+            })
+            .collect();
+        nights.dedup_by_key(|(night, _)| *night);
+        (40 - wilds.pens[&cell].view.count, nights.len())
+    }
+
+    #[test]
+    fn a_guard_keeps_the_sheep_and_spaces_the_alerts() {
+        let many = |month, change: fn(&mut FlockView)| {
+            let all: Vec<_> = (0..8).map(|seed| season(seed, month, change)).collect();
+            (all.iter().map(|one| one.0).sum::<u16>(), all.iter().map(|one| one.1).sum::<usize>())
+        };
+        let open = many(1, |_| {});
+        let fence = many(1, |view| view.fenced = true);
+        let shepherd = many(1, |view| view.shepherd = true);
+        let indoors = many(1, |view| (view.shepherd, view.indoors) = (true, true));
+        println!("Eight winters: open {open:?}, fence {fence:?}, shepherd {shepherd:?}, indoors {indoors:?}");
+        assert!(open.0 > fence.0 && fence.0 > shepherd.0 && indoors.0 == 0);
+        // A pack before a wall does not come back every night: 14 days at least between two.
+        assert!(indoors.1 <= 8 * 90 / 14, "{indoors:?}");
+        // Nobody there to bring them in: it is as if the player had asked nothing.
+        assert_eq!(many(1, |view| view.indoors = true), open);
+    }
+
+    fn lone(species: &[Species], slug: &str, cell: GridCell) -> Herd {
+        let one = species.iter().find(|one| one.slug == slug).unwrap();
+        Herd {
+            id: 1,
+            species: one.id,
+            count: one.params.group[1],
+            cell,
+            den: cell,
+            hunger: 0.95,
+            mood: Mood::Roam,
+            trace: vec![],
+            avoids: vec![],
+            arrives_at: 0.0,
+            hunts_at: 0.0,
+        }
+    }
+
+    /// A herd of a species alone on a cell, in the middle of some land.
+    fn alone(species: &[Species], slug: &str, cell: GridCell) -> Wilds {
+        let mut wilds = Wilds::default();
+        let zone = Zone::of(cell);
+        wilds.learn(&HashSet::from([zone]), |zone| vec![Ground::Forest; zone.cells().count()]);
+        wilds.herds = vec![lone(species, slug, cell)];
+        wilds.zones.insert(zone, species.iter().map(|_| 10.0).collect());
+        wilds
+    }
+
+    #[test]
+    fn they_eat_where_they_stay_and_a_fence_stops_the_deer() {
+        let species = species();
+        let cell = GridCell { q: 12, r: 6 };
+        let deer = species.iter().find(|one| one.slug == "redDeer").unwrap();
+        let mut wilds = alone(&species, "redDeer", cell);
+        wilds.works.insert(cell, Ground::GreenField);
+        wilds.step(&species, &at(0.0, 5), 1.0);
+        let night = damage("redDeer", deer.params.group[1], Ground::GreenField);
+        let minutes = deer.params.minutes_per_cell;
+        assert!((wilds.eaten[&cell] - night * minutes / 600.0).abs() < 1e-12);
+
+        // A whole evening around a field all fenced: nobody goes in, those inside go out.
+        let mut wilds = alone(&species, "redDeer", cell);
+        let field: Vec<GridCell> = cell.neighbors().into_iter().chain([cell]).collect();
+        wilds.works = field.iter().map(|cell| (*cell, Ground::GreenField)).collect();
+        wilds.fences = field.iter().copied().collect();
+        wilds.herds[0].cell = cell.neighbors()[0].neighbors()[0];
+        for minute in 0..600 {
+            wilds.step(&species, &at(17.0 * 60.0 + f64::from(minute), 5), 1.0);
+            assert!(!field.contains(&wilds.herds[0].cell));
+        }
+        assert!(wilds.eaten.is_empty());
+    }
+
+    #[test]
+    fn a_fox_wants_hens_and_the_driven_back_stay_away() {
+        let species = species();
+        let cell = GridCell { q: 12, r: 6 };
+        let night = at(23.0 * 60.0, 10);
+        for (slug, kind, comes) in [
+            ("fox", Flock::Hens, true),
+            ("fox", Flock::Sheep, false),
+            ("wolf", Flock::Hens, false),
+            ("bear", Flock::Hives, true),
+            ("redDeer", Flock::Sheep, false),
+        ] {
+            let mut wilds = alone(&species, slug, cell);
+            wilds.works.insert(cell, kind.ground());
+            wilds.pens.insert(cell, pen(cell, kind));
+            wilds.step(&species, &night, 1.0);
+            assert_eq!(wilds.deeds.len(), usize::from(comes), "{slug} {kind:?}");
+        }
+        // Indoors, wolves get nothing and do not try again.
+        let mut wilds = alone(&species, "wolf", cell);
+        wilds.works.insert(cell, Ground::Pasture);
+        let mut kept = pen(cell, Flock::Sheep);
+        kept.view.alone = true;
+        wilds.pens.insert(cell, kept);
+        wilds.step(&species, &night, 1.0);
+        let [Deed::Raid { raid, .. }] = wilds.deeds[..] else { panic!("{:?}", wilds.deeds) };
+        assert_eq!((raid.taken, raid.guard), (0, Guard::Shed));
+        assert_eq!(wilds.herds[0].avoids[0].until, night.now + 14.0 * 86_400.0);
+        (wilds.herds[0].cell, wilds.herds[0].arrives_at) = (cell, 0.0);
+        wilds.step(&species, &night, 1.0);
+        assert_eq!(wilds.deeds.len(), 1);
+    }
+
+    #[test]
+    fn people_go_home_once_and_three_together_pass() {
+        let species = species();
+        let cell = GridCell { q: 12, r: 6 };
+        let night = at(23.0 * 60.0, 10);
+        let meets = |people: u64, slug: &str, moment: &Moment| {
+            let mut wilds = alone(&species, slug, cell);
+            let beside = cell.neighbors()[2];
+            wilds.outsiders = (1..=people).map(|id| Outsider { id, player: 5, cell: beside }).collect();
+            for _ in 0..3 {
+                (wilds.herds[0].cell, wilds.herds[0].arrives_at) = (cell, 0.0);
+                wilds.step(&species, moment, 1.0);
+            }
+            wilds.deeds
+        };
+        let wolves = meets(2, "wolf", &night);
+        let [Deed::Met { meeting: Meeting::TheyFollow, stress: 14.0, player: 5, people, until, .. }] = &wolves[..] else {
+            panic!("{wolves:?}")
+        };
+        assert_eq!((people.len(), *until), (2, night.now + 7.0 * 3600.0));
+        let three = meets(3, "wolf", &night);
+        assert!(matches!(three[..], [Deed::Met { meeting: Meeting::TheyKeepAway, stress: 2.0, .. }]), "{three:?}");
+        let bear = meets(1, "bear", &at(600.0, 10));
+        assert!(matches!(bear[..], [Deed::Met { meeting: Meeting::ItStandsUp, stress: 6.0, .. }]), "{bear:?}");
+        assert!(meets(1, "redDeer", &night).is_empty());
+    }
+
+    #[test]
+    fn hunters_take_the_nearest_game_and_empty_the_zone() {
+        let species = species();
+        let cell = GridCell { q: 12, r: 6 };
+        let mut wilds = alone(&species, "redDeer", cell);
+        let kind = species.iter().position(|one| one.slug == "redDeer").unwrap();
+        // Wolves are nearer, and are no game.
+        wilds.herds.push(Herd { id: 2, ..lone(&species, "wolf", cell.neighbors()[0]) });
+        let from = GridCell { q: 18, r: 6 };
+        assert_eq!(wilds.game_near(&species, GridCell { q: 19, r: 6 }), None);
+        let count = wilds.herds[0].count;
+        for _ in 0..count {
+            let herd = wilds.game_near(&species, from).unwrap();
+            assert_eq!(wilds.kill(&species, herd), species[kind].id);
+        }
+        assert_eq!(wilds.game_near(&species, from), None);
+        assert_eq!(wilds.zones[&Zone::of(cell)][kind], (10.0 - f64::from(count)).max(0.0));
+        assert_eq!(wilds.herds.len(), 1);
     }
 
     /// `cargo test --release -p server --lib measure -- --ignored --nocapture`

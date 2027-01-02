@@ -7,14 +7,15 @@ use std::sync::Arc;
 
 use bevy::math::Vec2;
 use common::on_new_database;
+use server::database::tables::{eat, load_flocks, outsiders, save_raid};
 use server::dev::DevConfig;
 use server::networking::server::bridge::{BridgeEvent, NetworkBridge, create_bridge};
 use server::wildlife::{Keeper, open_zone};
 use server::world::resources::{WorldGlobalState, YmirMap};
 use server::world::systems::{build_ymir_globals, setup_grid_config};
-use shared::GameState;
+use shared::{BuildingTypeEnum, GameState};
 use shared::grid::GridCell;
-use shared::wildlife::{Avoided, Ground, Herd, Zone};
+use shared::wildlife::{Avoided, FlockView, Ground, Guard, Herd, Raid, Zone};
 
 /// Written as game-seed does.
 const SPECIES: &str = r#"
@@ -113,7 +114,7 @@ async fn keeper_and_bridge(pool: &sqlx::PgPool) -> (Keeper, NetworkBridge) {
     let mut game = GameState::new(pool.clone());
     game.initialize_caches().await.unwrap();
     let dev = Arc::new(DevConfig::from_env());
-    (Keeper::new(pool.clone(), Arc::new(world()), Arc::new(game), dev, Arc::new(sender)).await.unwrap(), bridge)
+    (Keeper::new(pool.clone(), Arc::new(world()), Arc::new(game), dev, Arc::new(sender), Arc::default()).await.unwrap(), bridge)
 }
 
 /// What is written of the herds, in a known order.
@@ -286,4 +287,71 @@ async fn measure_what_the_database_costs() {
         println!("a day: {:?}", started.elapsed());
     })
     .await;
+}
+
+/// The types and the categories of the buildings come from game-seed.
+const SHEEPFOLD: &str = "
+    ALTER TABLE buildings.buildings_base DROP CONSTRAINT IF EXISTS buildings_base_category_id_fkey,
+        DROP CONSTRAINT IF EXISTS buildings_base_building_type_id_fkey;
+    INSERT INTO organizations.organization_types (id, name, category) VALUES (1, 'Hamlet', 'territorial') ON CONFLICT DO NOTHING;
+    INSERT INTO organizations.organizations (id, name, organization_type_id, leader_unit_id) VALUES (1, 'A', 1, 1);
+    INSERT INTO organizations.members (organization_id, unit_id) VALUES (1, 3);
+    INSERT INTO organizations.territory_cells (organization_id, cell_q, cell_r) VALUES (1, 15, 6);
+    INSERT INTO buildings.buildings_base (id, building_type_id, category_id, chunk_x, chunk_y, cell_q, cell_r, created_at)
+    VALUES (7, $KIND, 1, 0, 0, 15, 6, 0);";
+
+#[tokio::test]
+async fn a_flock_is_watched_robbed_and_told_about_once_a_night() {
+    on_new_database("flocks", "", |pool| async move {
+        sqlx::raw_sql(SPECIES).execute(&pool).await.unwrap();
+        sqlx::raw_sql(PLAYERS).execute(&pool).await.unwrap();
+        let kind = BuildingTypeEnum::Bergerie.to_id().to_string();
+        sqlx::raw_sql(&SHEEPFOLD.replace("$KIND", &kind)).execute(&pool).await.unwrap();
+        let (building, owner, view) = flock(&pool, &[5]).await;
+        assert_eq!((building, owner, view.cell, view.count), (7, Some(5), GridCell { q: 15, r: 6 }, 40));
+        assert!(!view.shepherd && !view.fenced && !view.alone && view.raid.is_none());
+
+        // Someone of the domain goes there.
+        sqlx::raw_sql("UPDATE units.units SET current_cell_q = 15, current_cell_r = 6 WHERE id = 3").execute(&pool).await.unwrap();
+        assert!(flock(&pool, &[5]).await.2.shepherd);
+        // Inside, nobody meets a wolf; the lord, on the grass, may.
+        let outside: Vec<u64> = outsiders(&pool).await.unwrap().iter().map(|one| one.id).collect();
+        assert_eq!(outside, [1, 2]);
+
+        // Twice in a night, then the next one.
+        let at = seconds() - 86_400.0;
+        let raid = |taken, at| Raid { species: 1, guard: Guard::Fence, taken, at };
+        for raid in [raid(2, at), raid(3, at + 1.0), raid(1, at + 86_400.0)] {
+            save_raid(&pool, 7, &raid).await.unwrap();
+        }
+        let nights: Vec<i16> =
+            sqlx::query_scalar("SELECT taken FROM wildlife.raids ORDER BY night").fetch_all(&pool).await.unwrap();
+        assert_eq!(nights, [5, 1]);
+        let (_, _, view) = flock(&pool, &[5]).await;
+        assert_eq!((view.count, view.raid.unwrap().taken, view.raid.unwrap().guard), (34, 1, Guard::Fence));
+
+        // Away for more than three days; not while they are here.
+        sqlx::raw_sql("UPDATE game.players SET last_login_at = now() - interval '4 days'").execute(&pool).await.unwrap();
+        assert!(flock(&pool, &[]).await.2.alone && !flock(&pool, &[5]).await.2.alone);
+
+        // What is eaten adds up, and only where something grows.
+        sqlx::raw_sql(WHEAT).execute(&pool).await.unwrap();
+        let wheat = GridCell { q: 15, r: 5 };
+        eat(&pool, &[(wheat, 0.25), (GridCell { q: 1, r: 1 }, 0.5)]).await.unwrap();
+        let fields = eat(&pool, &[(wheat, 0.5)]).await.unwrap();
+        assert_eq!((fields.len(), fields[0].eaten), (1, 0.75));
+
+        // The building gone, its animals are too.
+        sqlx::raw_sql("DELETE FROM buildings.buildings_base").execute(&pool).await.unwrap();
+        assert!(load_flocks(&pool, &[]).await.unwrap().is_empty());
+    })
+    .await;
+}
+
+async fn flock(pool: &sqlx::PgPool, here: &[u64]) -> (u64, Option<u64>, FlockView) {
+    load_flocks(pool, here).await.unwrap().remove(0)
+}
+
+fn seconds() -> f64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64()
 }

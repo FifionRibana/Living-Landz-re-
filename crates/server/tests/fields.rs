@@ -38,6 +38,8 @@ fn field(q: i32, crop: Option<i16>) -> Field {
         fertility: 70.1,
         waiting_days: 0.0,
         age_days: 0.0,
+        eaten: 0.0,
+        fenced: false,
         rotation: vec![1, 0],
         computed_at: 1_800_000_000.5,
     }

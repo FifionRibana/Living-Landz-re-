@@ -154,6 +154,12 @@ pub fn start_action_rpc_handler(
                 ActionRequest::SetRotation { player_id, asked } => {
                     action_processor.set_rotation(player_id, asked).await;
                 }
+                ActionRequest::Protect { player_id, asked } => {
+                    action_processor.protect(player_id, asked).await;
+                    if let Some(wildlife) = &wildlife {
+                        wildlife.look_again().await;
+                    }
+                }
                 ActionRequest::PaintFields { player_id, asked } => {
                     action_processor.paint_fields(player_id, asked).await;
                 }

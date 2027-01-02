@@ -107,6 +107,21 @@ sights = [{"count": n, "sight": sight, "perception": eye, "distance": far,
            "out": B.visible({"n": n}, sight, eye, far)}
           for n in (1, 10, 11) for sight in (4, 7) for eye in (3, 10, 11, 14, 15, 20) for far in range(1, 13)]
 
+# What they do to people. In the game, wolves are only bold at night: see `meet`.
+TARGETS = ["open_flock", "fence", "dog", "shepherd", "shepherd_and_dog", "shed", "hives"]
+attacks = []
+for slug in ("wolf", "fox", "bear", "boar"):
+    for target in TARGETS:
+        for _ in range(4):
+            draws = []
+            out = B.attaque(slug, target, drawing(draws))
+            attacks.append({"species": slug, "target": target, "draws": draws, "out": out})
+damages = [{"species": e, "count": n, "ground": g, "out": B.degats(e, n, g)}
+           for e in B.ESP for n in (1, 7, 8, 60) for g in ("field_green", "field_ripe", "orchard", "orchard_young", "meadow")]
+meetings = [{"species": e, "hunger": h, "people": n, "torch": t, "night": d, "out": B.rencontre(e, h, n, t, d)}
+            for e in B.ESP for h in (.5, .95) for n in (1, 2, 3) for t in (False, True) for d in (False, True)]
+
 with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "wildlife.json"), "w") as out:
     json.dump({"capacities": capacities, "zones": zones, "decisions": decisions,
-               "gatherings": gatherings, "places": places, "sights": sights}, out, separators=(",", ":"))
+               "gatherings": gatherings, "places": places, "sights": sights,
+               "attacks": attacks, "damages": damages, "meetings": meetings}, out, separators=(",", ":"))

@@ -218,6 +218,7 @@ texts! {
     BecauseOfFarmer => "Fermier de niveau {}",
     BecauseOfCare => "Entretien manqué",
     BecauseOfWaiting => "Moisson en retard",
+    BecauseOfBeasts => "Mangé par les bêtes",
     NextCrop => "Prochaine culture",
     Rotation => "Rotation",
     NowGrows => "Maintenant : {}",
