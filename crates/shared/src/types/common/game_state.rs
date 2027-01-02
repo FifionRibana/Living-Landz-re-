@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use crate::farming::{Crop, Farming, Orchard};
 use crate::people::{Catalogue, Good, Link, Need, NeedRule, Skill, Stat, Trade, Trait, TraitRule};
+use crate::wildlife::Species;
 use crate::{
     BuildingCategory, BuildingSpecificType, BuildingType, ConstructionCost, HarvestYield,
     ItemDefinition, Recipe, RecipeIngredient, ResourceCategory, ResourceSpecificType, ResourceType,
@@ -26,6 +27,8 @@ pub struct GameState {
 
     pub tree_species: Vec<TreeSpecies>,
     pub farming: Farming,
+    /// The wild animals. The numbers of a zone follow this order.
+    pub species: Vec<Species>,
     /// Which species grow in a biome, and how much: biome id → (species id, weight).
     pub biome_tree_weights: HashMap<i16, Vec<(i16, f32)>>,
     /// The skills and the trades.
@@ -51,6 +54,7 @@ impl GameState {
             resource_types: Vec::new(),
             tree_species: Vec::new(),
             farming: Farming::default(),
+            species: Vec::new(),
             biome_tree_weights: HashMap::new(),
             people: Catalogue::default(),
             item_definitions: Vec::new(),
@@ -161,6 +165,19 @@ impl GameState {
                 self.farming.crops.push(Crop { id, slug, kind, item, params });
             }
         }
+
+        // --- Wild animals ---
+        let species: Vec<(i16, String, String)> = sqlx::query_as(
+            "SELECT id, slug, params::text FROM wildlife.species WHERE archived = FALSE ORDER BY id",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        self.species = species
+            .into_iter()
+            .map(|(id, slug, params)| {
+                Ok(Species { id, slug, params: serde_json::from_str(&params).map_err(unread)? })
+            })
+            .collect::<Result<_, sqlx::Error>>()?;
 
         // --- Skills and trades ---
         let skills: Vec<(i16, String, Option<i16>, Option<i16>, Vec<String>)> = sqlx::query_as(

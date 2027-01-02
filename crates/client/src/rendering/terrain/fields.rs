@@ -334,6 +334,8 @@ mod tests {
             fertility: 70.0,
             waiting_days: 0.0,
             age_days: 0.0,
+            eaten: 0.0,
+            fenced: false,
             rotation: vec![],
             computed_at: 0.0,
         }

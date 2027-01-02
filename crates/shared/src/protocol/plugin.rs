@@ -25,7 +25,7 @@ use crate::protocol::{
         SendMessageMsg, DebugCreateOrganizationMsg, DebugDeleteOrganizationMsg,
         DebugSpawnUnitMsg, LordCreatedMsg, LordCreateErrorMsg,
         DestroyBuildingMsg, BuildingDestroyedMsg,
-        DebugTimeMsg, StopWorkMsg, EquipItemMsg, SetUpkeepMsg, WornBuildingsMsg, LiquidateOrganizationMsg, OrganizationLiquidatedMsg,
+        DebugTimeMsg, StopWorkMsg, EquipItemMsg, SetUpkeepMsg, WornBuildingsMsg, WildlifeMsg, FlocksMsg, ProtectMsg, LiquidateOrganizationMsg, OrganizationLiquidatedMsg,
     },
 };
 
@@ -114,6 +114,12 @@ impl Plugin for ProtocolPlugin {
             .add_direction(NetworkDirection::ServerToClient);
         app.register_message::<WornBuildingsMsg>()
             .add_direction(NetworkDirection::ServerToClient);
+        app.register_message::<WildlifeMsg>()
+            .add_direction(NetworkDirection::ServerToClient);
+        app.register_message::<FlocksMsg>()
+            .add_direction(NetworkDirection::ServerToClient);
+        app.register_message::<ProtectMsg>()
+            .add_direction(NetworkDirection::ClientToServer);
         app.register_message::<InventoryDataMsg>()
             .add_direction(NetworkDirection::ServerToClient);
         app.register_message::<UnitProfessionChangedMsg>()

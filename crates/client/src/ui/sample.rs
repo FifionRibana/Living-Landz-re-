@@ -3,6 +3,7 @@
 use bevy::prelude::*;
 use serde_json::Value;
 use shared::goods::Pace;
+use shared::grid::GridCell;
 use shared::{BuildingTypeEnum, ProfessionEnum};
 use shared::people::{
     Catalogue, Cause, Explained, Good, Link, Need, NeedRule, Skill, Stat, Stats, Trade, Trait,
@@ -649,7 +650,15 @@ pub fn family(game: &GameDataCache, people: &[Person]) -> Option<Tree> {
 pub fn alerts() -> Vec<Alert> {
     let roofs = "Le pire : Forge, état 18 sur 100. On y vit et on y travaille moins bien.";
     let food = "Dans les trois jours : Pommes 85, Viande 8.";
+    let pack = Alert {
+        worry: Worry::Raid(GridCell { q: 0, r: 0 }),
+        count: 1,
+        title: "Une meute tourne autour de la bergerie".into(),
+        text: "Perdus cette nuit : 3. Il en reste 37.".into(),
+        go: Go::Pile(0),
+    };
     vec![
+        pack,
         Alert::new(Worry::Leaking, 3, roofs.into(), Go::Pile(0)),
         Alert::new(Worry::Food, 2, food.into(), Go::Pile(0)),
     ]

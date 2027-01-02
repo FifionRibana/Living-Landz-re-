@@ -101,6 +101,10 @@
     {"id": 240, "slug": "papaya", "name": "Papaya", "item_type": "consumable", "category": "fruits", "weight_kg": 1.0, "volume_liters": 1.5, "base_price": 10, "is_perishable": true, "base_decay_rate_per_day": 0.12},
     {"id": 241, "slug": "cocoaBean", "name": "Cocoa Beans", "item_type": "resource", "category": "vegetables", "weight_kg": 1.0, "volume_liters": 1.9, "base_price": 5, "is_perishable": true, "base_decay_rate_per_day": 0.003},
     {"id": 242, "slug": "coffeeBean", "name": "Coffee Beans", "item_type": "resource", "category": "vegetables", "weight_kg": 1.0, "volume_liters": 1.9, "base_price": 5, "is_perishable": true, "base_decay_rate_per_day": 0.003},
-    {"id": 243, "slug": "nutmeg", "name": "Nutmeg", "item_type": "resource", "category": "vegetables", "weight_kg": 1.0, "volume_liters": 1.9, "base_price": 5, "is_perishable": true, "base_decay_rate_per_day": 0.003}
+    {"id": 243, "slug": "nutmeg", "name": "Nutmeg", "item_type": "resource", "category": "vegetables", "weight_kg": 1.0, "volume_liters": 1.9, "base_price": 5, "is_perishable": true, "base_decay_rate_per_day": 0.003},
+
+    {"id": 250, "slug": "pelt",   "name": "Pelt",   "item_type": "resource", "category": "crudeMaterial", "weight_kg": 1.0, "volume_liters": 2.0, "base_price": 15, "description": "Pelt of a wild animal"},
+    {"id": 251, "slug": "antler", "name": "Antler", "item_type": "resource", "category": "crudeMaterial", "weight_kg": 2.0, "volume_liters": 4.0, "base_price": 8,  "description": "Antlers of a deer"},
+    {"id": 252, "slug": "ivory",  "name": "Ivory",  "item_type": "resource", "category": "crudeMaterial", "weight_kg": 20.0, "volume_liters": 15.0, "base_price": 120, "description": "Tusk of an elephant"}
   ]
 }

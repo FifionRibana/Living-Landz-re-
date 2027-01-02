@@ -1,3 +1,4 @@
+pub mod beasts;
 pub mod cliff;
 pub mod debug_voronoi;
 pub mod houses;

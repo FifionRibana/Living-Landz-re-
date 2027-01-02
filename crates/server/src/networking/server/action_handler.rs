@@ -5,6 +5,7 @@ use crate::database::client::DatabaseTables;
 use crate::database::tables::{BuildingsTable, Goods, IS_FIELD, Place, hold, is_field, stock, stores, transfer};
 use crate::dev::DevConfig;
 use crate::units::PortraitGenerator;
+use crate::wildlife::Keeper;
 use crate::work::{Order, Post};
 use crate::world;
 use crate::world::placement::{can_grow, can_lay_street, place_anyhow, show_building};
@@ -31,6 +32,7 @@ pub fn start_action_rpc_handler(
     game_state: Arc<GameState>,
     grid_config: Arc<shared::grid::GridConfig>,
     world_global_state: Arc<WorldGlobalState>,
+    wildlife: Option<Arc<Keeper>>,
 ) {
     tokio::spawn(async move {
         tracing::info!("🎮 Action RPC handler started");
@@ -152,6 +154,12 @@ pub fn start_action_rpc_handler(
                 ActionRequest::SetRotation { player_id, asked } => {
                     action_processor.set_rotation(player_id, asked).await;
                 }
+                ActionRequest::Protect { player_id, asked } => {
+                    action_processor.protect(player_id, asked).await;
+                    if let Some(wildlife) = &wildlife {
+                        wildlife.look_again().await;
+                    }
+                }
                 ActionRequest::PaintFields { player_id, asked } => {
                     action_processor.paint_fields(player_id, asked).await;
                 }
@@ -193,6 +201,14 @@ pub fn start_action_rpc_handler(
                         &grid_config,
                     )
                     .await;
+                    if let Some(wildlife) = &wildlife {
+                        wildlife.watch(player_id).await;
+                    }
+                }
+                ActionRequest::PlayerLeft { player_id } => {
+                    if let Some(wildlife) = &wildlife {
+                        wildlife.leave(player_id).await;
+                    }
                 }
                 // Apart: these only read, and must not hold back the orders.
                 ActionRequest::ShowPeople { player_id, unit_ids } => {

@@ -22,7 +22,7 @@ pub(crate) fn world_name() -> String {
 }
 use crate::state::resources::{
     ActionTracker, ConnectionStatus, CurrentOrganization, GameDataCache, InventoryCache,
-    NotificationState, PlayerInfo, TrackedAction, UnitsCache, UnitsDataCache, WorldCache,
+    NotificationState, PlayerInfo, TrackedAction, UnitsCache, UnitsDataCache, Flocks, Wildlife, WorldCache,
 };
 use crate::states::AppState;
 use shared::protocol::components::{LordPosition, MovingUnitId, MovingUnitPosition, OwnedByPlayer};
@@ -33,7 +33,7 @@ use shared::protocol::messages::{
     DebugCreateOrganizationMsg, DebugDeleteOrganizationMsg, DebugErrorMsg,
     DebugOrganizationCreatedMsg, DebugOrganizationDeletedMsg, DebugSpawnUnitMsg,
     DebugUnitSpawnedMsg, DestroyBuildingMsg, ExplorationPatchMsg, FoundHamletMsg, GameDataMsg,
-    HamletFoundedMsg, InventoryDataMsg, DebugTimeMsg, EquipItemMsg, SetUpkeepMsg, WornBuildingsMsg, StopWorkMsg, LiquidateOrganizationMsg,
+    HamletFoundedMsg, InventoryDataMsg, DebugTimeMsg, EquipItemMsg, SetUpkeepMsg, WornBuildingsMsg, WildlifeMsg, FlocksMsg, ProtectMsg, StopWorkMsg, LiquidateOrganizationMsg,
     LoginSuccessMsg, LordCreateErrorMsg, LordCreatedMsg, LordDataMsg, MoveUnitToSlotMsg,
     OrganizationAtCellMsg, OrganizationLiquidatedMsg, PlayerOrganizationDataMsg,
     PopulationChangedMsg, RequestInventoryMsg, RequestOrganizationAtCellMsg,
@@ -151,6 +151,9 @@ pub struct SendTendFields(pub TendFieldsMsg);
 pub struct SendSetRotation(pub SetRotationMsg);
 
 #[derive(Message, Clone)]
+pub struct SendProtect(pub ProtectMsg);
+
+#[derive(Message, Clone)]
 pub struct SendSetUpkeep(pub shared::UpkeepRule);
 
 #[derive(Message, Clone)]
@@ -210,6 +213,7 @@ impl Plugin for GameClientPlugin {
                     receive_lord_data,
                     receive_organization_data,
                     receive_game_data,
+                    receive_wildlife,
                 ),
             )
             .add_systems(
@@ -243,6 +247,7 @@ impl Plugin for GameClientPlugin {
             .add_message::<SendStopWork>()
             .add_message::<SendEquipItem>()
             .add_message::<SendSetUpkeep>()
+            .add_message::<SendProtect>()
             .add_message::<SendPaintFields>()
             .add_message::<SendTendFields>()
             .add_message::<SendSetRotation>()
@@ -277,7 +282,7 @@ impl Plugin for GameClientPlugin {
                     send_debug_delete_organization,
                     send_debug_spawn_unit,
                     send_destroy_building,
-                    (send_liquidate_organization, send_debug_time, send_stop_work, send_equip_item, send_set_upkeep, send_paint_fields, send_farm_orders),
+                    (send_liquidate_organization, send_debug_time, send_stop_work, send_equip_item, send_set_upkeep, send_protect, send_paint_fields, send_farm_orders),
                     receive_lord_created,
                     receive_lord_create_error,
                 ),
@@ -1489,6 +1494,25 @@ fn receive_worn_buildings(
     }
 }
 
+/// Whatever the screen: the first one may come before the map.
+fn receive_wildlife(
+    mut receivers: Query<&mut MessageReceiver<WildlifeMsg>>,
+    mut of_flocks: Query<&mut MessageReceiver<FlocksMsg>>,
+    mut wildlife: ResMut<Wildlife>,
+    mut flocks: ResMut<Flocks>,
+) {
+    for mut receiver in &mut of_flocks {
+        if let Some(FlocksMsg(all)) = receiver.receive().last() {
+            flocks.0 = all;
+        }
+    }
+    for mut receiver in &mut receivers {
+        if let Some(seen) = receiver.receive().last() {
+            wildlife.0 = seen;
+        }
+    }
+}
+
 fn receive_unit_profession_changed(
     mut receivers: Query<&mut MessageReceiver<UnitProfessionChangedMsg>>,
     mut units_data_cache: Option<ResMut<UnitsDataCache>>,
@@ -1896,6 +1920,14 @@ fn send_paint_fields(
     for event in events.read() {
         if let Some(mut sender) = senders.iter_mut().next() {
             sender.send::<ReliableGameChannel>(event.0.clone());
+        }
+    }
+}
+
+fn send_protect(mut events: MessageReader<SendProtect>, mut senders: Query<&mut MessageSender<ProtectMsg>>) {
+    for event in events.read() {
+        if let Some(mut sender) = senders.iter_mut().next() {
+            sender.send::<ReliableGameChannel>(event.0);
         }
     }
 }

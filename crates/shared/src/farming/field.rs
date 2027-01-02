@@ -28,6 +28,10 @@ pub struct Field {
     pub waiting_days: f64,
     /// Of an orchard.
     pub age_days: f64,
+    /// The part of the harvest that wild animals ate, from 0 to 1.
+    pub eaten: f64,
+    /// A fence stops the deer and the boars.
+    pub fenced: bool,
     /// What to grow next, in order. 0 is a rest.
     pub rotation: Vec<i16>,
     /// Seconds since 1970.
@@ -97,14 +101,14 @@ impl Field {
     }
 
     pub fn leave(&mut self) {
-        (self.crop, self.farm, self.rotation) = (None, None, vec![]);
+        (self.crop, self.farm, self.fenced, self.rotation) = (None, None, false, vec![]);
         self.start_again();
     }
 
     /// Nothing done and nothing grown yet, whatever was there.
     pub fn start_again(&mut self) {
         self.state = FieldState::Marked;
-        (self.growth, self.care, self.waiting_days, self.age_days) = (0.0, 0.0, 0.0, 0.0);
+        (self.growth, self.care, self.waiting_days, self.age_days, self.eaten) = (0.0, 0.0, 0.0, 0.0, 0.0);
     }
 
     /// Let the last `days` go by, one after the other. `plant` is that of the field, nothing at

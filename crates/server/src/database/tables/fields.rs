@@ -4,10 +4,10 @@ use shared::TerrainChunkId;
 use shared::farming::Field;
 use shared::grid::GridCell;
 use sqlx::postgres::PgRow;
-use sqlx::{PgConnection, PgExecutor, Row};
+use sqlx::{PgConnection, PgExecutor, PgPool, Row};
 
 const COLUMNS: &str = "cell_q, cell_r, chunk_x, chunk_y, crop_id, farm_id, row_angle, state, growth,
-     care, fertility, waiting_days, age_days, rotation,
+     care, fertility, waiting_days, age_days, eaten, fenced, rotation,
      extract(epoch FROM computed_at)::float8 AS computed_at";
 
 fn read(row: PgRow) -> Result<Field, sqlx::Error> {
@@ -23,6 +23,8 @@ fn read(row: PgRow) -> Result<Field, sqlx::Error> {
         fertility: row.try_get("fertility")?,
         waiting_days: row.try_get("waiting_days")?,
         age_days: row.try_get("age_days")?,
+        eaten: row.try_get("eaten")?,
+        fenced: row.try_get("fenced")?,
         rotation: row.try_get("rotation")?,
         computed_at: row.try_get("computed_at")?,
     })
@@ -34,6 +36,13 @@ pub async fn load_fields(db: &mut PgConnection, chunk: TerrainChunkId) -> Result
         "SELECT {COLUMNS} FROM farming.fields WHERE chunk_x = $1 AND chunk_y = $2 ORDER BY cell_q, cell_r"
     );
     let rows = sqlx::query(&fields).bind(chunk.x).bind(chunk.y).fetch_all(db).await?;
+    rows.into_iter().map(read).collect()
+}
+
+/// The fields where something grows, all over the world.
+pub async fn all_crops(pool: &PgPool) -> Result<Vec<Field>, sqlx::Error> {
+    let fields = format!("SELECT {COLUMNS} FROM farming.fields WHERE crop_id IS NOT NULL");
+    let rows = sqlx::query(&fields).fetch_all(pool).await?;
     rows.into_iter().map(read).collect()
 }
 
@@ -114,14 +123,15 @@ pub async fn hold_land(db: &mut PgConnection) -> Result<(), sqlx::Error> {
 pub async fn save_field(db: &mut PgConnection, field: &Field) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO farming.fields (cell_q, cell_r, chunk_x, chunk_y, crop_id, farm_id, row_angle,
-             state, growth, care, fertility, waiting_days, age_days, rotation, computed_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, to_timestamp($15))
+             state, growth, care, fertility, waiting_days, age_days, rotation, computed_at,
+             eaten, fenced)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, to_timestamp($15), $16, $17)
          ON CONFLICT (cell_q, cell_r) DO UPDATE SET
              crop_id = EXCLUDED.crop_id, farm_id = EXCLUDED.farm_id, row_angle = EXCLUDED.row_angle,
              state = EXCLUDED.state, growth = EXCLUDED.growth, care = EXCLUDED.care,
              fertility = EXCLUDED.fertility, waiting_days = EXCLUDED.waiting_days,
              age_days = EXCLUDED.age_days, rotation = EXCLUDED.rotation,
-             computed_at = EXCLUDED.computed_at",
+             computed_at = EXCLUDED.computed_at, eaten = EXCLUDED.eaten, fenced = EXCLUDED.fenced",
     )
     .bind(field.cell.q)
     .bind(field.cell.r)
@@ -138,7 +148,25 @@ pub async fn save_field(db: &mut PgConnection, field: &Field) -> Result<(), sqlx
     .bind(field.age_days)
     .bind(&field.rotation)
     .bind(field.computed_at)
+    .bind(field.eaten)
+    .bind(field.fenced)
     .execute(db)
     .await?;
     Ok(())
+}
+
+/// Wild animals ate these parts of the harvests to come. Gives the fields as they are now.
+pub async fn eat(pool: &PgPool, eaten: &[(GridCell, f64)]) -> Result<Vec<Field>, sqlx::Error> {
+    let fields = format!(
+        "UPDATE farming.fields f SET eaten = least(f.eaten + e.part, 1)
+         FROM unnest($1::int[], $2::int[], $3::float8[]) AS e (q, r, part)
+         WHERE f.cell_q = e.q AND f.cell_r = e.r AND f.state = 'sown' RETURNING {COLUMNS}"
+    );
+    let rows = sqlx::query(&fields)
+        .bind(eaten.iter().map(|(cell, _)| cell.q).collect::<Vec<_>>())
+        .bind(eaten.iter().map(|(cell, _)| cell.r).collect::<Vec<_>>())
+        .bind(eaten.iter().map(|(_, part)| *part).collect::<Vec<_>>())
+        .fetch_all(pool)
+        .await?;
+    rows.into_iter().map(read).collect()
 }

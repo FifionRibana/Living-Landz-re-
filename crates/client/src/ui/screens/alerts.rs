@@ -2,14 +2,19 @@
 
 use bevy::prelude::*;
 use shared::goods::building_level;
+use shared::grid::GridCell;
+use shared::wildlife::{Flock, FlockView, Guard, look};
 
-use super::facts::Facts;
+use super::facts::{Facts, now};
+use super::flock::guard_name;
 use super::object::{Object, lost_soon, object};
 use super::{Go, Nav};
 use crate::ui::text::{self, Key};
 
 /// An object is told about under this condition, as a roof that leaks.
 const WORN_OUT: f32 = 25.0;
+/// How long a visit of wild animals is told about, in seconds.
+const NEWS: f64 = 86_400.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Worry {
@@ -17,6 +22,9 @@ pub enum Worry {
     Leaking,
     Objects,
     Food,
+    /// Wild animals came to the flock of this cell. What is counted is the night: a visit heard
+    /// comes back only for another one.
+    Raid(GridCell),
 }
 
 #[derive(Clone, PartialEq)]
@@ -36,9 +44,40 @@ impl Alert {
             Worry::Leaking => (Key::RoofLeaks, Key::RoofsLeak),
             Worry::Objects => (Key::ObjectWornOut, Key::ObjectsWornOut),
             Worry::Food => (Key::FoodLost, Key::FoodLost),
+            Worry::Raid(_) => unreachable!("see `Alert::raid`"),
         };
         let title = if count == 1 { one.into() } else { more.with(text::count(count)) };
         Self { worry, count, title, text, go }
+    }
+
+    /// One for each place and night, whatever the number of attacks.
+    pub fn raid(flock: &FlockView, slug: &str) -> Option<Self> {
+        let raid = flock.raid?;
+        let around = match flock.kind {
+            Flock::Sheep => Key::AroundSheepfold,
+            Flock::Hens => Key::AroundCoop,
+            Flock::Hives => Key::AroundHives,
+        };
+        let title = match slug {
+            "wolf" => Key::PackAround,
+            "fox" => Key::FoxAround,
+            _ => Key::BearAround,
+        };
+        let text = if raid.taken > 0 {
+            Key::TakenThatNight.with(raid.taken).replacen("{}", &flock.count.to_string(), 1)
+        } else {
+            let stopped = if raid.guard == Guard::OpenFlock { Key::LeftAlone.into() } else {
+                Key::StoppedBy.with(guard_name(raid.guard).fr().to_lowercase())
+            };
+            format!("{stopped} {}", Key::BackInDays.with(text::decimal(flock.kind.respite_days(raid.guard))))
+        };
+        Some(Self {
+            worry: Worry::Raid(flock.cell),
+            count: raid.night().max(1) as usize,
+            title: title.with(around.fr()),
+            text,
+            go: Go::Cell(flock.cell),
+        })
     }
 
     pub fn icon(&self) -> &'static str {
@@ -46,6 +85,7 @@ impl Alert {
             Worry::Closed | Worry::Leaking => "maison",
             Worry::Objects => "usure",
             Worry::Food => "stock",
+            Worry::Raid(_) => "patte",
         }
     }
 }
@@ -56,7 +96,10 @@ pub struct Heard(pub Worry, pub usize);
 
 /// The most pressing first.
 pub fn alerts(facts: &Facts) -> Vec<Alert> {
-    let mut all = vec![];
+    let recent = |flock: &&FlockView| flock.raid.is_some_and(|raid| now() as f64 - raid.at < NEWS);
+    let raids = facts.flocks.0.iter().filter(recent);
+    let raids = raids.filter_map(|flock| Alert::raid(flock, &look(flock.raid?.species)?.slug));
+    let mut all: Vec<Alert> = raids.collect();
     // The server sends the most worn first.
     let worn = facts.stock.worn_buildings.iter().flatten();
     for (worry, slug, effect) in [
@@ -116,7 +159,7 @@ pub(super) fn hear(
             nav.heard.insert(*worry, *count);
         }
     }
-    if nav.heard.is_empty() || !facts.stock.is_changed() {
+    if nav.heard.is_empty() || !(facts.stock.is_changed() || facts.flocks.is_changed()) {
         return;
     }
     let now = alerts(&facts);
@@ -130,6 +173,33 @@ pub(super) fn hear(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_place_is_told_about_once_a_night() {
+        let raid = |at, taken, guard| Some(shared::wildlife::Raid { species: 1, guard, taken, at });
+        let cell = GridCell { q: 3, r: 4 };
+        let mut flock = FlockView {
+            cell,
+            kind: Flock::Sheep,
+            count: 37,
+            fenced: false,
+            shepherd: false,
+            indoors: false,
+            alone: false,
+            raid: raid(1.8e9, 3, Guard::OpenFlock),
+        };
+        let first = Alert::raid(&flock, "wolf").unwrap();
+        assert_eq!(first.title, "Une meute tourne autour de la bergerie");
+        assert_eq!(first.text, "Perdus cette nuit : 3. Il en reste 37.");
+        let mut nav = Nav::default();
+        nav.heard.insert(first.worry, first.count);
+        flock.raid = raid(1.8e9 + 3600.0, 5, Guard::OpenFlock);
+        assert!(unheard(&nav, vec![Alert::raid(&flock, "wolf").unwrap()]).is_none(), "the same night");
+        flock.raid = raid(1.8e9 + 86_400.0, 0, Guard::Shepherd);
+        let next = Alert::raid(&flock, "wolf").unwrap();
+        assert_eq!(next.text, "Repoussés par : berger. Ils éviteront l'endroit pendant 12 jours.");
+        assert!(unheard(&nav, vec![next]).is_some());
+    }
 
     #[test]
     fn one_alert_whatever_the_number() {

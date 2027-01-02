@@ -21,6 +21,7 @@ use crate::state::resources::{GameDataCache, WorldCache};
 use crate::states::{AppState, GameView, Overlay};
 
 pub mod alerts;
+pub mod beasts;
 pub mod book;
 pub mod clock;
 pub mod domain;
@@ -28,6 +29,7 @@ pub mod events;
 pub mod facts;
 pub mod families;
 pub mod field;
+pub mod flock;
 pub mod fields;
 pub mod frame;
 pub mod header;

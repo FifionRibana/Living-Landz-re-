@@ -16,6 +16,7 @@ mod exploration;
 mod farming;
 mod tending;
 mod game_data;
+mod guarding;
 mod http;
 mod networking;
 mod keeping;
@@ -25,6 +26,7 @@ mod road;
 mod units;
 mod upkeep;
 mod utils;
+mod wildlife;
 mod work;
 mod world;
 
@@ -253,6 +255,22 @@ fn main() {
         // ── Background processors ──
         action_processor::start_action_processor(action_processor.clone());
 
+        let wildlife = wildlife::Keeper::new(
+            db_tables_arc.pool.clone(),
+            world_global_state_arc.clone(),
+            game_state_arc.clone(),
+            dev_config_arc.clone(),
+            bridge_sender_arc.clone(),
+            action_processor.wilds.clone(),
+        )
+        .await
+        .inspect_err(|e| tracing::error!("No wild animals: {e}"))
+        .ok()
+        .map(Arc::new);
+        if let Some(keeper) = &wildlife {
+            wildlife::start_wildlife(keeper.clone(), action_processor.clone());
+        }
+
         // Start action RPC handler (Bevy→tokio bridge for lightyear action messages)
         networking::server::action_handler::start_action_rpc_handler(
             action_request_receiver,
@@ -263,6 +281,7 @@ fn main() {
             game_state_arc.clone(),
             grid_config_arc.clone(),
             world_global_state_arc.clone(),
+            wildlife,
         );
 
         let population_system = Arc::new(population::PopulationSystem::new(

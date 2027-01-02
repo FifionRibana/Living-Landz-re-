@@ -20,7 +20,7 @@ use shared::protocol::{
         OrganizationAtCellMsg, PlayerOrganizationDataMsg, PopulationChangedMsg,
         RequestInventoryMsg,
         RequestOrganizationAtCellMsg,
-        RoadChunkSdfUpdateMsg, BuildingUpdateMsg, StreetsUpdateMsg, FieldsUpdateMsg, PaintFieldsMsg, SetRotationMsg, TendFieldsMsg,
+        RoadChunkSdfUpdateMsg, BuildingUpdateMsg, StreetsUpdateMsg, FieldsUpdateMsg, PaintFieldsMsg, ProtectMsg, SetRotationMsg, TendFieldsMsg,
         TerritoryBorderCellsMsg, TerritoryBorderSdfUpdateMsg,
         TerritoryContourUpdateMsg, UnitPositionUpdatedMsg, UnitProfessionChangedMsg,
         UnitSlotUpdatedMsg, UnitWorkStatusUpdateMsg,
@@ -85,6 +85,7 @@ impl Plugin for NetworkGamePlugin {
             .init_resource::<PendingDespawns>()
             .add_observer(on_lightyear_link_created)
             .add_observer(on_lightyear_connected)
+            .add_observer(on_lightyear_gone)
             .add_systems(FixedUpdate, poll_bridge_events)
             .add_systems(
                 Update,
@@ -175,6 +176,20 @@ fn on_lightyear_connected(
 
     // Trigger game data loading via the tokio bridge
     bridge.send_action(super::bridge::ActionRequest::LoadPlayerData { player_id });
+}
+
+/// Nobody looks through the eyes of a player who left. One who came back has another link by now.
+fn on_lightyear_gone(
+    trigger: On<Remove, Connected>,
+    query: Query<&RemoteId, With<ClientOf>>,
+    player_links: Res<PlayerLinkMap>,
+    bridge: Res<NetworkBridge>,
+) {
+    let Ok(remote_id) = query.get(trigger.entity) else { return };
+    let player_id = remote_id.0.to_bits();
+    if player_links.map.get(&player_id) == Some(&trigger.entity) {
+        bridge.send_action(super::bridge::ActionRequest::PlayerLeft { player_id });
+    }
 }
 
 // ─── Bridge polling ─────────────────────────────────────────────────
@@ -500,6 +515,22 @@ pub fn poll_bridge_events(
                 let msg = WornBuildingsMsg(buildings);
                 if let Err(e) = msg_sender.send::<_, ReliableGameChannel>(&msg, srv, &target) {
                     tracing::error!("Failed to send WornBuildingsMsg to player {}: {:?}", player_id, e);
+                }
+            }
+
+            BridgeEvent::SendWildlife { player_id, seen } => {
+                let Some(srv) = srv else { continue; };
+                let target = NetworkTarget::Single(PeerId::Netcode(player_id));
+                if let Err(e) = msg_sender.send::<_, ReliableGameChannel>(&seen, srv, &target) {
+                    tracing::error!("Failed to send WildlifeMsg to player {}: {:?}", player_id, e);
+                }
+            }
+
+            BridgeEvent::SendFlocks { player_id, flocks } => {
+                let Some(srv) = srv else { continue; };
+                let target = NetworkTarget::Single(PeerId::Netcode(player_id));
+                if let Err(e) = msg_sender.send::<_, ReliableGameChannel>(&flocks, srv, &target) {
+                    tracing::error!("Failed to send FlocksMsg to player {}: {:?}", player_id, e);
                 }
             }
 
@@ -1304,6 +1335,7 @@ fn receive_equip_item_messages(
 fn receive_farm_messages(
     mut tending: Query<(&mut MessageReceiver<TendFieldsMsg>, &RemoteId)>,
     mut rotations: Query<(&mut MessageReceiver<SetRotationMsg>, &RemoteId)>,
+    mut protections: Query<(&mut MessageReceiver<ProtectMsg>, &RemoteId)>,
     bridge: Res<NetworkBridge>,
 ) {
     use super::bridge::ActionRequest;
@@ -1317,6 +1349,12 @@ fn receive_farm_messages(
         let player_id = remote_id.0.to_bits();
         for asked in receiver.receive() {
             bridge.send_action(ActionRequest::SetRotation { player_id, asked });
+        }
+    }
+    for (mut receiver, remote_id) in protections.iter_mut() {
+        let player_id = remote_id.0.to_bits();
+        for asked in receiver.receive() {
+            bridge.send_action(ActionRequest::Protect { player_id, asked });
         }
     }
 }

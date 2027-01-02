@@ -220,6 +220,36 @@ pub struct WornBuilding {
     pub condition: f32,
 }
 
+/// The wild animals that the player's people see, and the tracks their hunters read: all of them,
+/// each time something changes. Nothing else is ever told.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct WildlifeMsg {
+    pub herds: Vec<crate::wildlife::HerdView>,
+    pub tracks: Vec<crate::wildlife::Track>,
+    /// Everyone sees it in the sky, but not before it comes.
+    pub wolf_moon: bool,
+}
+
+/// The flocks of the player's domain: all of them, each time something changes.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct FlocksMsg(pub Vec<crate::wildlife::FlockView>);
+
+/// The player protects the flock or the field of a cell.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+pub struct ProtectMsg {
+    pub cell: GridCell,
+    pub what: Protection,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Protection {
+    FenceFlock,
+    /// For the night, or not any more.
+    Indoors(bool),
+    /// All the cells of the field that have none yet.
+    FenceField,
+}
+
 /// All of them, the most worn first.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct WornBuildingsMsg(pub Vec<WornBuilding>);

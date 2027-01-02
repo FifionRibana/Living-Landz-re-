@@ -21,6 +21,8 @@ fn main() {
         rendering::houses::buildings_showcase::run();
     } else if std::env::args().any(|arg| arg == "--trees") {
         rendering::trees::showcase::run();
+    } else if std::env::args().any(|arg| arg == "--beasts") {
+        rendering::beasts::showcase::run();
     } else if std::env::args().any(|arg| arg == "--fields") {
         rendering::terrain::fields_showcase::run();
     } else {
@@ -93,7 +95,12 @@ fn main() {
             rendering::terrain::TerrainPlugin,
             rendering::water::WaterPlugin,
             rendering::river::RiverPlugin,
-            (rendering::cliff::CliffPlugin, rendering::houses::HousesPlugin, rendering::trees::TreesPlugin),
+            (
+                rendering::cliff::CliffPlugin,
+                rendering::houses::HousesPlugin,
+                rendering::trees::TreesPlugin,
+                rendering::beasts::BeastsPlugin,
+            ),
             rendering::weather::WeatherPlugin,
             rendering::territory::TerritoryBorderPlugin,
             rendering::mist::MistPlugin,

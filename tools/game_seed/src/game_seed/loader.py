@@ -266,6 +266,15 @@ class CropDef:
 
 
 @dataclass
+class SpeciesDef:
+    """A wild animal. The code reads its settings when the server starts."""
+
+    id: int
+    slug: str
+    params: dict[str, Any]
+
+
+@dataclass
 class TranslationEntry:
     entity_type: str
     entity_id: int
@@ -313,6 +322,8 @@ class SeedData:
     tree_types: list[TreeTypeDef] = field(default_factory=list)
     biome_tree_weights: list[BiomeTreeWeight] = field(default_factory=list)
     crops: list[CropDef] = field(default_factory=list)
+    species: list[SpeciesDef] = field(default_factory=list)
+    species_capacity: dict[str, float] = field(default_factory=dict)
 
     translations: list[TranslationEntry] = field(default_factory=list)
 
@@ -684,6 +695,30 @@ def _parse_crops(
     return crops, translations
 
 
+# ── Wild animals parsing ─────────────────────────────────────
+
+
+def _parse_species(
+    raw: dict[str, Any],
+) -> tuple[list[SpeciesDef], list[TranslationEntry]]:
+    """Parse betes.json. The animals of the farms are only there to be drawn."""
+    columns = ("id", "slug", "name", "name_fr")
+    species = [
+        SpeciesDef(
+            id=row["id"],
+            slug=row["slug"],
+            params={k: v for k, v in row.items() if k not in columns},
+        )
+        for row in raw["wild"]
+    ]
+    translations = [
+        TranslationEntry("species", row["id"], LANG_CODES[lang], "name", row[key])
+        for row in raw["wild"]
+        for lang, key in (("fr", "name_fr"), ("en", "name"))
+    ]
+    return species, translations
+
+
 # ── Translation parsing ──────────────────────────────────────
 
 
@@ -804,7 +839,8 @@ def load_seed_data(data_dir: Path) -> SeedData:
       5. harvest (reference resource_specific_type + item + profession slugs)
       6. trees (reference biome names)
       7. crops (reference item slugs)
-      8. translations (resolve all slugs to IDs)
+      8. wild animals
+      9. translations (resolve all slugs to IDs)
     """
     resolver = SlugResolver()
 
@@ -889,12 +925,17 @@ def load_seed_data(data_dir: Path) -> SeedData:
     crops_raw = _load_json(data_dir / "cultures.json")
     crops, crop_names = _parse_crops(crops_raw, resolver)
 
-    # 8. Translations (need all slugs)
+    # 8. Wild animals
+    beasts_raw = _load_json(data_dir / "betes.json")
+    species, species_names = _parse_species(beasts_raw)
+
+    # 9. Translations (need all slugs)
     translations_raw = _load_json(data_dir / "translations.json")
     translations = (
         _parse_translations(translations_raw, resolver)
         + tree_names
         + crop_names
+        + species_names
         + skill_names
         + _parse_encyclopedia(data_dir, people_raw, resolver)
     )
@@ -934,5 +975,7 @@ def load_seed_data(data_dir: Path) -> SeedData:
         tree_types=tree_types,
         biome_tree_weights=biome_tree_weights,
         crops=crops,
+        species=species,
+        species_capacity=beasts_raw["settings"]["capacity"],
         translations=translations,
     )

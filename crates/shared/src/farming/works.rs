@@ -27,6 +27,7 @@ pub enum HarvestCause {
     Knowledge,
     Care,
     Waiting,
+    Beasts,
 }
 
 impl Field {
@@ -81,7 +82,7 @@ impl Field {
             }
             Task::Sow => {
                 self.state = FieldState::Sown;
-                (self.growth, self.care, self.waiting_days, self.age_days) = (0.0, 0.0, 0.0, 0.0);
+                (self.growth, self.care, self.waiting_days, self.age_days, self.eaten) = (0.0, 0.0, 0.0, 0.0, 0.0);
             }
             Task::Care => self.care = (self.care + 1.0 / FARMING.care_from.len() as f64).min(1.0),
             Task::Harvest => {}
@@ -97,14 +98,16 @@ impl Field {
         }
         match plant {
             Plant::Crop(crop) => {
-                let kilos = harvest(&crop.params, self.fertility, level, self.care, self.waiting_days);
+                let kilos = self.left(harvest(&crop.params, self.fertility, level, self.care, self.waiting_days));
                 self.fertility = after_harvest(self.fertility, &crop.params);
                 self.turn();
                 Some(kilos)
             }
             Plant::Orchard(orchard) => {
-                self.waiting_days = 0.0;
-                Some(picking(&orchard.params, month(climate.today), self.age_days, level, climate.bloom_froze()))
+                let kilos = picking(&orchard.params, month(climate.today), self.age_days, level, climate.bloom_froze());
+                let kilos = self.left(kilos);
+                (self.waiting_days, self.eaten) = (0.0, 0.0);
+                Some(kilos)
             }
         }
     }
@@ -162,13 +165,14 @@ pub fn task_hours(task: Task, plant: Plant, distance: u32) -> f64 {
 }
 
 /// What multiplies an ordinary harvest, the greatest effect first.
-pub fn harvest_causes(fertility: f64, level: f64, care: f64, waited: f64) -> [(HarvestCause, f64); 4] {
+pub fn harvest_causes(fertility: f64, level: f64, care: f64, waited: f64, eaten: f64) -> [(HarvestCause, f64); 5] {
     let kept = 1.0 - ((waited - FARMING.spoil_after_days) * FARMING.spoil_per_day).clamp(0.0, 1.0);
     let mut causes = [
         (HarvestCause::Soil, fertility_effect(fertility)),
         (HarvestCause::Knowledge, knowledge_effect(level)),
         (HarvestCause::Care, 0.5 + 0.5 * care),
         (HarvestCause::Waiting, kept),
+        (HarvestCause::Beasts, 1.0 - eaten),
     ];
     causes.sort_by(|a, b| (b.1 - 1.0).abs().total_cmp(&(a.1 - 1.0).abs()));
     causes
@@ -177,7 +181,12 @@ pub fn harvest_causes(fertility: f64, level: f64, care: f64, waited: f64) -> [(H
 impl Field {
     /// The kilos to come from this crop, if the care still to give is given.
     pub fn expected(&self, crop: &CropParams, level: f64) -> f64 {
-        harvest(crop, self.fertility, level, self.care_at_harvest(), self.waiting_days)
+        self.left(harvest(crop, self.fertility, level, self.care_at_harvest(), self.waiting_days))
+    }
+
+    /// What the wild animals leave of a harvest.
+    pub fn left(&self, kilos: f64) -> f64 {
+        if self.eaten > 0.0 { (kilos * (1.0 - self.eaten)).round() } else { kilos }
     }
 
     /// The care the harvest will count: what is done, once it is too late to do more.
@@ -206,6 +215,8 @@ mod tests {
             fertility: 70.0,
             waiting_days: 0.0,
             age_days: 0.0,
+            eaten: 0.0,
+            fenced: false,
             rotation: rotation.to_vec(),
             computed_at: 0.0,
         }
@@ -324,7 +335,21 @@ mod tests {
         let hours = |task| task_hours(task, wheat, 1);
         let cycle = hours(Task::Plough) + hours(Task::Sow) + 3.0 * hours(Task::Care) + hours(Task::Harvest);
         assert!((cycle - 10.0).abs() < 1e-9, "{cycle}");
-        let [first, ..] = harvest_causes(30.0, 9.0, 0.9, 0.0);
+        let [first, ..] = harvest_causes(30.0, 9.0, 0.9, 0.0, 0.0);
         assert_eq!(first.0, HarvestCause::Soil);
+    }
+
+    #[test]
+    fn what_wild_animals_eat_is_missing_from_one_harvest() {
+        let farming = catalogue();
+        let plant = farming.plant(1).unwrap();
+        let ripe = Field { state: FieldState::Sown, growth: 1.0, care: 1.0, fenced: true, ..field(1, &[]) };
+        let whole = ripe.clone().reap(plant, &on(200.0), 9.0).unwrap();
+        let mut eaten = Field { eaten: 0.25, ..ripe };
+        assert_eq!(eaten.reap(plant, &on(200.0), 9.0), Some((whole * 0.75).round()));
+        // The next one is whole again, and the fence still stands.
+        assert_eq!((eaten.eaten, eaten.fenced), (0.0, true));
+        eaten.leave();
+        assert!(!eaten.fenced);
     }
 }

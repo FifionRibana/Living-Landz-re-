@@ -1107,6 +1107,7 @@ pub async fn generate_world(
 ///   - terrain.voronoi_zones (seeds only — cell membership computed on demand)
 ///   - terrain.ocean_data
 ///   - terrain.lake_data
+///   - wildlife.populations and wildlife.herds (wild animals)
 ///   - terrain.road_chunk_visibility (regenerated cache, not player roads)
 ///   - terrain.terrain_global_data
 ///
@@ -1210,6 +1211,17 @@ pub async fn clear_world(map_name: &str, db_tables: &DatabaseTables) {
     } else {
         tracing::info!("  ⏩  terrain.lake_data: table not found, skipping");
     }
+
+    // 6b. Wild animals: they follow the biomes of the map
+    let animals_deleted = sqlx::query("DELETE FROM wildlife.populations")
+        .execute(&mut *tx)
+        .await
+        .expect("Failed to clear the wild animals");
+    sqlx::query("DELETE FROM wildlife.herds")
+        .execute(&mut *tx)
+        .await
+        .expect("Failed to clear the herds");
+    tracing::info!("  🗑️  wildlife.populations: {} rows", animals_deleted.rows_affected());
 
     // 7. Road chunk visibility cache (not the road_segments themselves)
     let road_cache_deleted = sqlx::query("DELETE FROM terrain.road_chunk_visibility")

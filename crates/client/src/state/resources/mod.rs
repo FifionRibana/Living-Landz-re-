@@ -13,6 +13,7 @@ pub mod streaming_config;
 mod unit_work_state;
 mod units_cache;
 mod units_data_cache;
+mod wildlife;
 mod world_cache;
 
 pub use action_tracker::{ActionTracker, TrackedAction};
@@ -30,4 +31,5 @@ pub use streaming_config::StreamingConfig;
 pub use unit_work_state::UnitWorkState;
 pub use units_cache::UnitsCache;
 pub use units_data_cache::UnitsDataCache;
+pub use wildlife::{Flocks, Wildlife};
 pub use world_cache::WorldCache;
