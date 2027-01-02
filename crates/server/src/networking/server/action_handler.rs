@@ -5,6 +5,7 @@ use crate::database::client::DatabaseTables;
 use crate::database::tables::{BuildingsTable, Goods, IS_FIELD, Place, hold, is_field, stock, stores, transfer};
 use crate::dev::DevConfig;
 use crate::units::PortraitGenerator;
+use crate::fights::Fights;
 use crate::wildlife::Keeper;
 use crate::work::{Order, Post};
 use crate::world;
@@ -33,7 +34,14 @@ pub fn start_action_rpc_handler(
     grid_config: Arc<shared::grid::GridConfig>,
     world_global_state: Arc<WorldGlobalState>,
     wildlife: Option<Arc<Keeper>>,
+    fights: Arc<Fights>,
 ) {
+    let (mut choices, chosen_in) = (receiver.choices, fights.clone());
+    tokio::spawn(async move {
+        while let Some((player_id, choice)) = choices.recv().await {
+            chosen_in.hear(player_id, choice).await;
+        }
+    });
     tokio::spawn(async move {
         tracing::info!("🎮 Action RPC handler started");
 
@@ -151,6 +159,9 @@ pub fn start_action_rpc_handler(
                     let post = Post { player_id, chunk_id: asked.chunk_id, cell: asked.cell };
                     action_processor.order_work(post, Order::Tend, asked.unit_ids, asked.manner).await;
                 }
+                ActionRequest::SetStance { player_id, asked } => {
+                    action_processor.set_stance(player_id, asked).await;
+                }
                 ActionRequest::SetRotation { player_id, asked } => {
                     action_processor.set_rotation(player_id, asked).await;
                 }
@@ -204,11 +215,13 @@ pub fn start_action_rpc_handler(
                     if let Some(wildlife) = &wildlife {
                         wildlife.watch(player_id).await;
                     }
+                    fights.watch(player_id).await;
                 }
                 ActionRequest::PlayerLeft { player_id } => {
                     if let Some(wildlife) = &wildlife {
                         wildlife.leave(player_id).await;
                     }
+                    fights.leave(player_id).await;
                 }
                 // Apart: these only read, and must not hold back the orders.
                 ActionRequest::ShowPeople { player_id, unit_ids } => {
@@ -397,6 +410,11 @@ async fn handle_move_unit(
             player_id,
             reason: "L'unité est déjà sur cette cellule".to_string(),
         });
+        return;
+    }
+
+    if let Err(reason) = action_processor.check_no_fight(&[unit_id]).await {
+        bridge_sender.send(BridgeEvent::SendActionError { player_id, reason });
         return;
     }
 

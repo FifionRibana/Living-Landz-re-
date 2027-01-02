@@ -1,6 +1,7 @@
 //! What people can do: statistics, hours of practice, trades, masters.
 
-use super::tools_in_hand;
+use super::{Wound, load_wounds, tools_in_hand};
+use shared::combat::Severity;
 use shared::goods::Tool;
 use shared::people::{
     Catalogue, Condition, Hours, Learner, Master, Skill, Stats, Surroundings, Trait,
@@ -29,6 +30,7 @@ pub struct Worker {
     pub around: Surroundings,
     /// The one in hand.
     pub tool: Option<Tool>,
+    pub wound: Option<Wound>,
 }
 
 impl Worker {
@@ -39,6 +41,11 @@ impl Worker {
     /// The level that counts at work.
     pub fn knowledge(&self, skill: &Skill) -> f64 {
         knowledge(&self.known, skill, &self.birth, self.age)
+    }
+
+    /// How fast their wound lets them work: 1 for someone in good health, 0 for someone in bed.
+    pub fn pace(&self) -> f64 {
+        self.wound.as_ref().map_or(1.0, |wound| wound.severity.rule().work)
     }
 
     /// The level of their own practice, for teaching.
@@ -199,11 +206,18 @@ pub async fn load_workers(
             condition: condition_of(row),
             around: surroundings_of(row),
             tool: None,
+            wound: None,
         })
         .collect();
     for tool in tools_in_hand(&mut *db, &ids).await? {
         if let Some(worker) = workers.iter_mut().find(|worker| Some(worker.id) == tool.holder) {
             worker.tool = Some(tool);
+        }
+    }
+
+    for wound in load_wounds(&mut *db, &ids).await? {
+        if let Some(worker) = workers.iter_mut().find(|worker| worker.id == wound.unit_id as u64) {
+            worker.wound = Some(wound);
         }
     }
 
@@ -317,6 +331,9 @@ pub async fn remember(
         LifeEvent::Couple(name) => ("couple", json!({ "name": name })),
         LifeEvent::Child(name) => ("child", json!({ "name": name })),
         LifeEvent::Grief(name) => ("grief", json!({ "name": name })),
+        LifeEvent::Fight { foe, count, won, wound } => {
+            ("fight", json!({ "foe": foe, "count": count, "won": won, "wound": wound }))
+        }
     };
     sqlx::query("INSERT INTO units.life_events (unit_id, kind, data) VALUES ($1, $2, $3::jsonb)")
         .bind(unit_id as i64)
@@ -337,7 +354,8 @@ pub async fn load_stories(
         "SELECT u.id, extract(epoch FROM e.at)::bigint AS at, e.kind,
                 (e.data->>'profession_id')::smallint AS trade, (e.data->>'item_id')::int AS item,
                 (e.data->>'quality')::float8 AS quality, e.data->>'trait' AS mark,
-                e.data->>'name' AS name
+                e.data->>'name' AS name, e.data->>'foe' AS foe, (e.data->>'count')::smallint AS count,
+                (e.data->>'won')::boolean AS won, (e.data->>'wound')::varchar AS wound
          FROM unnest($1::bigint[]) AS u(id) CROSS JOIN LATERAL (
              SELECT * FROM units.life_events WHERE unit_id = u.id
              ORDER BY at DESC, id DESC LIMIT $2) e",
@@ -365,6 +383,12 @@ pub async fn load_stories(
             "couple" => LifeEvent::Couple(name()?),
             "child" => LifeEvent::Child(name()?),
             "grief" => LifeEvent::Grief(name()?),
+            "fight" => LifeEvent::Fight {
+                foe: row.get::<Option<String>, _>("foe")?,
+                count: row.get::<Option<i16>, _>("count")? as u16,
+                won: row.get::<Option<bool>, _>("won")?,
+                wound: row.get::<Option<Severity>, _>("wound")?,
+            },
             _ => return None,
         };
         let at = row.get::<i64, _>("at") as u64;

@@ -15,6 +15,7 @@ mod dev;
 mod exploration;
 mod farming;
 mod tending;
+mod fights;
 mod game_data;
 mod guarding;
 mod http;
@@ -255,6 +256,13 @@ fn main() {
         // ── Background processors ──
         action_processor::start_action_processor(action_processor.clone());
 
+        let fights = Arc::new(fights::Fights::new(action_processor.clone(), fights::Clocks::default()));
+        match fights.resume().await {
+            Ok(0) => {}
+            Ok(count) => tracing::info!("⚔ {count} fight(s) go on"),
+            Err(e) => tracing::error!("The fights cut short do not go on: {e}"),
+        }
+
         let wildlife = wildlife::Keeper::new(
             db_tables_arc.pool.clone(),
             world_global_state_arc.clone(),
@@ -268,7 +276,7 @@ fn main() {
         .ok()
         .map(Arc::new);
         if let Some(keeper) = &wildlife {
-            wildlife::start_wildlife(keeper.clone(), action_processor.clone());
+            wildlife::start_wildlife(keeper.clone(), fights.clone());
         }
 
         // Start action RPC handler (Bevy→tokio bridge for lightyear action messages)
@@ -282,6 +290,7 @@ fn main() {
             grid_config_arc.clone(),
             world_global_state_arc.clone(),
             wildlife,
+            fights,
         );
 
         let population_system = Arc::new(population::PopulationSystem::new(

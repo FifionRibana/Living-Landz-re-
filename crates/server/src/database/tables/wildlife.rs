@@ -150,17 +150,22 @@ pub async fn save_wildlife<'a>(
     tx.commit().await
 }
 
+/// Whether `u` holds a torch.
+const TORCH: &str = "EXISTS (SELECT FROM units.unit_equipment e
+    JOIN resources.item_instances x ON x.id = e.item_instance_id JOIN resources.items i ON i.id = x.item_id
+    WHERE e.unit_id = u.id AND i.slug = 'torch')";
+
 /// Where people are, and how many. Children and the dead have no cell.
 pub async fn all_folk(pool: &PgPool) -> Result<Vec<Folk>, sqlx::Error> {
-    let cells: Vec<(i32, i32, i64)> = sqlx::query_as(
-        "SELECT current_cell_q, current_cell_r, count(*) FROM units.units
+    let cells: Vec<(i32, i32, i64, bool)> = sqlx::query_as(&format!(
+        "SELECT current_cell_q, current_cell_r, count(*), bool_or({TORCH}) FROM units.units u
          WHERE current_cell_q IS NOT NULL AND current_cell_r IS NOT NULL GROUP BY 1, 2",
-    )
+    ))
     .fetch_all(pool)
     .await?;
     Ok(cells
         .into_iter()
-        .map(|(q, r, count)| Folk { cell: GridCell { q, r }, count: count as u32, torch: false })
+        .map(|(q, r, count, torch)| Folk { cell: GridCell { q, r }, count: count as u32, torch })
         .collect())
 }
 
@@ -307,18 +312,20 @@ pub struct Outsider {
     pub id: u64,
     pub player: u64,
     pub cell: GridCell,
+    /// They hold one.
+    pub torch: bool,
 }
 
 /// The people of the domains who are on a cell without a building, or at work in a field. Those
-/// who rest are at home.
+/// who rest are at home, as those whom a wound keeps in bed; those who travel or fight are not there.
 pub async fn outsiders(pool: &PgPool) -> Result<Vec<Outsider>, sqlx::Error> {
-    let rows: Vec<(i64, i64, i32, i32)> = sqlx::query_as(
+    let rows: Vec<(i64, i64, i32, i32, bool)> = sqlx::query_as(&format!(
         "WITH theirs AS (
              SELECT id AS unit_id, player_id FROM units.units WHERE is_lord AND player_id IS NOT NULL
              UNION SELECT m.unit_id, l.player_id FROM organizations.members m
              JOIN organizations.organizations o ON o.id = m.organization_id AND o.organization_type_id BETWEEN 1 AND 19
              JOIN units.units l ON l.id = o.leader_unit_id WHERE l.player_id IS NOT NULL)
-         SELECT u.id, t.player_id, at.q, at.r FROM theirs t JOIN units.units u ON u.id = t.unit_id
+         SELECT u.id, t.player_id, at.q, at.r, {TORCH} FROM theirs t JOIN units.units u ON u.id = t.unit_id
          LEFT JOIN units.unit_derived_stats d ON d.unit_id = u.id
          LEFT JOIN actions.scheduled_actions a
              ON a.id = u.working_on_action_id AND a.status_id IN (1, 2) AND a.action_type_id = $1
@@ -327,15 +334,21 @@ pub async fn outsiders(pool: &PgPool) -> Result<Vec<Outsider>, sqlx::Error> {
              coalesce(f.cell_r, u.current_cell_r) AS r) at
          WHERE at.q IS NOT NULL AND at.r IS NOT NULL AND d.resting IS NOT TRUE
            AND NOT EXISTS (SELECT FROM buildings.buildings_base b WHERE b.cell_q = at.q AND b.cell_r = at.r)
+           AND NOT EXISTS (SELECT FROM combat.wounds w
+               WHERE w.unit_id = u.id AND w.severity = 'severe' AND w.heals_at > now())
+           AND NOT EXISTS (SELECT FROM combat.fighters f WHERE f.unit_id = u.id AND f.outcome IS NULL)
+           AND NOT EXISTS (SELECT FROM actions.move_unit_actions m JOIN actions.scheduled_actions s
+               ON s.id = m.action_id WHERE m.unit_id = u.id AND s.status_id IN (1, 2))
          ORDER BY u.id",
-    )
+    ))
     .bind(ActionTypeEnum::Farm.to_id())
     .fetch_all(pool)
     .await?;
-    let read = |(id, player, q, r): (i64, i64, i32, i32)| Outsider {
+    let read = |(id, player, q, r, torch): (i64, i64, i32, i32, bool)| Outsider {
         id: id as u64,
         player: player as u64,
         cell: GridCell { q, r },
+        torch,
     };
     Ok(rows.into_iter().map(read).collect())
 }

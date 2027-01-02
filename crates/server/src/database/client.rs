@@ -31,6 +31,28 @@ pub struct DatabaseTables {
     pub exploration_voronoi: tables::ExplorationVoronoiTable,
 }
 
+impl DatabaseTables {
+    pub fn new(pool: sqlx::PgPool) -> Self {
+        Self {
+            pool: pool.clone(),
+            actions: tables::ScheduledActionsTable::new(pool.clone()),
+            buildings: tables::BuildingsTable::new(pool.clone()),
+            cells: tables::CellsTable::new(pool.clone()),
+            terrains: tables::TerrainsTable::new(pool.clone()),
+            ocean_data: tables::OceanDataTable::new(pool.clone()),
+            lake_data: tables::LakeDataTable::new(pool.clone()),
+            terrain_global_data: tables::TerrainGlobalDataTable::new(pool.clone()),
+            road_segments: tables::RoadSegmentsTable::new(pool.clone()),
+            units: tables::UnitsTable::new(pool.clone()),
+            organizations: tables::OrganizationsTable::new(pool.clone()),
+            voronoi_zones: tables::VoronoiZonesTable::new(pool.clone()),
+            territory_contours: tables::TerritoryContoursTable::new(pool.clone()),
+            exploration: tables::ExplorationTable::new(pool.clone()),
+            exploration_voronoi: tables::ExplorationVoronoiTable::new(pool.clone()),
+        }
+    }
+}
+
 impl DatabaseClient {
     pub async fn new(protocol: &str, address: &str, name: &str) -> Self {
         Self {
@@ -71,23 +93,7 @@ impl DatabaseClient {
         tracing::info!("✓ Game state cache initialized");
 
         (
-            DatabaseTables {
-                pool: pool.clone(),
-                actions: tables::ScheduledActionsTable::new(pool.clone()),
-                buildings: tables::BuildingsTable::new(pool.clone()),
-                cells: tables::CellsTable::new(pool.clone()),
-                terrains: tables::TerrainsTable::new(pool.clone()),
-                ocean_data: tables::OceanDataTable::new(pool.clone()),
-                lake_data: tables::LakeDataTable::new(pool.clone()),
-                terrain_global_data: tables::TerrainGlobalDataTable::new(pool.clone()),
-                road_segments: tables::RoadSegmentsTable::new(pool.clone()),
-                units: tables::UnitsTable::new(pool.clone()),
-                organizations: tables::OrganizationsTable::new(pool.clone()),
-                voronoi_zones: tables::VoronoiZonesTable::new(pool.clone()),
-                territory_contours: tables::TerritoryContoursTable::new(pool.clone()),
-                exploration: tables::ExplorationTable::new(pool.clone()),
-                exploration_voronoi: tables::ExplorationVoronoiTable::new(pool.clone()),
-            },
+            DatabaseTables::new(pool),
             game_state,
         )
     }

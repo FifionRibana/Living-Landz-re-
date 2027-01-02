@@ -216,7 +216,11 @@ impl ActionProcessor {
             "SELECT u.id, u.current_chunk_x, u.current_chunk_y, u.current_cell_q, u.current_cell_r
              FROM organizations.members m JOIN units.units u ON u.id = m.unit_id
              WHERE m.organization_id = $1 AND NOT u.is_lord AND u.working_on_action_id IS NULL
-               AND u.current_cell_q IS NOT NULL AND u.profession_id = ANY($2) ORDER BY u.id",
+               AND u.current_cell_q IS NOT NULL AND u.profession_id = ANY($2)
+               AND NOT EXISTS (SELECT FROM combat.fighters f WHERE f.unit_id = u.id AND f.outcome IS NULL)
+               AND NOT EXISTS (SELECT FROM combat.wounds w
+                   WHERE w.unit_id = u.id AND w.severity = 'severe' AND w.heals_at > now())
+             ORDER BY u.id",
         )
         .bind(domain as i64)
         .bind(trades)

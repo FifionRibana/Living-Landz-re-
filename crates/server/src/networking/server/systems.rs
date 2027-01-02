@@ -1,4 +1,5 @@
 use bevy::platform::collections::HashMap;
+use shared::protocol::combat::{FightChoiceMsg, SetStanceMsg};
 use bevy::prelude::*;
 use lightyear::connection::client::PeerMetadata;
 use lightyear::connection::client_of::ClientOf;
@@ -118,6 +119,7 @@ impl Plugin for NetworkGamePlugin {
                     receive_equip_item_messages,
                     receive_set_upkeep_messages,
                     receive_paint_fields_messages,
+                    receive_fight_messages,
                     receive_farm_messages,
                 ),
             );
@@ -523,6 +525,14 @@ pub fn poll_bridge_events(
                 let target = NetworkTarget::Single(PeerId::Netcode(player_id));
                 if let Err(e) = msg_sender.send::<_, ReliableGameChannel>(&seen, srv, &target) {
                     tracing::error!("Failed to send WildlifeMsg to player {}: {:?}", player_id, e);
+                }
+            }
+
+            BridgeEvent::SendFight { player_id, fight } => {
+                let Some(srv) = srv else { continue; };
+                let target = NetworkTarget::Single(PeerId::Netcode(player_id));
+                if let Err(e) = msg_sender.send::<_, ReliableGameChannel>(&fight, srv, &target) {
+                    tracing::error!("Failed to send FightMsg to player {}: {:?}", player_id, e);
                 }
             }
 
@@ -1355,6 +1365,24 @@ fn receive_farm_messages(
         let player_id = remote_id.0.to_bits();
         for asked in receiver.receive() {
             bridge.send_action(ActionRequest::Protect { player_id, asked });
+        }
+    }
+}
+
+fn receive_fight_messages(
+    mut choices: Query<(&mut MessageReceiver<FightChoiceMsg>, &RemoteId)>,
+    mut stances: Query<(&mut MessageReceiver<SetStanceMsg>, &RemoteId)>,
+    bridge: Res<NetworkBridge>,
+) {
+    for (mut receiver, remote_id) in choices.iter_mut() {
+        for choice in receiver.receive() {
+            bridge.send_choice(remote_id.0.to_bits(), choice);
+        }
+    }
+    for (mut receiver, remote_id) in stances.iter_mut() {
+        let player_id = remote_id.0.to_bits();
+        for asked in receiver.receive() {
+            bridge.send_action(super::bridge::ActionRequest::SetStance { player_id, asked });
         }
     }
 }

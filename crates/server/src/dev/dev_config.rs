@@ -16,6 +16,8 @@ pub struct DevConfig {
     hour_shift: u32,
     /// Each night has the moon of the wolves.
     pub wolf_moon: bool,
+    /// The species that people outside meet soon after their player arrives.
+    pub encounter: Option<String>,
 }
 
 impl DevConfig {
@@ -27,6 +29,8 @@ impl DevConfig {
     /// fields, the cold and what keeps follow it
     /// DEV_HOUR=22 starts the server at that hour (0 to 23): the wild animals follow it
     /// DEV_WOLF_MOON=true gives each night the moon of the wolves
+    /// DEV_ENCOUNTER=wolf (or bear) makes people outside meet some, 30 seconds after their player
+    /// arrives
     pub fn from_env() -> Self {
         let dev_mode = std::env::var("DEV_MODE")
             .map(|v| v == "true" || v == "1")
@@ -62,6 +66,7 @@ impl DevConfig {
             speed_factor: AtomicU64::new(speed_factor),
             bypass_resources,
             hour_shift,
+            encounter: std::env::var("DEV_ENCOUNTER").ok().filter(|_| dev_mode),
             wolf_moon: dev_mode && std::env::var("DEV_WOLF_MOON").is_ok_and(|v| v == "true" || v == "1"),
         }
     }

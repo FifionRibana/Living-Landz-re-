@@ -87,7 +87,7 @@ impl ActionProcessor {
     }
 
     async fn try_meet(&self, deed: &Deed) -> Result<(), String> {
-        let Deed::Met { species, meeting, stress, player, people, until } = deed else { return Ok(()) };
+        let Deed::Met { species, meeting, stress, player, people, until, .. } = deed else { return Ok(()) };
         self.feel(people).await?;
         let mut db = self.db_tables.pool.begin().await.map_err(failed)?;
         let met = load_workers(&mut db, &self.game_state.people, people).await.map_err(failed)?;
@@ -132,7 +132,7 @@ impl ActionProcessor {
 
     /// The works of these people stop where they are, and begin again at some time. Gives whether
     /// there was one.
-    async fn go_home(&self, people: &[u64], until: u64) -> bool {
+    pub(crate) async fn go_home(&self, people: &[u64], until: u64) -> bool {
         let mut stopped = Vec::new();
         let mut actions = self.active_actions.write().await;
         for info in actions.values_mut() {

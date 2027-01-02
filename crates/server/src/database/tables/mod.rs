@@ -1,6 +1,7 @@
 mod actions_table;
 mod buildings_table;
 mod cells_table;
+mod combat;
 mod equipment;
 mod exploration_table;
 mod exploration_voronoi_table;
@@ -22,6 +23,7 @@ mod wildlife;
 pub use actions_table::*;
 pub use buildings_table::*;
 pub use cells_table::*;
+pub use combat::*;
 pub use equipment::*;
 pub use exploration_table::*;
 pub use exploration_voronoi_table::*;
