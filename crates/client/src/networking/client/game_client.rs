@@ -1670,6 +1670,8 @@ fn receive_building_update(
 fn receive_territory_contour_update(
     mut receivers: Query<&mut MessageReceiver<TerritoryContourUpdateMsg>>,
     mut contour_cache: ResMut<crate::rendering::territory::TerritoryContourCache>,
+    mut commands: Commands,
+    drawn: Query<(Entity, &crate::rendering::territory::TerritoryContourEntity)>,
 ) {
     for mut receiver in receivers.iter_mut() {
         for msg in receiver.receive() {
@@ -1678,6 +1680,11 @@ fn receive_territory_contour_update(
                 msg.chunk_id.x, msg.chunk_id.y
             );
             for contour_data in &msg.contours {
+                // The border has moved: it will be drawn again.
+                let same = |one: &crate::rendering::territory::TerritoryContourEntity| {
+                    (one.chunk_id, one.organization_id) == (msg.chunk_id, contour_data.organization_id)
+                };
+                drawn.iter().filter(|(_, one)| same(one)).for_each(|(entity, _)| commands.entity(entity).despawn());
                 contour_cache.add_contour(
                     msg.chunk_id,
                     contour_data.organization_id,
