@@ -206,6 +206,11 @@ pub(super) fn send(
                 orders.musters.write(SendTroop(asked));
                 continue;
             }
+            // Where the lord stands: no cell to choose.
+            Order::Found => {
+                orders.founds.write(SendFoundHamlet);
+                continue;
+            }
             Order::GiveUp => {
                 orders.question.asked = None;
                 continue;
@@ -235,9 +240,6 @@ pub(super) fn send(
         let chosen = chosen.selected_ids().to_vec();
         match *order {
             Order::Come => orders.send_to(&facts, &grid, &chosen, cell),
-            Order::Found => {
-                orders.founds.write(SendFoundHamlet);
-            }
             Order::Build(building_type) => {
                 orders.builds.write(SendActionBuildBuilding {
                     chunk_id,
@@ -314,6 +316,7 @@ pub(super) fn send(
             | Order::Challenge(_)
             | Order::Stance(_)
             | Order::Troop(..)
+            | Order::Found
             | Order::GiveUp => {}
         }
         nav.page = Page::Overview;

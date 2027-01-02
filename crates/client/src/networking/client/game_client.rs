@@ -1811,10 +1811,14 @@ fn receive_unit_slot_updated(
     }
 }
 
-fn receive_hamlet_found_error(mut receivers: Query<&mut MessageReceiver<HamletFoundErrorMsg>>) {
+fn receive_hamlet_found_error(
+    mut receivers: Query<&mut MessageReceiver<HamletFoundErrorMsg>>,
+    mut notifications: ResMut<NotificationState>,
+) {
     for mut receiver in receivers.iter_mut() {
         for msg in receiver.receive() {
             warn!("❌ Hamlet founding failed: {}", msg.reason);
+            notifications.push_error(msg.reason);
         }
     }
 }
