@@ -112,6 +112,14 @@ pub enum BridgeEvent {
         player_id: u64,
         fight: shared::protocol::combat::FightMsg,
     },
+    SendBattle {
+        player_id: u64,
+        battle: shared::protocol::combat::BattleMsg,
+    },
+    SendTroops {
+        player_id: u64,
+        troops: shared::protocol::combat::TroopsMsg,
+    },
     SendFlocks {
         player_id: u64,
         flocks: shared::protocol::messages::FlocksMsg,
@@ -380,10 +388,14 @@ pub enum ActionRequest {
         player_id: u64,
         asked: shared::protocol::combat::SetStanceMsg,
     },
+    SetTroop {
+        player_id: u64,
+        asked: shared::protocol::combat::SetTroopMsg,
+    },
     /// The lord of a player defies the one of another.
     Challenge {
         player_id: u64,
-        rival: u64,
+        asked: shared::protocol::combat::ChallengeMsg,
     },
     SetRotation {
         player_id: u64,

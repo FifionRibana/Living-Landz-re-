@@ -18,6 +18,8 @@ pub struct DevConfig {
     pub wolf_moon: bool,
     /// The species that people outside meet soon after their player arrives.
     pub encounter: Option<String>,
+    /// How many raiders come to the lord of a player soon after their player arrives.
+    pub raid: Option<u32>,
 }
 
 impl DevConfig {
@@ -31,6 +33,8 @@ impl DevConfig {
     /// DEV_WOLF_MOON=true gives each night the moon of the wolves
     /// DEV_ENCOUNTER=wolf (or bear) makes people outside meet some, 30 seconds after their player
     /// arrives
+    /// DEV_RAID=40 brings so many raiders near the lord of a player who has groups there, 30 seconds
+    /// after the player arrives
     pub fn from_env() -> Self {
         let dev_mode = std::env::var("DEV_MODE")
             .map(|v| v == "true" || v == "1")
@@ -67,6 +71,7 @@ impl DevConfig {
             bypass_resources,
             hour_shift,
             encounter: std::env::var("DEV_ENCOUNTER").ok().filter(|_| dev_mode),
+            raid: std::env::var("DEV_RAID").ok().filter(|_| dev_mode).and_then(|count| count.parse().ok()),
             wolf_moon: dev_mode && std::env::var("DEV_WOLF_MOON").is_ok_and(|v| v == "true" || v == "1"),
         }
     }

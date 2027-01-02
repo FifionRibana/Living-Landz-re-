@@ -42,8 +42,8 @@ impl Fights {
             return Err(format!("{} n'est pas là pour répondre", saved.people[1].name));
         }
         for (side, whose) in [player, rival].iter().enumerate() {
-            if live.open.values().any(|open| open.players.len() > 1 && open.players.contains(whose)) {
-                return Err(format!("{} a déjà un duel", saved.people[side].name));
+            if live.is_taken(*whose) {
+                return Err(format!("{} a déjà un combat", saved.people[side].name));
             }
         }
         Ok(self.open(&mut live, saved))

@@ -164,7 +164,11 @@ pub fn start_action_rpc_handler(
                 ActionRequest::SetStance { player_id, asked } => {
                     action_processor.set_stance(player_id, asked).await;
                 }
-                ActionRequest::Challenge { player_id, rival } => fights.challenge(player_id, rival).await,
+                ActionRequest::SetTroop { player_id, asked } => action_processor.set_troop(player_id, asked).await,
+                ActionRequest::Challenge { player_id, asked } => match asked.battle {
+                    true => fights.call_to_battle(player_id, asked.player_id).await,
+                    false => fights.challenge(player_id, asked.player_id).await,
+                },
                 ActionRequest::SetRotation { player_id, asked } => {
                     action_processor.set_rotation(player_id, asked).await;
                 }

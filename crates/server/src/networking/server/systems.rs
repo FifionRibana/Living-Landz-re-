@@ -1,5 +1,5 @@
 use bevy::platform::collections::HashMap;
-use shared::protocol::combat::{ChallengeMsg, FightChoiceMsg, SetStanceMsg};
+use shared::protocol::combat::{ChallengeMsg, FightChoiceMsg, SetStanceMsg, SetTroopMsg};
 use bevy::prelude::*;
 use lightyear::connection::client::PeerMetadata;
 use lightyear::connection::client_of::ClientOf;
@@ -535,6 +535,22 @@ pub fn poll_bridge_events(
                 let target = NetworkTarget::Single(PeerId::Netcode(player_id));
                 if let Err(e) = msg_sender.send::<_, ReliableGameChannel>(&fight, srv, &target) {
                     tracing::error!("Failed to send FightMsg to player {}: {:?}", player_id, e);
+                }
+            }
+
+            BridgeEvent::SendBattle { player_id, battle } => {
+                let Some(srv) = srv else { continue; };
+                let target = NetworkTarget::Single(PeerId::Netcode(player_id));
+                if let Err(e) = msg_sender.send::<_, ReliableGameChannel>(&battle, srv, &target) {
+                    tracing::error!("Failed to send BattleMsg to player {}: {:?}", player_id, e);
+                }
+            }
+
+            BridgeEvent::SendTroops { player_id, troops } => {
+                let Some(srv) = srv else { continue; };
+                let target = NetworkTarget::Single(PeerId::Netcode(player_id));
+                if let Err(e) = msg_sender.send::<_, ReliableGameChannel>(&troops, srv, &target) {
+                    tracing::error!("Failed to send TroopsMsg to player {}: {:?}", player_id, e);
                 }
             }
 
@@ -1377,6 +1393,7 @@ fn receive_fight_messages(
     mut choices: Query<(&mut MessageReceiver<FightChoiceMsg>, &RemoteId)>,
     mut stances: Query<(&mut MessageReceiver<SetStanceMsg>, &RemoteId)>,
     mut challenges: Query<(&mut MessageReceiver<ChallengeMsg>, &RemoteId)>,
+    mut troops: Query<(&mut MessageReceiver<SetTroopMsg>, &RemoteId)>,
     bridge: Res<NetworkBridge>,
 ) {
     for (mut receiver, remote_id) in choices.iter_mut() {
@@ -1387,7 +1404,13 @@ fn receive_fight_messages(
     for (mut receiver, remote_id) in challenges.iter_mut() {
         let player_id = remote_id.0.to_bits();
         for asked in receiver.receive() {
-            bridge.send_action(super::bridge::ActionRequest::Challenge { player_id, rival: asked.player_id });
+            bridge.send_action(super::bridge::ActionRequest::Challenge { player_id, asked });
+        }
+    }
+    for (mut receiver, remote_id) in troops.iter_mut() {
+        let player_id = remote_id.0.to_bits();
+        for asked in receiver.receive() {
+            bridge.send_action(super::bridge::ActionRequest::SetTroop { player_id, asked });
         }
     }
     for (mut receiver, remote_id) in stances.iter_mut() {

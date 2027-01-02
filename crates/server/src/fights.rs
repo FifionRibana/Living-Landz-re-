@@ -1,9 +1,12 @@
 //! The fights: how they begin, the clocks, and what they leave. `shared::combat` resolves every
 //! blow. Each fight has its own task and its own queue: nothing else must make a player lose a turn.
 
+mod battle;
+mod bands;
 mod duel;
 mod ending;
 mod muster;
+mod toll;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -32,6 +35,9 @@ const LINES: usize = 24;
 const TRIES: u32 = 5;
 const TRY_AGAIN: Duration = Duration::from_secs(10);
 
+/// When the raiders of `DEV_RAID` come, once the player is here.
+const RAID_AFTER: Duration = Duration::from_secs(30);
+
 /// How long players have to choose.
 #[derive(Debug, Clone, Copy)]
 pub struct Clocks {
@@ -39,6 +45,10 @@ pub struct Clocks {
     pub offer: Duration,
     pub choose: Duration,
     pub react: Duration,
+    /// In a battle: for a turn, for each group more, and at most.
+    pub battle: Duration,
+    pub group: Duration,
+    pub most: Duration,
     /// For the network, never shown.
     pub slack: Duration,
     /// For a lord to accept a duel.
@@ -55,6 +65,9 @@ impl Default for Clocks {
             offer: Duration::from_secs(15),
             choose: Duration::from_secs(15),
             react: Duration::from_secs(6),
+            battle: Duration::from_secs(15),
+            group: Duration::from_secs(8),
+            most: Duration::from_secs(60),
             slack: Duration::from_millis(500),
             challenge: Duration::from_secs(60),
             second: Duration::from_secs(1),
@@ -79,7 +92,7 @@ struct Live {
 }
 
 struct Open {
-    /// By side: one against beasts, two in a duel.
+    /// By side: one against beasts or raiders, two against each other.
     players: Vec<u64>,
     /// What a side says.
     queue: UnboundedSender<(usize, Heard)>,
@@ -131,6 +144,20 @@ enum Against {
     Lords(Vec<Duelist>),
 }
 
+/// What a fight and a battle share: players who are there or not, who speak and are told.
+trait Talk {
+    type Stage: Clone;
+    fn here(&self) -> &[bool];
+    fn heard(&mut self) -> &mut UnboundedReceiver<(usize, Heard)>;
+    fn hear(&mut self, said: (usize, Heard));
+    /// What the player of this side may know.
+    fn tell(&self, side: usize, stage: Self::Stage) -> BridgeEvent;
+
+    fn anyone(&self) -> bool {
+        self.here().contains(&true)
+    }
+}
+
 /// A fight and its players, as long as it lasts.
 struct Session {
     number: u64,
@@ -149,7 +176,21 @@ struct Session {
     given: Vec<(usize, Order)>,
 }
 
-impl Session {
+impl Talk for Session {
+    type Stage = Stage;
+
+    fn here(&self) -> &[bool] {
+        &self.here
+    }
+
+    fn heard(&mut self) -> &mut UnboundedReceiver<(usize, Heard)> {
+        &mut self.heard
+    }
+
+    fn tell(&self, side: usize, stage: Stage) -> BridgeEvent {
+        BridgeEvent::SendFight { player_id: self.saved.players[side], fight: self.view(side, stage) }
+    }
+
     fn hear(&mut self, (side, heard): (usize, Heard)) {
         let choice = match heard {
             Heard::Here(here) => return self.here[side] = here,
@@ -180,19 +221,19 @@ impl Session {
                     fight.fighters[on].habit = reaction;
                 }
             }
+            // Those of a battle.
+            Choice::Group { .. } | Choice::Beside(_) | Choice::Ready => {}
         }
     }
+}
 
+impl Session {
     fn is_duel(&self) -> bool {
         matches!(self.saved.against, Against::Lords(_))
     }
 
     fn side_of(&self, place: usize) -> usize {
         self.saved.fight.fighters[place].side.into()
-    }
-
-    fn anyone(&self) -> bool {
-        self.here.contains(&true)
     }
 
     /// Whether someone has to be waited for.
@@ -323,7 +364,8 @@ impl Fights {
         let Saved { fight, players, people, cell, .. } = &session.saved;
         let units: Vec<(u64, u8)> = people.iter().zip(&fight.fighters).map(|(one, it)| (one.unit, it.side)).collect();
         let rival = players.get(1).copied();
-        let id = match open_fight(self.pool(), players[0], rival, fight.seed(), *cell, &units, &session.saved).await {
+        let kind = if rival.is_some() { "duel" } else { "beast" };
+        let id = match open_fight(self.pool(), kind, players[0], rival, fight.seed(), *cell, &units, &session.saved).await {
             Ok(id) => id,
             Err(e) => {
                 self.close(&session, Stage::Over { won: false, report: Vec::new() }).await;
@@ -332,41 +374,50 @@ impl Fights {
         };
         let units: Vec<u64> = units.iter().map(|(id, _)| *id).collect();
         self.people.go_home(&units, until).await;
-        self.carry_on(id, session).await;
+        let (number, fights) = (session.number, self.clone());
+        self.carry_on(id, number, async move { fights.fight(id, session).await }).await;
         Ok(())
     }
 
     /// The fights that the last stop cut short go on where they were.
     pub async fn resume(self: &Arc<Self>) -> Result<usize, sqlx::Error> {
-        let running = running_fights::<Saved>(self.pool()).await?;
+        let running = running_fights(self.pool()).await?;
         let count = running.len();
-        for (id, saved) in running {
-            let Some(saved) = saved else {
-                tracing::error!("Fight {id} cannot be read: it stops there, and nobody is hurt");
-                stop_fight(self.pool(), id).await?;
-                continue;
-            };
+        for (id, kind, state) in running {
             let fights = self.clone();
-            tokio::spawn(async move {
-                let mut session = fights.open(&mut *fights.live.lock().await, saved);
-                let back = Instant::now() + fights.clocks.back;
-                while session.here.contains(&false) {
-                    match timeout_at(back, session.heard.recv()).await {
-                        Ok(Some(heard)) => session.hear(heard),
-                        _ => break,
-                    }
-                }
-                fights.carry_on(id, session).await;
-            });
+            let read = if kind == "battle" {
+                serde_json::from_str(&state).map(|saved| drop(tokio::spawn(async move { fights.resume_battle(id, saved).await })))
+            } else {
+                serde_json::from_str(&state).map(|saved| drop(tokio::spawn(async move { fights.resume_fight(id, saved).await })))
+            };
+            if let Err(e) = read {
+                tracing::error!("Fight {id} cannot be read: it stops there, and nobody is hurt: {e}");
+                stop_fight(self.pool(), id).await?;
+            }
         }
         Ok(count)
     }
 
+    async fn resume_fight(self: &Arc<Self>, id: i64, saved: Saved) {
+        let mut session = self.open(&mut *self.live.lock().await, saved);
+        self.wait_for_players(&mut session).await;
+        let (number, fights) = (session.number, self.clone());
+        self.carry_on(id, number, async move { fights.fight(id, session).await }).await;
+    }
+
+    async fn wait_for_players(&self, session: &mut impl Talk) {
+        let back = Instant::now() + self.clocks.back;
+        while session.here().contains(&false) {
+            match timeout_at(back, session.heard().recv()).await {
+                Ok(Some(heard)) => session.hear(heard),
+                _ => break,
+            }
+        }
+    }
+
     /// Whatever happens, people come out of it.
-    async fn carry_on(self: &Arc<Self>, id: i64, session: Session) {
-        let number = session.number;
-        let fights = self.clone();
-        if let Err(e) = tokio::spawn(async move { fights.fight(id, session).await }).await {
+    async fn carry_on(&self, id: i64, number: u64, fight: impl Future<Output = ()> + Send + 'static) {
+        if let Err(e) = tokio::spawn(fight).await {
             tracing::error!("Fight {id} broke: {e}");
             self.live.lock().await.open.remove(&number);
             if let Err(e) = stop_fight(self.pool(), id).await {
@@ -376,15 +427,12 @@ impl Fights {
     }
 
     fn open(&self, live: &mut Live, saved: Saved) -> Session {
-        let (queue, heard) = unbounded_channel();
-        live.last += 1;
-        let number = live.last;
-        live.open.insert(number, Open { players: saved.players.clone(), queue });
+        let (number, heard, here) = live.seat(&saved.players);
         let written = saved.fight.log.len();
         Session {
             number,
             heard,
-            here: saved.players.iter().map(|player| live.here.contains(player)).collect(),
+            here,
             saved,
             leaves: false,
             begins: false,
@@ -396,35 +444,38 @@ impl Fights {
     }
 
     async fn close(&self, session: &Session, stage: Stage) {
-        self.live.lock().await.open.remove(&session.number);
-        for side in 0..session.here.len() {
+        self.leave_open(session.number, session, stage).await;
+    }
+
+    async fn leave_open<T: Talk>(&self, number: u64, session: &T, stage: T::Stage) {
+        self.live.lock().await.open.remove(&number);
+        for side in 0..session.here().len() {
             self.show(session, side, stage.clone());
         }
     }
 
-    fn show(&self, session: &Session, side: usize, stage: Stage) {
-        if session.here[side] {
-            let (player_id, fight) = (session.saved.players[side], session.view(side, stage));
-            self.people.bridge_sender.send(BridgeEvent::SendFight { player_id, fight });
+    fn show<T: Talk>(&self, session: &T, side: usize, stage: T::Stage) {
+        if session.here()[side] {
+            self.people.bridge_sender.send(session.tell(side, stage));
         }
     }
 
     /// Hears the players until a time, or until `done`, and shows each of them where it stands. What
     /// one says is shown to them alone: the other must not even know that they spoke.
-    async fn listen(
+    async fn listen<T: Talk>(
         &self,
-        session: &mut Session,
+        session: &mut T,
         until: Instant,
         slack: Duration,
-        stage: impl Fn(&Session, usize, f32) -> Stage,
-        done: impl Fn(&Session) -> bool,
+        stage: impl Fn(&T, usize, f32) -> T::Stage,
+        done: impl Fn(&T) -> bool,
     ) {
         let left = || until.saturating_duration_since(Instant::now()).as_secs_f32();
-        for side in 0..session.here.len() {
+        for side in 0..session.here().len() {
             self.show(session, side, stage(session, side, left()));
         }
         while session.anyone() && !done(session) {
-            let Ok(Some((side, heard))) = timeout_at(until + slack, session.heard.recv()).await else { return };
+            let Ok(Some((side, heard))) = timeout_at(until + slack, session.heard().recv()).await else { return };
             session.hear((side, heard));
             self.show(session, side, stage(session, side, left()));
         }
@@ -537,7 +588,7 @@ impl Fights {
         let fight = &s.saved.fight;
         let events = &fight.log[s.written..];
         let Some(last) = events.last() else { return };
-        match save_turn(self.pool(), id, last.turn, &s.given, events, &s.saved).await {
+        match save_turn(self.pool(), id, last.turn, &s.given, &events, &s.saved).await {
             Ok(()) => (s.written, s.given) = (fight.log.len(), Vec::new()),
             // The next one writes them too.
             Err(e) => tracing::error!("A turn of fight {id} is not written: {e}"),
@@ -547,8 +598,16 @@ impl Fights {
     // ---------- Players ----------
 
     /// A player is here: they see their fights, and learn what happened without them.
-    pub async fn watch(&self, player: u64) {
+    pub async fn watch(self: &Arc<Self>, player: u64) {
         self.tell(player, true).await;
+        self.people.show_troops(player).await;
+        if let Some(count) = self.people.dev_config.raid {
+            let fights = self.clone();
+            tokio::spawn(async move {
+                sleep(RAID_AFTER).await;
+                fights.raid(player, count).await;
+            });
+        }
         match untold_fights(self.pool(), player).await {
             Ok(reports) => {
                 for report in reports.iter().filter(|report| !report.is_empty()) {
@@ -580,6 +639,21 @@ impl Fights {
         if let Some(open) = self.live.lock().await.open.get(&msg.id) {
             open.hears(player, Heard::Choice(msg.choice));
         }
+    }
+}
+
+impl Live {
+    /// Whether this player already fights another one.
+    fn is_taken(&self, player: u64) -> bool {
+        self.open.values().any(|open| open.players.len() > 1 && open.players.contains(&player))
+    }
+
+    /// A place for these players: its number, what they say, and who is here.
+    fn seat(&mut self, players: &[u64]) -> (u64, UnboundedReceiver<(usize, Heard)>, Vec<bool>) {
+        let (queue, heard) = unbounded_channel();
+        self.last += 1;
+        self.open.insert(self.last, Open { players: players.into(), queue });
+        (self.last, heard, players.iter().map(|player| self.here.contains(player)).collect())
     }
 }
 

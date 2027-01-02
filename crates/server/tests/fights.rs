@@ -11,7 +11,7 @@ use bevy::math::Vec2;
 use common::on_new_database;
 use server::action_processor::ActionProcessor;
 use server::database::client::DatabaseTables;
-use server::database::tables::{load_stories, outsiders, who_fights};
+use server::database::tables::{ground_around, load_stories, outsiders, who_fights};
 use server::dev::DevConfig;
 use server::fights::{Clocks, Fights};
 use server::networking::server::bridge::{BridgeEvent, NetworkBridge, create_bridge};
@@ -20,9 +20,11 @@ use server::world::resources::YmirMap;
 use server::world::systems::{build_ymir_globals, setup_grid_config};
 use shared::protocol::messages::EquipItemMsg;
 use shared::{EquipmentSlotEnum, GameState};
-use shared::combat::{Action, Posture, Reaction};
+use shared::combat::{Action, GroupOrder, Posture, Reaction};
 use shared::grid::GridCell;
-use shared::protocol::combat::{Choice, FightChoiceMsg, FightMsg, SetStanceMsg, Stage, Stance};
+use shared::protocol::combat::{
+    BattleMsg, BattleStage, Choice, FightChoiceMsg, FightMsg, SetStanceMsg, SetTroopMsg, Stage, Stance, Troop,
+};
 use shared::protocol::people::LifeEvent;
 use shared::wildlife::Meeting;
 use sqlx::PgPool;
@@ -81,6 +83,9 @@ fn clocks() -> Clocks {
         offer: Duration::from_secs(20),
         choose: Duration::from_secs(20),
         react: Duration::from_secs(20),
+        battle: Duration::from_secs(20),
+        group: Duration::ZERO,
+        most: Duration::from_secs(20),
         challenge: Duration::from_secs(20),
         slack: Duration::ZERO,
         second: Duration::ZERO,
@@ -272,7 +277,7 @@ async fn a_fight_without_the_player_leaves_its_marks_and_is_told_once() {
         }
         fights.leave(PLAYER).await;
         fights.watch(PLAYER).await;
-        assert!(bridge.pop().is_none());
+        assert!(std::iter::from_fn(|| bridge.pop()).all(|event| told(event).is_none()));
     })
     .await;
 }
@@ -496,7 +501,7 @@ async fn a_duel_is_chosen_in_secret_and_kills_nobody() {
         let [offer, _] = both(&bridge).await;
         assert!(matches!(offer.stage, Stage::Challenge { by: 0, .. }));
         fights.challenge(PLAYER, RIVAL).await;
-        assert!(next(&bridge, told).await.contains("déjà un duel"));
+        assert!(next(&bridge, told).await.contains("déjà un combat"));
         // The one who defies cannot accept in the place of the other.
         fights.hear(PLAYER, FightChoiceMsg { id: offer.id, choice: Choice::Turns(true) }).await;
         assert!(matches!(either(&bridge).await, (PLAYER, FightMsg { stage: Stage::Challenge { .. }, .. })));
@@ -642,6 +647,269 @@ async fn a_duel_goes_on_without_those_who_leave() {
                 assert_eq!(told, times);
             }
         }
+    })
+    .await;
+}
+
+/// Twelve people around Ana, twelve others around Hugues, five cells further. 101 is a child.
+const CROWDS: &str = "
+    UPDATE units.units SET current_cell_q = 19, current_cell_r = 5 WHERE id = 9;
+    INSERT INTO units.units (id, first_name, last_name, current_cell_q, current_cell_r, current_chunk_x,
+        current_chunk_y, profession_id, born_at)
+    SELECT id, 'P' || id, 'Gens', CASE WHEN id < 200 THEN 14 ELSE 19 END, 5, 0, 0, 0,
+           now() - CASE WHEN id = 101 THEN interval '10 days' ELSE interval '500 days' END
+    FROM (SELECT generate_series(101, 113) AS id UNION SELECT generate_series(202, 213)) t;
+    INSERT INTO units.unit_base_stats (unit_id, vigor, dexterity, perception, mind, will, presence)
+    SELECT id, 13, 13, 12, 11, 13, 14 FROM units.units WHERE id > 100;
+    INSERT INTO units.unit_derived_stats (unit_id) SELECT id FROM units.units WHERE id > 100;
+    INSERT INTO organizations.organizations (id, name, organization_type_id, leader_unit_id) VALUES (2, 'B', 1, 9);
+    INSERT INTO organizations.members (organization_id, unit_id)
+    SELECT CASE WHEN id < 200 THEN 1 ELSE 2 END, id FROM units.units WHERE id > 100;";
+
+fn some_people(from: u64, count: u64) -> Vec<u64> {
+    (from..from + count).collect()
+}
+
+async fn troops(bridge: &Heard) -> Vec<Troop> {
+    next(bridge, |event| match event {
+        BridgeEvent::SendTroops { troops, .. } => Some(troops.0),
+        _ => None,
+    })
+    .await
+}
+
+async fn battle(bridge: &Heard) -> (u64, BattleMsg) {
+    next(bridge, |event| match event {
+        BridgeEvent::SendBattle { player_id, battle } => Some((player_id, battle)),
+        _ => None,
+    })
+    .await
+}
+
+async fn both_sides(bridge: &Heard) -> [BattleMsg; 2] {
+    let (one, first) = battle(bridge).await;
+    let (other, second) = battle(bridge).await;
+    assert_eq!((one, other), (PLAYER, RIVAL));
+    [first, second]
+}
+
+/// Ana and Hugues, with two groups and one.
+async fn crowds(pool: &PgPool, clocks: Clocks) -> (Arc<Fights>, Heard) {
+    for query in [PEOPLE, LORDS, CROWDS] {
+        sqlx::raw_sql(query).execute(pool).await.unwrap();
+    }
+    let (fights, bridge) = fights(pool, clocks).await;
+    for player in [PLAYER, RIVAL] {
+        fights.watch(player).await;
+    }
+    for (player, from, count) in [(PLAYER, 102, 9), (PLAYER, 111, 3), (RIVAL, 202, 12)] {
+        let asked = SetTroopMsg { id: None, officer: Some(from), members: some_people(from, count) };
+        fights.people.set_troop(player, asked).await;
+    }
+    (fights, bridge)
+}
+
+async fn call(fights: &Arc<Fights>, bridge: &Heard) -> u64 {
+    fights.call_to_battle(PLAYER, RIVAL).await;
+    let id = both_sides(bridge).await[0].id;
+    fights.hear(RIVAL, FightChoiceMsg { id, choice: Choice::Turns(true) }).await;
+    battle(bridge).await;
+    id
+}
+
+#[tokio::test]
+async fn groups_are_made_of_the_people_of_the_domain() {
+    on_new_database("troops", "", |pool| async move {
+        let (fights, bridge) = crowds(&pool, clocks()).await;
+        let set = |id, officer, members: &[u64]| {
+            fights.people.set_troop(PLAYER, SetTroopMsg { id, officer, members: members.into() })
+        };
+        let mine = std::iter::from_fn(|| bridge.pop()).filter_map(|event| match event {
+            BridgeEvent::SendTroops { player_id: PLAYER, troops } => Some(troops.0),
+            _ => None,
+        });
+        let now = mine.last().unwrap();
+        assert_eq!(now.iter().map(|one| one.members.len()).collect::<Vec<_>>(), [9, 3]);
+        assert_eq!(now[0].officer, Some(102));
+        // Neither a child, nor the lord, nor the people of someone else.
+        for (wrong, why) in [(101, "trop jeune"), (1, "domaine"), (202, "domaine")] {
+            set(None, None, &[wrong]).await;
+            assert!(next(&bridge, told).await.contains(why));
+            assert_eq!(troops(&bridge).await, now);
+        }
+        // Whoever joins a group leaves theirs, an officer too.
+        set(Some(now[1].id), Some(111), &[102, 111, 112]).await;
+        let then = troops(&bridge).await;
+        assert_eq!((then[0].officer, then[0].members.len()), (None, 8));
+        assert_eq!(then[1].members, [102, 111, 112]);
+        set(Some(now[1].id), None, &[]).await;
+        assert_eq!(troops(&bridge).await.len(), 1);
+        // The group of another player stays theirs.
+        let theirs = number(&pool, "SELECT id FROM combat.groups WHERE player_id = 6").await as u64;
+        set(Some(theirs), None, &[103]).await;
+        assert_eq!(number(&pool, "SELECT count(*) FROM combat.group_members WHERE unit_id > 200").await, 12);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_battle_is_chosen_in_secret_and_leaves_its_toll() {
+    on_new_database("battle", "", |pool| async move {
+        let (fights, bridge) = crowds(&pool, clocks()).await;
+        let id = call(&fights, &bridge).await;
+        let say = |player, choice| fights.hear(player, FightChoiceMsg { id, choice });
+        let mut reactions = 0;
+        let end = loop {
+            let views = both_sides(&bridge).await;
+            for (side, view) in views.iter().enumerate() {
+                assert_eq!((usize::from(view.mine), view.groups.len()), (side, 3));
+                // Nobody learns what the others will do.
+                assert!(view.groups.iter().all(|one| one.ours.is_some() == (usize::from(one.side) == side)));
+            }
+            match &views[0].stage {
+                BattleStage::Choose { .. } => {
+                    if views[0].turn == 0 {
+                        assert_eq!(number(&pool, "SELECT count(*) FROM combat.fighters WHERE outcome IS NULL").await, 26);
+                        fights.people.set_troop(PLAYER, SetTroopMsg { id: None, officer: None, members: vec![102] }).await;
+                        assert!(next(&bridge, told).await.contains("se bat"));
+                        // The order of someone else does nothing.
+                        say(RIVAL, Choice::Group { group: 0, order: GroupOrder::Charge, target: None }).await;
+                        assert!(!battle(&bridge).await.1.groups[0].ours.iter().any(|one| one.chosen));
+                        say(PLAYER, Choice::Beside(Some(0))).await;
+                        assert!(battle(&bridge).await.1.groups[0].lord);
+                    }
+                    let active = |i: usize| views[0].groups[i].ours.as_ref().is_some_and(|one| !one.allowed.is_empty());
+                    for group in (0..2).filter(|i| active(*i)) {
+                        say(PLAYER, Choice::Group { group, order: GroupOrder::Charge, target: Some(2) }).await;
+                        let (told, view) = battle(&bridge).await;
+                        let ours = view.groups[group].ours.as_ref().unwrap();
+                        assert!(told == PLAYER && ours.chosen && ours.target == Some(2), "{ours:?}");
+                    }
+                    say(PLAYER, Choice::Ready).await;
+                    battle(&bridge).await;
+                    silence(&bridge).await;
+                    say(RIVAL, Choice::Ready).await;
+                    battle(&bridge).await;
+                }
+                BattleStage::React { on, .. } | BattleStage::Watch { on, .. } => {
+                    reactions += 1;
+                    let side = usize::from(views[0].groups[*on].side);
+                    assert!(matches!(&views[side].stage, BattleStage::React { choices, .. } if !choices.is_empty()));
+                    assert!(matches!(&views[1 - side].stage, BattleStage::Watch { .. }));
+                    let player = [PLAYER, RIVAL][side];
+                    say(player, Choice::React { on: *on, reaction: Reaction::Brace }).await;
+                    assert_eq!(battle(&bridge).await.0, player);
+                }
+                BattleStage::Over { .. } => break views,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert!(reactions > 1);
+        let BattleStage::Over { report, .. } = &end[0].stage else { unreachable!() };
+        println!("{report:#?}");
+        assert!(report.len() == 3 && report[1].starts_with("Ana : "), "{report:?}");
+        // What the groups lost is what became of their people.
+        let missing: u32 = end[0].groups.iter().map(|one| one.first - one.count.unwrap()).sum();
+        let fates = "SELECT count(*) FROM combat.fighters WHERE unit_id > 100 AND outcome";
+        let dead = number(&pool, &format!("{fates} = 'dead'")).await;
+        let down = number(&pool, &format!("{fates} = 'down'")).await;
+        assert!(missing > 0 && down > 0 && dead + down <= i64::from(missing));
+        assert_eq!(number(&pool, "SELECT count(*) FROM units.units WHERE died_at IS NOT NULL").await, dead);
+        assert_eq!(number(&pool, "SELECT count(*) FROM units.units WHERE id IN (1, 9) AND died_at IS NOT NULL").await, 0);
+        let hurt = "SELECT count(*) FROM combat.wounds WHERE severity = 'medium' AND cause = 'battle' AND unit_id > 100";
+        assert_eq!(number(&pool, hurt).await, down);
+        assert_eq!(who_fights(&pool, &some_people(102, 12)).await.unwrap(), None);
+        let stories = load_stories(&mut pool.acquire().await.unwrap(), &[1, 9], 5).await.unwrap();
+        assert_eq!(stories.iter().filter(|(_, one)| matches!(one.event, LifeEvent::Battle { .. })).count(), 2);
+        // The dead are in no group any more.
+        fights.people.show_troops(PLAYER).await;
+        let all: usize = troops(&bridge).await.iter().map(|one| one.members.len()).sum();
+        let ours = "SELECT count(*) FROM units.units WHERE id BETWEEN 102 AND 113 AND died_at IS NULL";
+        assert_eq!(all as i64, number(&pool, ours).await);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_battle_is_refused_or_too_far() {
+    on_new_database("battle_no", "", |pool| async move {
+        let (fights, bridge) = crowds(&pool, clocks()).await;
+        fights.call_to_battle(PLAYER, RIVAL).await;
+        let id = both_sides(&bridge).await[0].id;
+        fights.hear(RIVAL, FightChoiceMsg { id, choice: Choice::Leave }).await;
+        battle(&bridge).await;
+        assert!(both_sides(&bridge).await.iter().all(|one| matches!(one.stage, BattleStage::Over { .. })));
+        assert_eq!(number(&pool, "SELECT count(*) FROM combat.fights").await, 0);
+        for (wrong, why) in [
+            ("UPDATE units.units SET current_cell_q = 30 WHERE id = 9 OR id > 200", "trop loin"),
+            ("UPDATE units.units SET current_cell_q = 40 WHERE id BETWEEN 100 AND 200", "aucun groupe"),
+        ] {
+            sqlx::raw_sql(wrong).execute(&pool).await.unwrap();
+            fights.call_to_battle(PLAYER, RIVAL).await;
+            assert!(next(&bridge, told).await.contains(why));
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_battle_goes_on_after_a_stop_without_its_players() {
+    on_new_database("battle_stop", "", |pool| async move {
+        let (first, bridge) = crowds(&pool, clocks()).await;
+        call(&first, &bridge).await;
+        both_sides(&bridge).await;
+        let (second, _bridge) = fights(&pool, clocks()).await;
+        assert_eq!(second.resume().await.unwrap(), 1);
+        wait(&pool, RUNNING, 0).await;
+        assert_eq!(who_fights(&pool, &some_people(102, 12)).await.unwrap(), None);
+        assert!(number(&pool, "SELECT count(*) FROM combat.turns").await > 1);
+        let reports = "SELECT count(*) FROM combat.fights WHERE kind = 'battle' AND NOT told AND NOT rival_told";
+        assert_eq!(number(&pool, reports).await, 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn raiders_come_on_real_ground() {
+    on_new_database("raid", "", |pool| async move {
+        let (fights, bridge) = crowds(&pool, clocks()).await;
+        let raid = fights.clone();
+        tokio::spawn(async move { raid.raid(PLAYER, 20).await });
+        let view = battle(&bridge).await.1;
+        assert!(matches!(view.stage, BattleStage::Choose { .. }));
+        assert_eq!(view.groups.iter().filter(|one| one.side == 1).filter_map(|one| one.count).sum::<u32>(), 20);
+        fights.leave(PLAYER).await;
+        wait(&pool, RUNNING, 0).await;
+        assert!(number(&pool, "SELECT count(*) FROM combat.fighters WHERE outcome IN ('down', 'fled', 'dead')").await > 0);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn covers_are_what_is_really_on_the_cells() {
+    on_new_database("covers", "", |pool| async move {
+        sqlx::raw_sql(
+            "INSERT INTO terrain.biome_types (id, name) SELECT id, 'B' || id FROM generate_series(0, 20) AS id
+             ON CONFLICT DO NOTHING;
+             INSERT INTO terrain.cells (q, r, biome_id, chunk_x, chunk_y, tree_density)
+             SELECT q, 0, CASE WHEN q = 1 THEN 13 ELSE 5 END, 0, 0, CASE WHEN q = 2 THEN 0.8 WHEN q = 3 THEN 0.2 END
+             FROM generate_series(0, 9) AS q;
+             ALTER TABLE buildings.buildings_base DROP CONSTRAINT IF EXISTS buildings_base_category_id_fkey,
+                 DROP CONSTRAINT IF EXISTS buildings_base_building_type_id_fkey;
+             INSERT INTO buildings.buildings_base
+                 (id, building_type_id, category_id, chunk_x, chunk_y, cell_q, cell_r, created_at, is_built)
+             VALUES (1, 1110, 1, 0, 0, 4, 0, 0, true), (2, 240, 1, 0, 0, 5, 0, 0, true), (3, 240, 1, 0, 0, 7, 0, 0, false);
+             INSERT INTO buildings.building_cells (building_id, cell_q, cell_r, x, y, angle, side, largest)
+             VALUES (2, 5, 0, 0, 0, 0, 1, 0), (2, 6, 0, 0, 0, 0, 1, 0);
+             INSERT INTO farming.fields (cell_q, cell_r, chunk_x, chunk_y, row_angle, fertility) VALUES (8, 0, 0, 0, 0, 50);",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let ground = ground_around(&mut pool.acquire().await.unwrap(), GridCell { q: 4, r: 0 }, 5).await.unwrap();
+        let of = |q| ground.get(&GridCell { q, r: 0 }).map_or("", String::as_str);
+        let wanted = ["", "water", "forest", "", "watchtower", "forge", "forge", "", "field", ""];
+        assert_eq!((0..10).map(of).collect::<Vec<_>>(), wanted);
     })
     .await;
 }
