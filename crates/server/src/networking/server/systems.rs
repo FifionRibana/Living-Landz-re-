@@ -1,5 +1,5 @@
 use bevy::platform::collections::HashMap;
-use shared::protocol::combat::{FightChoiceMsg, SetStanceMsg};
+use shared::protocol::combat::{ChallengeMsg, FightChoiceMsg, SetStanceMsg};
 use bevy::prelude::*;
 use lightyear::connection::client::PeerMetadata;
 use lightyear::connection::client_of::ClientOf;
@@ -10,7 +10,7 @@ use shared::protocol::{
     channels::{
         ExplorationChannel, ReliableGameChannel,
     },
-    components::{LordPosition, MovingUnitId, MovingUnitPosition, OwnedByPlayer},
+    components::{LordLook, LordPosition, MovingUnitId, MovingUnitPosition, OwnedByPlayer},
     messages::{
         ActionBuildBuildingMsg, ActionBuildRoadMsg, ActionCompletedMsg, ActionCraftResourceMsg,
         ActionErrorMsg, OrderQuestionMsg, UnitsGoneMsg, ActionExploreMsg, ActionHarvestResourceMsg, ActionMoveUnitMsg,
@@ -229,6 +229,7 @@ pub fn poll_bridge_events(
                 player_id,
                 chunk,
                 cell,
+                look,
             } => {
                 handle_spawn_lord(
                     &mut commands,
@@ -238,6 +239,7 @@ pub fn poll_bridge_events(
                     player_id,
                     chunk,
                     cell,
+                    look,
                 );
             }
 
@@ -761,6 +763,7 @@ fn handle_spawn_lord(
     player_id: u64,
     chunk: shared::TerrainChunkId,
     cell: shared::grid::GridCell,
+    look: LordLook,
 ) {
     // Don't spawn twice
     if lords.iter().any(|(_, pid, _)| pid.0 == player_id) {
@@ -783,6 +786,7 @@ fn handle_spawn_lord(
                 cell_r: cell.r,
             },
             OwnedByPlayer(player_id),
+            look,
             // Replicate to all clients + enable room-based visibility
             Replicate::to_clients(NetworkTarget::All),
             NetworkVisibility,
@@ -1372,11 +1376,18 @@ fn receive_farm_messages(
 fn receive_fight_messages(
     mut choices: Query<(&mut MessageReceiver<FightChoiceMsg>, &RemoteId)>,
     mut stances: Query<(&mut MessageReceiver<SetStanceMsg>, &RemoteId)>,
+    mut challenges: Query<(&mut MessageReceiver<ChallengeMsg>, &RemoteId)>,
     bridge: Res<NetworkBridge>,
 ) {
     for (mut receiver, remote_id) in choices.iter_mut() {
         for choice in receiver.receive() {
             bridge.send_choice(remote_id.0.to_bits(), choice);
+        }
+    }
+    for (mut receiver, remote_id) in challenges.iter_mut() {
+        let player_id = remote_id.0.to_bits();
+        for asked in receiver.receive() {
+            bridge.send_action(super::bridge::ActionRequest::Challenge { player_id, rival: asked.player_id });
         }
     }
     for (mut receiver, remote_id) in stances.iter_mut() {

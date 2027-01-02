@@ -6,6 +6,8 @@ use crate::database::tables::{BuildingsTable, Goods, IS_FIELD, Place, hold, is_f
 use crate::dev::DevConfig;
 use crate::units::PortraitGenerator;
 use crate::fights::Fights;
+use shared::protocol::combat::Face;
+use shared::protocol::components::LordLook;
 use crate::wildlife::Keeper;
 use crate::work::{Order, Post};
 use crate::world;
@@ -162,6 +164,7 @@ pub fn start_action_rpc_handler(
                 ActionRequest::SetStance { player_id, asked } => {
                     action_processor.set_stance(player_id, asked).await;
                 }
+                ActionRequest::Challenge { player_id, rival } => fights.challenge(player_id, rival).await,
                 ActionRequest::SetRotation { player_id, asked } => {
                     action_processor.set_rotation(player_id, asked).await;
                 }
@@ -963,6 +966,12 @@ async fn handle_explore(
     }
 }
 
+/// What anyone who sees this lord knows of them.
+fn look_of(lord: &shared::UnitData) -> LordLook {
+    let face = Face { layers: lord.portrait_layers.clone(), avatar: lord.avatar_url.clone() };
+    LordLook { name: lord.full_name(), face }
+}
+
 // ─── LoadPlayerData (#141 Step 4) ────────────────────────────────────
 
 async fn handle_load_player_data(
@@ -1035,6 +1044,7 @@ async fn handle_load_player_data(
             player_id,
             chunk: lord_data.current_chunk,
             cell: lord_data.current_cell,
+            look: look_of(lord_data),
         });
     }
 
@@ -1198,6 +1208,7 @@ async fn handle_create_lord(
                         player_id,
                         chunk: starting_chunk,
                         cell: starting_cell,
+                        look: look_of(&unit_data),
                     });
                     bridge_sender.send(BridgeEvent::SendLordCreated {
                         player_id,

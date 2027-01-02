@@ -81,6 +81,7 @@ fn clocks() -> Clocks {
         offer: Duration::from_secs(20),
         choose: Duration::from_secs(20),
         react: Duration::from_secs(20),
+        challenge: Duration::from_secs(20),
         slack: Duration::ZERO,
         second: Duration::ZERO,
         back: Duration::ZERO,
@@ -428,6 +429,219 @@ async fn torches_wounds_and_stances_are_known() {
         assert_eq!(people[1].stance, stance);
         let wound = people[0].wound.as_ref().unwrap();
         assert_eq!((wound.cause.as_str(), wound.heals_in / 86_400), ("wolf", 9));
+    })
+    .await;
+}
+
+const RIVAL: u64 = 6;
+
+/// Hugues, the lord of another player, next to Ana. Both are at the same place as Bo.
+const LORDS: &str = "
+    INSERT INTO game.players (id, family_name, language_id, origin_location) VALUES (6, 'Valmont', 1, '');
+    INSERT INTO units.units (id, player_id, is_lord, first_name, last_name, current_cell_q, current_cell_r,
+        current_chunk_x, current_chunk_y, profession_id, born_at)
+    VALUES (9, 6, true, 'Hugues', 'Valmont', 14, 6, 0, 0, 0, now() - interval '500 days');
+    INSERT INTO units.unit_base_stats (unit_id, vigor, dexterity, perception, mind, will, presence)
+    VALUES (9, 13, 13, 12, 11, 13, 11);
+    INSERT INTO units.unit_derived_stats (unit_id) VALUES (9);
+    UPDATE units.units SET current_cell_q = 14, current_cell_r = 5 WHERE id = 1;";
+
+/// The next thing that one of the two players learns.
+async fn either(bridge: &Heard) -> (u64, FightMsg) {
+    next(bridge, |event| match event {
+        BridgeEvent::SendFight { player_id, fight } => Some((player_id, fight)),
+        _ => None,
+    })
+    .await
+}
+
+/// What both learn at once, in the order of the sides.
+async fn both(bridge: &Heard) -> [FightMsg; 2] {
+    let (one, first) = either(bridge).await;
+    let (other, second) = either(bridge).await;
+    assert_eq!((one, other), (PLAYER, RIVAL));
+    [first, second]
+}
+
+/// Nothing more is said to anyone for a while.
+async fn silence(bridge: &Heard) {
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    while let Some(event) = bridge.pop() {
+        if let BridgeEvent::SendFight { player_id, fight } = event {
+            panic!("player {player_id} learns {fight:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_duel_is_chosen_in_secret_and_kills_nobody() {
+    on_new_database("duel", "", |pool| async move {
+        sqlx::raw_sql(PEOPLE).execute(&pool).await.unwrap();
+        sqlx::raw_sql(LORDS).execute(&pool).await.unwrap();
+        let (fights, bridge) = fights(&pool, clocks()).await;
+        fights.watch(PLAYER).await;
+        fights.challenge(PLAYER, RIVAL).await;
+        assert!(next(&bridge, told).await.contains("n'est pas là"));
+        fights.watch(RIVAL).await;
+        fights.challenge(PLAYER, PLAYER).await;
+        assert!(next(&bridge, told).await.contains("lui-même"));
+        let far = |r: i32| format!("UPDATE units.units SET current_cell_r = {r} WHERE id = 9");
+        sqlx::raw_sql(&far(7)).execute(&pool).await.unwrap();
+        fights.challenge(PLAYER, RIVAL).await;
+        assert!(next(&bridge, told).await.contains("trop loin"));
+        sqlx::raw_sql(&far(6)).execute(&pool).await.unwrap();
+
+        // Refused: nothing happened.
+        fights.challenge(PLAYER, RIVAL).await;
+        let [offer, _] = both(&bridge).await;
+        assert!(matches!(offer.stage, Stage::Challenge { by: 0, .. }));
+        fights.challenge(PLAYER, RIVAL).await;
+        assert!(next(&bridge, told).await.contains("déjà un duel"));
+        // The one who defies cannot accept in the place of the other.
+        fights.hear(PLAYER, FightChoiceMsg { id: offer.id, choice: Choice::Turns(true) }).await;
+        assert!(matches!(either(&bridge).await, (PLAYER, FightMsg { stage: Stage::Challenge { .. }, .. })));
+        fights.hear(RIVAL, FightChoiceMsg { id: offer.id, choice: Choice::Leave }).await;
+        either(&bridge).await;
+        assert!(both(&bridge).await.iter().all(|one| matches!(one.stage, Stage::Over { won: false, .. })));
+        assert_eq!(number(&pool, "SELECT count(*) FROM combat.fights").await, 0);
+
+        fights.challenge(PLAYER, RIVAL).await;
+        let id = both(&bridge).await[0].id;
+        fights.hear(RIVAL, FightChoiceMsg { id, choice: Choice::Turns(true) }).await;
+        either(&bridge).await;
+
+        let say = |player, choice| fights.hear(player, FightChoiceMsg { id, choice });
+        // Out of breath, one has to wait.
+        let blow = |by: usize, view: &FightMsg| {
+            let Stage::Choose { who, .. } = &view.stage else { panic!("{view:?}") };
+            let strikes = who[0].1.contains(&Action::Strike);
+            Choice::Order { by, action: if strikes { Action::Strike } else { Action::Guard }, target: None }
+        };
+        let mut blows = 0;
+        let end = loop {
+            let views = both(&bridge).await;
+            for (side, view) in views.iter().enumerate() {
+                let duel = view.duel.as_ref().unwrap();
+                assert_eq!((duel.mine, duel.lords.len()), (side, 2));
+                assert!(view.fighters[side].habit.is_some() && view.fighters[1 - side].habit.is_none());
+            }
+            match &views[0].stage {
+                Stage::Choose { .. } => {
+                    for (side, view) in views.iter().enumerate() {
+                        let Stage::Choose { who, .. } = &view.stage else { panic!("{view:?}") };
+                        assert!(who.len() == 1 && who[0].0 == side && who[0].1.contains(&Action::Yield));
+                    }
+                    // No one chooses for the other.
+                    say(RIVAL, blow(0, &views[0])).await;
+                    assert!(matches!(&either(&bridge).await, (RIVAL, FightMsg { stage: Stage::Choose { who, .. }, .. }) if !who[0].2));
+                    say(PLAYER, blow(0, &views[0])).await;
+                    let (told, view) = either(&bridge).await;
+                    assert!(told == PLAYER && matches!(&view.stage, Stage::Choose { who, .. } if who[0].2));
+                    // The other learns nothing, not even that it is done.
+                    silence(&bridge).await;
+                    say(RIVAL, blow(1, &views[1])).await;
+                    assert_eq!(either(&bridge).await.0, RIVAL);
+                }
+                Stage::React { on, .. } | Stage::Watch { on, .. } => {
+                    blows += 1;
+                    let (struck, on) = (*on, *on);
+                    assert!(matches!(&views[struck].stage, Stage::React { choices, .. } if !choices.is_empty()));
+                    assert!(matches!(&views[1 - struck].stage, Stage::Watch { .. }));
+                    let player = [PLAYER, RIVAL][struck];
+                    say([RIVAL, PLAYER][struck], Choice::React { on, reaction: Reaction::Dodge }).await;
+                    assert_eq!(either(&bridge).await.0, [RIVAL, PLAYER][struck]);
+                    silence(&bridge).await;
+                    say(player, Choice::React { on, reaction: Reaction::Brace }).await;
+                    assert_eq!(either(&bridge).await.0, player);
+                }
+                Stage::Over { .. } => break views,
+                other => panic!("{other:?}"),
+            }
+        };
+        assert!(blows > 2);
+        let won = end.iter().map(|one| matches!(one.stage, Stage::Over { won: true, .. })).filter(|won| *won).count();
+        assert_eq!(won, 1);
+        let Stage::Over { report, .. } = &end[0].stage else { unreachable!() };
+        assert!(report[0].contains("a gagné son duel"), "{report:?}");
+        for one in &end[0].fighters {
+            assert!(f64::from(one.life) >= 0.2 * f64::from(one.max_life));
+        }
+        let worse = "SELECT count(*) FROM combat.wounds WHERE severity <> 'light' OR lost > 0.55 OR cause <> 'duel'";
+        assert_eq!(number(&pool, worse).await, 0);
+        assert!(number(&pool, "SELECT count(*) FROM combat.wounds").await > 0);
+        assert_eq!(who_fights(&pool, &[1, 9]).await.unwrap(), None);
+        let stories = load_stories(&mut pool.acquire().await.unwrap(), &[1, 9], 5).await.unwrap();
+        assert_eq!(stories.iter().filter(|(_, one)| matches!(one.event, LifeEvent::Duel { .. })).count(), 2);
+
+        // Whoever yields has lost, and is not hurt by it.
+        sqlx::raw_sql("UPDATE combat.wounds SET got_at = now() - interval '2 days', heals_at = now() - interval '1 day'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let wounds = number(&pool, "SELECT count(*) FROM combat.wounds").await;
+        fights.challenge(RIVAL, PLAYER).await;
+        // This time the rival is the first side.
+        let id = either(&bridge).await.1.id;
+        either(&bridge).await;
+        fights.hear(PLAYER, FightChoiceMsg { id, choice: Choice::Turns(true) }).await;
+        stage(&bridge, |stage| matches!(stage, Stage::Choose { .. })).await;
+        for (player, by, action) in [(RIVAL, 0, Action::Guard), (PLAYER, 1, Action::Yield)] {
+            fights.hear(player, FightChoiceMsg { id, choice: Choice::Order { by, action, target: None } }).await;
+        }
+        let over = stage(&bridge, |stage| matches!(stage, Stage::Over { .. })).await;
+        let Stage::Over { won: false, report } = &over.stage else { panic!("{over:?}") };
+        assert!(report.len() == 1 && report[0].contains("Ana s'est rendu"), "{report:?}");
+        assert_eq!(number(&pool, "SELECT count(*) FROM combat.wounds").await, wounds);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_duel_goes_on_without_those_who_leave() {
+    on_new_database("duel_alone", "", |pool| async move {
+        sqlx::raw_sql(PEOPLE).execute(&pool).await.unwrap();
+        sqlx::raw_sql(LORDS).execute(&pool).await.unwrap();
+        let (first, bridge) = fights(&pool, clocks()).await;
+        first.watch(PLAYER).await;
+        first.watch(RIVAL).await;
+        first.challenge(PLAYER, RIVAL).await;
+        let id = both(&bridge).await[0].id;
+        first.hear(RIVAL, FightChoiceMsg { id, choice: Choice::Turns(true) }).await;
+        either(&bridge).await;
+        both(&bridge).await;
+
+        // Hugues leaves: his stance goes on, and Ana waits for nobody.
+        first.leave(RIVAL).await;
+        let strike = Choice::Order { by: 0, action: Action::Strike, target: None };
+        first.hear(PLAYER, FightChoiceMsg { id, choice: strike }).await;
+        let view = stage(&bridge, |stage| matches!(stage, Stage::React { .. } | Stage::Choose { .. })).await;
+        let view = match view.turn {
+            0 => stage(&bridge, |stage| !matches!(stage, Stage::Choose { .. })).await,
+            _ => view,
+        };
+        assert!(!view.log.is_empty() || matches!(view.stage, Stage::React { .. }), "{view:?}");
+        if let Stage::React { on, .. } = view.stage {
+            first.hear(PLAYER, FightChoiceMsg { id, choice: Choice::React { on, reaction: Reaction::Brace } }).await;
+        }
+
+        // The server stops. Nobody comes back: it ends by itself, and each of them learns it once.
+        let (second, bridge) = fights(&pool, clocks()).await;
+        assert_eq!(second.resume().await.unwrap(), 1);
+        wait(&pool, RUNNING, 0).await;
+        assert_eq!(who_fights(&pool, &[1, 9]).await.unwrap(), None);
+        for player in [PLAYER, RIVAL] {
+            for times in [1, 0] {
+                second.watch(player).await;
+                second.leave(player).await;
+                let mut told = 0;
+                while let Some(event) = bridge.pop() {
+                    let BridgeEvent::SendActionError { player_id, reason } = event else { continue };
+                    assert!(player_id == player && reason.contains("duel"), "{reason}");
+                    told += 1;
+                }
+                assert_eq!(told, times);
+            }
+        }
     })
     .await;
 }

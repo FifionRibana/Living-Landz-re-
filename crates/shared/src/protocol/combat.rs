@@ -21,6 +21,37 @@ pub struct FightMsg {
     /// The last lines of the log, and the rank of the first one.
     pub log: Vec<Event>,
     pub rank: usize,
+    pub duel: Option<Duel>,
+}
+
+/// What a duel shows besides. Nothing of what the other one chooses, not even that they did.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Duel {
+    /// The place of the player's own lord.
+    pub mine: usize,
+    /// In the order of the fighters.
+    pub lords: Vec<Duelist>,
+    /// Who strikes first if both do the same, chance aside.
+    pub first: Option<usize>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Duelist {
+    pub face: Face,
+    /// Their domain, if they have one.
+    pub domain: Option<String>,
+    pub arms: String,
+    pub vigor: i32,
+    pub dexterity: i32,
+    pub perception: i32,
+}
+
+/// The portrait of a lord, for those who do not know them.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Face {
+    /// See `UnitData::portrait_layers`.
+    pub layers: Option<String>,
+    pub avatar: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -34,8 +65,8 @@ pub struct FighterView {
     /// Parts of five.
     pub breath: u8,
     pub stands: bool,
-    /// The reaction that goes by itself.
-    pub habit: Reaction,
+    /// The reaction that goes by itself. Nobody knows that of an enemy.
+    pub habit: Option<Reaction>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -58,6 +89,10 @@ pub enum Stage {
         /// The one that goes by itself.
         usual: Option<Reaction>,
     },
+    /// A duel is offered: by the one at this place, and the other has so many seconds to accept.
+    Challenge { by: usize, seconds: f32 },
+    /// The other one chooses how to react to this blow: nothing says how they can.
+    Watch { seconds: f32, by: usize, on: usize, action: Action },
     Over { won: bool, report: Vec<String> },
 }
 
@@ -69,13 +104,19 @@ pub struct FightChoiceMsg {
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 pub enum Choice {
-    /// Go home rather than fight, before it begins.
+    /// Go home rather than fight, before it begins. In a duel: refuse it, or take the challenge back.
     Leave,
-    /// Fight by turns, or without waiting; it can change on the way.
+    /// Fight by turns, or without waiting; it can change on the way. In a duel: accept it.
     Turns(bool),
     Order { by: usize, action: Action, target: Option<usize> },
     /// To the blow that comes; in continuous, to the next ones.
     React { on: usize, reaction: Reaction },
+}
+
+/// A lord defies the one of another player, on their cell or on a neighbour.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+pub struct ChallengeMsg {
+    pub player_id: u64,
 }
 
 /// What someone does when nobody chooses for them.

@@ -3,7 +3,7 @@
 use shared::combat::{Aftermath, COMBAT, Fighter, Severity, aftermath};
 use shared::protocol::people::LifeEvent;
 
-use super::{Combatant, Fights, Saved, Session};
+use super::{Against, Combatant, Fights, Saved, Session};
 use crate::database::tables::{
     Place, Worker, close_fight, hold, load_workers, remember, wear_out, wound,
 };
@@ -18,11 +18,13 @@ const DAY: f64 = 86_400.0;
 const SPOILS_QUALITY: f64 = 50.0;
 
 /// How one of them comes out of it.
-struct End<'a> {
-    who: &'a Combatant,
-    fighter: &'a Fighter,
-    after: Aftermath,
-    healer: Option<u64>,
+pub(super) struct End<'a> {
+    pub who: &'a Combatant,
+    pub fighter: &'a Fighter,
+    pub after: Aftermath,
+    pub healer: Option<u64>,
+    /// The part of their life that is gone for days.
+    pub lost: f64,
 }
 
 impl End<'_> {
@@ -40,10 +42,10 @@ impl End<'_> {
         }
     }
 
-    fn outcome(&self, won: bool) -> &'static str {
+    pub(super) fn outcome(&self, won: bool) -> &'static str {
         match self.fighter {
             _ if self.is_dead() => "dead",
-            one if one.life <= 0 => "down",
+            one if one.is_down() => "down",
             one if one.fled => "fled",
             _ if won => "won",
             _ => "lost",
@@ -52,9 +54,11 @@ impl End<'_> {
 }
 
 impl Fights {
-    /// Writes it all at once, or nothing. Gives whether they won, and the report.
-    pub(super) async fn end(&self, id: i64, session: &Session) -> Result<(bool, Vec<String>), String> {
-        let Saved { fight, player, people, species, foe, .. } = &session.saved;
+    /// Writes it all at once, or nothing. Gives the side that won, and the report.
+    pub(super) async fn end(&self, id: i64, session: &Session) -> Result<(Option<usize>, Vec<String>), String> {
+        let Saved { fight, players, people, against, .. } = &session.saved;
+        let Against::Beasts { species, foe, .. } = against else { return self.end_duel(id, session).await };
+        let (player, here) = (&players[0], session.here[0]);
         let actions = &self.people;
         let (ours, beasts) = fight.fighters.split_at(people.len());
         let won = ours.iter().any(Fighter::stands) && !beasts.iter().any(Fighter::stands);
@@ -77,7 +81,7 @@ impl Fights {
             .map(|(who, fighter)| {
                 let healer = self.healer_of(who.unit, &everyone, &fallen);
                 let after = aftermath(fighter, healer.is_some(), who.lord, &mut dice);
-                End { who, fighter, after, healer }
+                End { who, fighter, after, healer, lost: (1.0 - fighter.health()).clamp(0.0, 1.0) }
             })
             .collect();
 
@@ -92,36 +96,12 @@ impl Fights {
         let mut tx = actions.db_tables.pool.begin().await.map_err(failed)?;
         hold(&mut tx, &[Place::Person(lord)]).await.map_err(failed)?;
         let dead: Vec<u64> = ends.iter().filter(|end| end.is_dead()).map(|end| end.who.unit).collect();
-        let mut report = vec![Self::headline(&session.saved, won)];
-        let speed = actions.dev_config.speed_factor() as f64;
+        let mut report = vec![Self::headline(&session.saved, foe, won)];
+        let count = beasts.len() as u16;
         for end in &ends {
-            self.wear(&mut tx, end).await.map_err(failed)?;
-            if end.is_dead() {
-                continue;
-            }
-            let wounded = end.wound();
-            if let Some((severity, days)) = wounded {
-                let lost = (1.0 - end.fighter.health()).clamp(0.0, 1.0);
-                let seconds = f64::from(days) * DAY / speed;
-                wound(&mut tx, end.who.unit, severity, lost, foe, seconds, end.healer).await.map_err(failed)?;
-                let name = severity.rule().name_fr.to_lowercase();
-                report.push(format!("{} : blessure {name}, {days} jours.", end.who.name));
-            }
-            let severity = wounded.map_or(Severity::None, |(severity, _)| severity);
-            if let Some(one) = everyone.iter().find(|one| one.id == end.who.unit) {
-                let mut after = one.condition;
-                let points = COMBAT.stress.of(won, severity, !dead.is_empty());
-                after.shock(points, &one.now(), &one.around);
-                sqlx::query("UPDATE units.unit_derived_stats SET stress = $2 WHERE unit_id = $1")
-                    .bind(one.id as i64)
-                    .bind(after.stress)
-                    .execute(&mut *tx)
-                    .await
-                    .map_err(failed)?;
-            }
-            let count = beasts.len() as u16;
-            let event = LifeEvent::Fight { foe: foe.clone(), count, won, wound: severity };
-            remember(&mut tx, end.who.unit, event).await.map_err(failed)?;
+            let worker = everyone.iter().find(|one| one.id == end.who.unit);
+            let event = |wound| LifeEvent::Fight { foe: foe.clone(), count, won, wound };
+            report.extend(self.mark(&mut tx, end, worker, foe, won, !dead.is_empty(), event).await?);
         }
         let mut stock_changed = false;
         for end in ends.iter().filter(|end| end.is_dead()) {
@@ -137,7 +117,7 @@ impl Fights {
             }
         }
         let outcomes: Vec<(u64, &str)> = ends.iter().map(|end| (end.who.unit, end.outcome(won))).collect();
-        close_fight(&mut tx, id, &outcomes, &report, session.here).await.map_err(failed)?;
+        close_fight(&mut tx, id, &outcomes, &report, [here, true]).await.map_err(failed)?;
         tx.commit().await.map_err(failed)?;
 
         let mut wilds = actions.wilds.lock().await;
@@ -145,7 +125,7 @@ impl Fights {
             wilds.kill_near(&actions.game_state.species, *species, session.saved.cell);
         }
         drop(wilds);
-        if session.here {
+        if here {
             if stock_changed {
                 actions.show_stock(*player, lord).await;
             }
@@ -154,11 +134,51 @@ impl Fights {
             }
             actions.show_people(*player, &[]).await;
         }
-        Ok((won, report))
+        Ok((won.then_some(0), report))
+    }
+
+    /// What it leaves to one of them: worn things, a wound, stress, a memory. Gives the line of the
+    /// report, if any.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn mark(
+        &self,
+        db: &mut sqlx::PgConnection,
+        end: &End<'_>,
+        worker: Option<&Worker>,
+        cause: &str,
+        won: bool,
+        companion_dead: bool,
+        event: impl Fn(Severity) -> LifeEvent,
+    ) -> Result<Option<String>, String> {
+        self.wear(db, end).await.map_err(failed)?;
+        if end.is_dead() {
+            return Ok(None);
+        }
+        let mut line = None;
+        let wounded = end.wound();
+        if let Some((severity, days)) = wounded {
+            let seconds = f64::from(days) * DAY / self.people.dev_config.speed_factor() as f64;
+            wound(db, end.who.unit, severity, end.lost, cause, seconds, end.healer).await.map_err(failed)?;
+            let name = severity.rule().name_fr.to_lowercase();
+            line = Some(format!("{} : blessure {name}, {days} jours.", end.who.name));
+        }
+        let severity = wounded.map_or(Severity::None, |(severity, _)| severity);
+        if let Some(one) = worker {
+            let mut after = one.condition;
+            after.shock(COMBAT.stress.of(won, severity, companion_dead), &one.now(), &one.around);
+            sqlx::query("UPDATE units.unit_derived_stats SET stress = $2 WHERE unit_id = $1")
+                .bind(one.id as i64)
+                .bind(after.stress)
+                .execute(&mut *db)
+                .await
+                .map_err(failed)?;
+        }
+        remember(db, end.who.unit, event(severity)).await.map_err(failed)?;
+        Ok(line)
     }
 
     /// The best healer of the domain, if it has one, other than the patient and those who fell.
-    fn healer_of(&self, patient: u64, everyone: &[Worker], fallen: &[u64]) -> Option<u64> {
+    pub(super) fn healer_of(&self, patient: u64, everyone: &[Worker], fallen: &[u64]) -> Option<u64> {
         let skill = self.people.game_state.people.skills.values().find(|skill| skill.slug == MEDICINE)?;
         let able = |one: &&Worker| {
             one.id != patient && !fallen.contains(&one.id) && one.pace() > 0.0 && one.knowledge(skill) >= HEALER
@@ -181,8 +201,8 @@ impl Fights {
         wear_out(db, &used).await
     }
 
-    fn headline(saved: &Saved, won: bool) -> String {
-        let Saved { fight, people, foe, .. } = saved;
+    fn headline(saved: &Saved, foe: &str, won: bool) -> String {
+        let Saved { fight, people, .. } = saved;
         let (ours, beasts) = fight.fighters.split_at(people.len());
         let names: Vec<&str> = people.iter().map(|one| one.name.as_str()).collect();
         let (who, many) = (names.join(" et "), names.len() > 1);

@@ -4,7 +4,7 @@ use shared::EquipmentSlotEnum;
 use shared::combat::{COMBAT, Fight, Fighter, Person};
 use shared::protocol::combat::Stance;
 
-use super::{Combatant, Fights, Saved};
+use super::{Against, Combatant, Fights, Saved};
 use crate::database::tables::{Gear, Worker, load_gear, load_stances, load_workers, outsiders};
 use crate::wildlife::Deed;
 use crate::work::failed;
@@ -53,17 +53,15 @@ impl Fights {
         let seed = i64::from(rand::random::<u32>());
         Ok(Some(Saved {
             fight: Fight::new(fighters, seed, *distance),
-            player: *player,
+            players: vec![*player],
             people,
-            species: *species,
-            foe: foe.slug.clone(),
+            against: Against::Beasts { species: *species, foe: foe.slug.clone(), until: *until },
             cell: *cell,
-            until: *until,
             turns: false,
         }))
     }
 
-    fn arm(&self, one: &Worker, gear: &[Gear], stance: Stance, lord: bool) -> (Fighter, Combatant) {
+    pub(super) fn arm(&self, one: &Worker, gear: &[Gear], stance: Stance, lord: bool) -> (Fighter, Combatant) {
         let level = |slug: &str| {
             let skill = self.people.game_state.people.skills.values().find(|skill| skill.slug == slug);
             skill.map_or(0.0, |skill| one.knowledge(skill))
@@ -74,12 +72,13 @@ impl Fights {
         let weapon = in_hand.and_then(|gear| COMBAT.weapon_of(gear.item).or(COMBAT.weapon(ANY_TOOL)));
         let shield = sound().find(|gear| gear.is_shield());
         let worn: Vec<&Gear> = sound().filter(|gear| COMBAT.armor_of(&[gear.item]).armor > 0.0).collect();
+        let weapon = weapon.unwrap_or(COMBAT.weapon("fists").unwrap());
         let mut fighter = Fighter::person(&Person {
             side: 0,
             stats: one.now(),
             level: level("meleeCombat"),
             ranged_level: level("rangedCombat"),
-            weapon: weapon.unwrap_or(COMBAT.weapon("fists").unwrap()),
+            weapon,
             quality: in_hand.map_or(50.0, |gear| gear.quality.into()),
             armor: &COMBAT.armor_of(&worn.iter().map(|gear| gear.item).collect::<Vec<_>>()),
             shield: shield.is_some(),
@@ -93,6 +92,7 @@ impl Fights {
             unit: one.id,
             name: one.name.split(' ').next().unwrap_or_default().into(),
             lord,
+            arms: weapon.name_fr.to_lowercase() + if shield.is_some() { " et bouclier" } else { "" },
             life: fighter.life,
             // A tool wears by the hour, not by the blow.
             weapon: in_hand.filter(|gear| gear.is_weapon).map(id),

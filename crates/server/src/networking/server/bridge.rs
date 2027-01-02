@@ -7,6 +7,7 @@ use shared::{
 use shared::protocol::InventoryItemData;
 use shared::protocol::messages::{EquipItemMsg, PaintFieldsMsg, ProtectMsg, SetRotationMsg, TendFieldsMsg};
 use shared::protocol::combat::FightChoiceMsg;
+use shared::protocol::components::LordLook;
 use shared::protocol::people::{ForecastMsg, PeopleMsg, RequestForecastMsg};
 
 // ─── tokio → Bevy events (existing + new) ───────────────────────────
@@ -17,6 +18,7 @@ pub enum BridgeEvent {
         player_id: u64,
         chunk: TerrainChunkId,
         cell: GridCell,
+        look: LordLook,
     },
     /// ActionMoveUnit completed — update the lord's position in ECS.
     UpdateLordPosition {
@@ -377,6 +379,11 @@ pub enum ActionRequest {
     SetStance {
         player_id: u64,
         asked: shared::protocol::combat::SetStanceMsg,
+    },
+    /// The lord of a player defies the one of another.
+    Challenge {
+        player_id: u64,
+        rival: u64,
     },
     SetRotation {
         player_id: u64,

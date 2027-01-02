@@ -5,8 +5,8 @@ use crate::protocol::{
     channels::{
         ExplorationChannel, ReliableGameChannel,
     },
-    components::{LordPosition, OwnedByPlayer},
-    combat::{FightChoiceMsg, FightMsg, SetStanceMsg},
+    components::{LordLook, LordPosition, OwnedByPlayer},
+    combat::{ChallengeMsg, FightChoiceMsg, FightMsg, SetStanceMsg},
     people::{ForecastMsg, PeopleMsg, RequestForecastMsg, RequestPeopleMsg},
     messages::{
         ActionBuildBuildingMsg, ActionBuildRoadMsg, ActionCompletedMsg, ActionCraftResourceMsg,
@@ -40,6 +40,7 @@ impl Plugin for ProtocolPlugin {
         // PAS d'add_interpolation_with pour l'instant
 
         app.register_component::<OwnedByPlayer>().add_prediction();
+        app.register_component::<LordLook>();
 
         app.add_channel::<ReliableGameChannel>(ChannelSettings {
             mode: ChannelMode::OrderedReliable(ReliableSettings::default()),
@@ -122,6 +123,8 @@ impl Plugin for ProtocolPlugin {
         app.register_message::<FightMsg>()
             .add_direction(NetworkDirection::ServerToClient);
         app.register_message::<FightChoiceMsg>()
+            .add_direction(NetworkDirection::ClientToServer);
+        app.register_message::<ChallengeMsg>()
             .add_direction(NetworkDirection::ClientToServer);
         app.register_message::<SetStanceMsg>()
             .add_direction(NetworkDirection::ClientToServer);

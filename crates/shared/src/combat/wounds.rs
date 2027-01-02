@@ -28,6 +28,12 @@ pub fn after_duel(one: &Fighter, healer: bool) -> Aftermath {
     hurt(1.0 - one.health(), healer, Severity::Light)
 }
 
+/// The part of the life that a duel takes for days: no more than a light wound does.
+pub fn lost_to_duel(one: &Fighter) -> f64 {
+    let next = COMBAT.wounds.iter().find(|wound| wound.slug > Severity::Light).unwrap();
+    (1.0 - one.health()).min(next.lost_from)
+}
+
 fn hurt(lost: f64, healer: bool, worst: Severity) -> Aftermath {
     let fits = |wound: &&WoundRule| wound.lost_from <= lost && wound.slug <= worst;
     let wound = COMBAT.wounds.iter().rfind(fits).unwrap();

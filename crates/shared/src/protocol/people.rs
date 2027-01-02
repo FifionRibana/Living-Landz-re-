@@ -89,6 +89,8 @@ pub enum LifeEvent {
     Grief(String),
     /// Against wild animals: which, how many, and what it cost.
     Fight { foe: String, count: u16, won: bool, wound: Severity },
+    /// Of honour, against another lord.
+    Duel { rival: String, won: bool, wound: Severity },
 }
 
 /// Someone in a family: alive or dead, child or grown-up.
