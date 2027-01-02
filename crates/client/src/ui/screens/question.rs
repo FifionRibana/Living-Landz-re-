@@ -4,6 +4,7 @@ use bevy::prelude::*;
 
 use shared::Manner;
 use shared::protocol::messages::{OrderQuestionMsg, TendFieldsMsg};
+use shared::protocol::standing::GuardLandMsg;
 
 use super::frame::*;
 use super::orders::Order;
@@ -28,6 +29,7 @@ pub enum Work {
     Gather(SendActionHarvestResource),
     Train(SendActionTrainUnit),
     Tend(SendTendFields),
+    Guard(SendGuardLand),
 }
 
 impl Work {
@@ -35,7 +37,8 @@ impl Work {
         let (Self::Craft(SendActionCraftResource { manner, .. })
         | Self::Gather(SendActionHarvestResource { manner, .. })
         | Self::Train(SendActionTrainUnit { manner, .. })
-        | Self::Tend(SendTendFields(TendFieldsMsg { manner, .. }))) = &mut self;
+        | Self::Tend(SendTendFields(TendFieldsMsg { manner, .. }))
+        | Self::Guard(SendGuardLand(GuardLandMsg { manner, .. }))) = &mut self;
         *manner = how;
         self
     }

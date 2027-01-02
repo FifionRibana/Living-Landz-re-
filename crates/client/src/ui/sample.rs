@@ -598,6 +598,7 @@ pub fn plan(people: &[Person]) -> (Page, Offer, Plan) {
         time: None,
         costs: vec![cost("Fer", 4, 12), cost("Bois", 2, 24)],
         room: None,
+        locked: None,
     };
     let plan = Plan {
         name: "Haches × 6".into(),

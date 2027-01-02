@@ -170,6 +170,13 @@ pub struct SendChallenge(pub shared::protocol::combat::ChallengeMsg);
 pub struct SendTroop(pub shared::protocol::combat::SetTroopMsg);
 
 #[derive(Message, Clone)]
+pub struct SendGuardLand(pub shared::protocol::standing::GuardLandMsg);
+
+/// Tell us again what the domain is worth.
+#[derive(Message, Clone)]
+pub struct SendLookAtStanding;
+
+#[derive(Message, Clone)]
 pub struct SendSurvey(pub shared::protocol::survey::SurveyMsg);
 
 #[derive(Message, Clone)]
@@ -274,6 +281,8 @@ impl Plugin for GameClientPlugin {
             .add_message::<SendChallenge>()
             .add_message::<SendTroop>()
             .add_message::<SendSurvey>()
+            .add_message::<SendGuardLand>()
+            .add_message::<SendLookAtStanding>()
             .add_message::<SendPaintFields>()
             .add_message::<SendEraseStreet>()
             .add_message::<SendTendFields>()
@@ -309,7 +318,7 @@ impl Plugin for GameClientPlugin {
                     send_debug_delete_organization,
                     send_debug_spawn_unit,
                     send_destroy_building,
-                    (send_liquidate_organization, send_debug_time, send_stop_work, send_equip_item, send_set_upkeep, send_protect, send_fight, (send_paint_fields, send_erase_street), send_farm_orders),
+                    (send_liquidate_organization, send_debug_time, send_stop_work, send_equip_item, send_set_upkeep, send_protect, send_fight, (send_paint_fields, send_erase_street), (send_farm_orders, send_land_orders)),
                     receive_lord_created,
                     receive_lord_create_error,
                 ),
@@ -1938,6 +1947,20 @@ fn send_equip_item(
         if let Some(mut sender) = senders.iter_mut().next() {
             sender.send::<ReliableGameChannel>(event.0);
         }
+    }
+}
+
+fn send_land_orders(
+    mut guards: MessageReader<SendGuardLand>,
+    mut looks: MessageReader<SendLookAtStanding>,
+    mut guard: Query<&mut MessageSender<shared::protocol::standing::GuardLandMsg>>,
+    mut look: Query<&mut MessageSender<shared::protocol::standing::LookAtStandingMsg>>,
+) {
+    if let Some(mut sender) = guard.iter_mut().next() {
+        guards.read().for_each(|event| sender.send::<ReliableGameChannel>(event.0.clone()));
+    }
+    if let Some(mut sender) = look.iter_mut().next() {
+        looks.read().for_each(|_| sender.send::<ReliableGameChannel>(shared::protocol::standing::LookAtStandingMsg));
     }
 }
 

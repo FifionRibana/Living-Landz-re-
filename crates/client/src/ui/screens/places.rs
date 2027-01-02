@@ -24,8 +24,6 @@ use crate::states::{AppState, GameView, Overlay};
 use crate::ui::text::Key;
 use crate::ui::theme;
 
-/// No rank is asked for until domains can rise, as on the server.
-const ANY_RANK: Rank = Rank::City;
 /// Under the cells being painted, over what stands on the ground.
 const Z: f32 = 0.14;
 const CAN: Color = Color::srgb(0.45, 0.85, 0.5);
@@ -34,7 +32,7 @@ const WIDTH: f32 = 260.0;
 
 #[derive(Resource, Default, PartialEq)]
 pub struct Places {
-    wanted: Option<Wanted>,
+    wanted: Option<(Wanted, Rank)>,
     pub can: Vec<GridCell>,
     /// The cell under the cursor that is refused, and why.
     pub under: Option<(GridCell, String)>,
@@ -42,7 +40,7 @@ pub struct Places {
 
 /// Whether the land and the room between the streets let something stand on a cell, or why not.
 pub fn verdict(facts: &Facts, ground: &Ground, grid: &GridConfig, cell: &GridCell, wanted: Wanted) -> Result<(), String> {
-    let answer = place(cell, wanted, ANY_RANK, &|cell| ground.at(cell));
+    let answer = place(cell, wanted, facts.rank(), &|cell| ground.at(cell));
     answer.map_err(|why| why.phrase(facts.domain.other(cell)))?;
     let Wanted::Building(kind) = wanted else { return Ok(()) };
     match room(facts, grid, cell, kind) {
@@ -111,7 +109,8 @@ pub(super) fn follow(
         return;
     };
     let ground = facts.ground();
-    if places.wanted != Some(wanted) || facts.changed() {
+    let rank = facts.rank();
+    if places.wanted != Some((wanted, rank)) || facts.changed() {
         let all: HashSet<GridCell> = match wanted {
             Wanted::Street => ground.beside_streets(),
             _ => facts.domain.ours.clone(),
@@ -138,11 +137,11 @@ pub(super) fn follow(
         let grows_there = |cell: &GridCell| {
             wanted != Wanted::Field || ground.at(cell).is_some_and(|land| starting_fertility(land.biome).is_some())
         };
-        let may = |cell: &GridCell| place(cell, wanted, ANY_RANK, &|cell| ground.at(cell)).is_ok() && grows_there(cell);
+        let may = |cell: &GridCell| place(cell, wanted, rank, &|cell| ground.at(cell)).is_ok() && grows_there(cell);
         let mut can: Vec<_> = all.into_iter().filter(|cell| may(cell) && fits(cell)).collect();
         can.sort_by_key(|cell| (cell.q, cell.r));
-        if (places.wanted, &places.can) != (Some(wanted), &can) {
-            (places.wanted, places.can) = (Some(wanted), can);
+        if (places.wanted, &places.can) != (Some((wanted, rank)), &can) {
+            (places.wanted, places.can) = (Some((wanted, rank)), can);
         }
     }
     let pointed = window.cursor_position().filter(|_| !over_ui.get());

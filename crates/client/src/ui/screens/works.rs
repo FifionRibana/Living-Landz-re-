@@ -2,7 +2,7 @@
 
 use bevy::prelude::*;
 use shared::grid::{GridCell, GridConfig};
-use shared::territory::{Wanted, along, cut_off, lay};
+use shared::territory::{Wanted, along, cut_off, lay, Refusal};
 
 use super::alerts::alone_percent;
 use super::extend::{self, Extend};
@@ -210,8 +210,7 @@ impl Works {
             line(p, i == self.home, 52.0)
                 .insert(Go::Tab(Group::Home, i))
                 .with_children(|p| {
-                    picture(p, theme, &home.image, "maison");
-                    p.spawn(theme.bold(home.name.clone(), 15.0, theme::TEXT));
+                    home.title(p, theme, "maison");
                 });
         }
         let Some(home) = self.homes.get(self.home) else {
@@ -221,7 +220,9 @@ impl Works {
             time_left(p, theme, time);
         }
         costs(p, theme, &home.costs);
-        if let Some(Err(why)) = &self.free {
+        if let Some(rank) = home.locked {
+            p.spawn(theme.bold(Refusal::Rank(rank).phrase(""), 15.0, theme::BAD));
+        } else if let Some(Err(why)) = &self.free {
             p.spawn(theme.bold(why.clone(), 15.0, theme::BAD));
         }
         if self.free == Some(Ok(())) {

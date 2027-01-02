@@ -504,10 +504,6 @@ texts! {
     Offices => "Charges",
     Emblem => "Emblème",
     Power => "Pouvoir",
-    Hamlet => "Hameau",
-    Village => "Village",
-    Town => "Bourg",
-    City => "Ville",
     HowToFound => "Choisissez votre seigneur, menez-le où vous voulez vivre, puis touchez « Fonder un hameau ici ».",
     Building => "Bâtiment",
     Lines => "Lignes",
@@ -528,8 +524,30 @@ texts! {
     RoomLeft => "{} places libres",
     ToBecome => "Vers le rang de {}",
     Inhabitants => "Habitants",
-    NamedUnits => "Unités nommées",
-    ConditionsLater => "Ici viendront les conditions pour grandir.",
+    DifferentWorkshops => "Ateliers différents",
+    OfPeople => "{} sur {}",
+    NothingMissing => "Rien ne manque : votre domaine y monte {}, s'il garde tout cela.",
+    FallsSoon => "Trop peu d'habitants pour votre rang : il se perd {}. Rien ne sera détruit.",
+    AnyMoment => "d'un moment à l'autre",
+    InTime => "dans {}",
+    Lands => "Terres",
+    OneLand => "Parcelle",
+    FirstLand => "La première",
+    LandNumber => "La {}e",
+    GuardAWeek => "Garde par semaine",
+    GuardedFor => "Garde à refaire",
+    HoursShort => "{} h",
+    AsksNothing => "Rien à faire",
+    NobodyGuards => "maintenant",
+    MayBeTaken => "Un voisin peut la borner",
+    LandRule => "Chaque parcelle demande des heures de garde, plus nombreuses loin de la première. Sans garde, son état baisse de {} points par semaine. À zéro, un voisin peut la borner, mais elle ne se perd jamais seule.",
+    WhoGuards => "Qui monte la garde ?",
+    GuardsAlone => "Les soldats et les éclaireurs sans travail y vont d'eux-mêmes. Vous pouvez y envoyer n'importe qui.",
+    StandGuard => "Garder",
+    LandAlone => "Une parcelle n'est pas gardée",
+    LandsAlone => "{} parcelles ne sont pas gardées",
+    LandState => "État {} sur 100. Envoyez-y quelqu'un depuis Domaine, Terres.",
+    WeakSide => "Cette terre est à un voisin qui ne la garde plus : votre équipe peut la borner.",
     Dissolve => "Dissoudre le domaine",
     // A fight
     AnEncounter => "Une rencontre",
@@ -1230,6 +1248,17 @@ pub fn moon(phase: u32) -> &'static str {
     ][phase as usize % 8]
 }
 
+/// « 5 jours », « 1 heure »: rounded up.
+pub fn lasting(seconds: f64) -> String {
+    let (time, word) = match seconds {
+        s if s > 86400.0 => (s / 86400.0, "jour"),
+        s if s > 1800.0 => (s / 3600.0, "heure"),
+        s => (s / 60.0, "minute"),
+    };
+    let time = time.ceil() as u32;
+    format!("{time} {word}{}", if time > 1 { "s" } else { "" })
+}
+
 pub fn organization(kind: OrganizationType) -> &'static str {
     use OrganizationType::*;
     match kind {
@@ -1242,6 +1271,7 @@ pub fn organization(kind: OrganizationType) -> &'static str {
         Duchy => "Duché",
         Kingdom => "Royaume",
         Empire => "Empire",
+        Metropolis => "Cité",
         Chapel => "Chapelle",
         Church => "Église",
         Abbey => "Abbaye",

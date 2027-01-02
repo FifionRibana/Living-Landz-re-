@@ -43,7 +43,7 @@ use crate::states::{GameView, Overlay};
 type Draw = fn(&mut ChildSpawnerCommands, &mut Kit);
 
 /// File name, close to the capture's, fabric tint, content.
-const SCREENS: [(&str, f32, Draw); 72] = [
+const SCREENS: [(&str, f32, Draw); 73] = [
     ("00_connexion", 0.0, login),
     ("00_compte", 0.0, register),
     ("00_personnage", 0.0, |p, kit| {
@@ -103,10 +103,11 @@ const SCREENS: [(&str, f32, Draw); 72] = [
     ("26_gens_former", 0.3, |p, kit| people(p, kit, 4, 0)),
     ("30_domaine_resume", 0.3, |p, kit| domain(p, kit, 0)),
     ("31_domaine_batiments", 0.3, |p, kit| domain(p, kit, 1)),
-    ("32_domaine_finances", 0.3, |p, kit| domain(p, kit, 2)),
-    ("33_domaine_charges", 0.3, |p, kit| domain(p, kit, 3)),
-    ("34_domaine_embleme", 0.3, |p, kit| domain(p, kit, 4)),
-    ("35_domaine_pouvoir", 0.3, |p, kit| domain(p, kit, 5)),
+    ("31_domaine_terres", 0.3, |p, kit| domain(p, kit, domain::LANDS)),
+    ("32_domaine_finances", 0.3, |p, kit| domain(p, kit, 3)),
+    ("33_domaine_charges", 0.3, |p, kit| domain(p, kit, 4)),
+    ("34_domaine_embleme", 0.3, |p, kit| domain(p, kit, 5)),
+    ("35_domaine_pouvoir", 0.3, |p, kit| domain(p, kit, 6)),
     ("40_production_ordres", 0.3, |p, kit| {
         production(p, kit, 0, false)
     }),
@@ -657,7 +658,9 @@ fn offers(theme: &Theme, categories: &[BuildingCategoryEnum]) -> Vec<Offer> {
                 2..4 => Room::Size(2),
                 _ => Room::Size(3),
             }),
-            refused: (kind == BuildingTypeEnum::Briqueterie).then(|| shared::territory::Refusal::NoStreet.phrase("")),
+            refused: (kind == BuildingTypeEnum::Charbonniere).then(|| shared::territory::Refusal::NoStreet.phrase("")),
+            // As in a hamlet.
+            locked: Some(shared::territory::rank_for(kind)).filter(|rank| *rank > shared::territory::Rank::Hamlet),
         })
         .collect()
 }
@@ -1058,6 +1061,7 @@ fn extend_screen(p: &mut ChildSpawnerCommands, kit: &mut Kit, away: bool) {
             stage: Some((Stage { people: 74.0, dwellings: 9.0, days: 12.0 }, needs(1))),
             sides: 6,
             side: true,
+            weak: false,
             team: away.then(|| extend::Team {
                 who: "Ysolde et trois aides".into(),
                 left: "Encore 2 jours, peut-être moins".into(),
@@ -1183,7 +1187,6 @@ fn domain(p: &mut ChildSpawnerCommands, kit: &mut Kit, tab: usize) {
             emblem: None,
             people: 2340,
             room: 2520,
-            named: 24,
             upkeep: Default::default(),
             to_repair: Some(4),
         }),
@@ -1201,8 +1204,36 @@ fn domain(p: &mut ChildSpawnerCommands, kit: &mut Kit, tab: usize) {
                 people: 1,
             })
             .collect(),
+        lands: lands_screen(&theme, &game),
     }
     .draw(p, kit);
+}
+
+fn lands_screen(theme: &Theme, game: &crate::state::resources::GameDataCache) -> lands::Lands {
+    use shared::territory::{Rank, conditions, hours_a_week};
+    let built = [BuildingTypeEnum::Forge, BuildingTypeEnum::Moulin, BuildingTypeEnum::Cuisine, BuildingTypeEnum::Hospice];
+    let parcel = |steps: i32, condition, kept: Option<&str>| lands::Parcel {
+        cell: cell_at(0),
+        home: steps == 0,
+        condition,
+        hours: hours_a_week(steps),
+        kept: kept.map(Into::into),
+        contestable: condition == 0,
+    };
+    let wishes = conditions(Rank::Town, 2340, &built.into());
+    lands::Lands {
+        conditions: wishes.iter().map(|one| lands::wish(one, |kind| Subject::Building(kind).name(game))).collect(),
+        rises: None,
+        falls: None,
+        parcels: vec![
+            parcel(0, 100, None),
+            parcel(1, 100, Some("dans 5 j")),
+            parcel(1, 60, Some("dans 2 j")),
+            parcel(2, 35, None),
+            parcel(3, 0, None),
+        ],
+        people: everyone(theme).into_iter().skip(1).collect(),
+    }
 }
 
 fn production(p: &mut ChildSpawnerCommands, kit: &mut Kit, tab: usize, listed: bool) {

@@ -12,7 +12,7 @@ use shared::atlas::BuildingAtlas;
 use shared::farming::Plant;
 use shared::grid::GridCell;
 use shared::protocol::combat::Face;
-use shared::territory::{Land, is_water};
+use shared::territory::{Land, is_water, Rank};
 use shared::{
     ActionStatusEnum, BiomeTypeEnum, BuildingTypeEnum, ProfessionEnum, UnitData,
 };
@@ -42,6 +42,7 @@ pub struct Facts<'w> {
     pub lords: Res<'w, Lords>,
     pub domain: Res<'w, Domain>,
     pub expansion: Res<'w, super::extend::Expansion>,
+    pub standing: Res<'w, super::lands::Known>,
     atlas: Res<'w, BuildingAtlas>,
     portraits: Res<'w, Portraits>,
     assets: Res<'w, AssetServer>,
@@ -237,6 +238,7 @@ impl Facts<'_> {
                     shared::ActionTypeEnum::HarvestResource => "pousse",
                     shared::ActionTypeEnum::Repair => "usure",
                     shared::ActionTypeEnum::Farm => "epi",
+                    shared::ActionTypeEnum::Guard => "bouclier",
                     shared::ActionTypeEnum::TrainUnit => "ecole",
                     shared::ActionTypeEnum::CraftResource => "production",
                     _ => "marteau",
@@ -279,6 +281,11 @@ impl Facts<'_> {
     /// Whether what the server says of the land or of the people has just changed.
     pub fn changed(&self) -> bool {
         self.world.is_changed() || self.domain.is_changed() || self.game.is_changed() || self.outlook.is_changed()
+    }
+
+    /// The one that the player builds with: what the server checks.
+    pub fn rank(&self) -> Rank {
+        self.player.organization.as_ref().map_or(Rank::Hamlet, |domain| Rank::of(domain.organization_type))
     }
 
     /// The building of a cell, a site included, its field, or its land.

@@ -133,6 +133,8 @@ pub struct Extend {
     pub stage: Option<(Stage, Stage)>,
     pub sides: usize,
     pub side: bool,
+    /// It leads to a parcel that a neighbour leaves alone.
+    pub weak: bool,
     pub team: Option<Team>,
     pub people: Vec<Candidate>,
     /// Days at least and at most, and rations, for the people chosen.
@@ -181,6 +183,7 @@ pub fn read(facts: &Facts) -> Extend {
         stage: told.stage,
         sides: told.sides.len(),
         side: side.is_some(),
+        weak: side.is_some_and(|side| told.weak.contains(&side)),
         team: told.team.as_ref().map(|team| Team {
             who: who(facts, team),
             left: left(team.back[1] - now() as f64),
@@ -248,7 +251,12 @@ impl Extend {
             return;
         }
         note(p, &theme, if self.side { Key::SideChosen } else { Key::ChooseSide });
-        note(p, &theme, Key::ChooseTeam);
+        if self.weak {
+            p.spawn(theme.bold(Key::WeakSide, 15.0, theme::TEXT));
+        }
+        if self.told.is_none() {
+            note(p, &theme, Key::ChooseTeam);
+        }
         p.spawn(Node { height: px(250), ..column(0.0) }).with_children(|p| {
             scroll_list(p, "surveyors").with_children(|p| {
                 for one in &self.people {
@@ -310,7 +318,8 @@ impl Team {
 /// The sides to choose from, or what goes with the team.
 #[derive(PartialEq)]
 pub struct Marks {
-    pub sides: Vec<(GridCell, bool)>,
+    /// Whether it is chosen, and whether a neighbour leaves this land alone.
+    pub sides: Vec<(GridCell, bool, bool)>,
     pub label: Option<(GridCell, String)>,
 }
 
@@ -331,7 +340,7 @@ pub(super) fn update(
             Some(Marks { sides: vec![], label: Some((team.cell, words)) })
         }
         None if map && open(&nav, overlay.get()) && told.stage.is_some_and(|(has, needed)| has.covers(&needed)) => {
-            Some(Marks { sides: told.sides.iter().map(|cell| (*cell, Some(*cell) == *side)).collect(), label: None })
+            Some(Marks { sides: told.sides.iter().map(|cell| (*cell, Some(*cell) == *side, told.weak.contains(cell))).collect(), label: None })
         }
         _ => None,
     };
@@ -341,8 +350,9 @@ pub(super) fn update(
 impl Region for Marks {
     fn draw(&self, p: &mut ChildSpawnerCommands, kit: &mut Kit) {
         let theme = kit.theme.clone();
-        for (cell, chosen) in &self.sides {
-            let (fill, ink) = if *chosen { (theme::ACCENT, theme::ON_ACCENT) } else { (theme::SOLID, theme::ACCENT) };
+        for (cell, chosen, weak) in &self.sides {
+            let color = if *weak { theme::GOOD } else { theme::ACCENT };
+            let (fill, ink) = if *chosen { (color, theme::ON_ACCENT) } else { (theme::SOLID, color) };
             p.spawn((
                 Node {
                     position_type: PositionType::Absolute,
@@ -356,12 +366,12 @@ impl Region for Marks {
                     ..default()
                 },
                 BackgroundColor(fill),
-                BorderColor::all(theme::ACCENT),
+                BorderColor::all(color),
                 Over(*cell, Vec2::splat(-MARK / 2.0)),
                 GlobalZIndex(-1),
                 Button,
                 Act::Side(*cell),
-                children![theme.bold("?", 17.0, ink)],
+                children![theme.bold(if *weak { "!" } else { "?" }, 17.0, ink)],
             ));
         }
         if let Some((cell, words)) = &self.label {

@@ -11,7 +11,7 @@ use shared::grid::{GridCell, GridConfig};
 use shared::kit::{BUILDINGS, Manner};
 use shared::land::{NoRoom, choose};
 use shared::protocol::people::Outcome;
-use shared::territory::{Rank, Refusal, Wanted, Way, lost_on_the_way, place, way};
+use shared::territory::{Rank, Refusal, Wanted, Way, lost_on_the_way, place, rank_for, way};
 use shared::wildlife::HUNT_LUCK;
 use shared::{
     BiomeTypeEnum, BuildingCategoryEnum, BuildingTypeEnum, ResourceSpecificTypeEnum, ShoreType, StreetData,
@@ -146,6 +146,8 @@ pub struct Offer {
     pub room: Option<Room>,
     /// Why it can't stand there.
     pub refused: Option<String>,
+    /// The rank that it asks for, when the domain has not got there yet.
+    pub locked: Option<Rank>,
 }
 
 /// What a cell leaves to a building.
@@ -540,6 +542,22 @@ fn gathers(
         .collect()
 }
 
+impl Offer {
+    /// Its picture and its name. In grey with its rank, as long as the domain is too small for it.
+    pub fn title(&self, p: &mut ChildSpawnerCommands, theme: &Theme, icon: &str) {
+        let (tint, ink) = match self.locked {
+            Some(_) => (Color::srgba(0.8, 0.8, 0.8, 0.55), theme::MUTED),
+            None => (Color::WHITE, theme::TEXT),
+        };
+        tinted(p, theme, &self.image, icon, tint);
+        p.spawn((Node { flex_grow: 1.0, ..default() }, children![theme.bold(self.name.clone(), 15.0, ink)]));
+        if let Some(rank) = self.locked {
+            p.spawn(theme.text(rank.name(), theme::MUTED));
+            p.spawn(theme.icon("verrou", 16.0, theme::MUTED));
+        }
+    }
+}
+
 pub fn build_offer(facts: &Facts, kind: BuildingTypeEnum) -> Offer {
     Offer {
         order: Order::Build(kind),
@@ -556,6 +574,7 @@ pub fn build_offer(facts: &Facts, kind: BuildingTypeEnum) -> Offer {
             .collect(),
         room: None,
         refused: None,
+        locked: Some(rank_for(kind)).filter(|rank| *rank > facts.rank()),
     }
 }
 
@@ -577,7 +596,7 @@ fn offers(
 ) -> Vec<Offer> {
     let ground = facts.ground();
     let mut offer = |kind| {
-        let refused = place(&cell, Wanted::Building(kind), Rank::City, &|cell| ground.at(cell)).err();
+        let refused = place(&cell, Wanted::Building(kind), facts.rank(), &|cell| ground.at(cell)).err();
         // What is not known yet, the server will say.
         let refused = refused.filter(|why| *why != Refusal::Unknown);
         let refused = refused.map(|why| why.phrase(facts.domain.other(&cell)));
@@ -615,6 +634,7 @@ fn offers(
                     .collect(),
                 room: None,
                 refused: None,
+                locked: None,
             })
             .collect(),
         _ => vec![],
@@ -1110,14 +1130,10 @@ impl CellSheet {
                         Go::Page(Page::Building(kind)),
                     ))
                     .with_children(|p| {
-                        picture(p, theme, &offer.image, "marteau");
-                        p.spawn((
-                            Node {
-                                flex_grow: 1.0,
-                                ..default()
-                            },
-                            children![theme.bold(offer.name.clone(), 15.0, theme::TEXT)],
-                        ));
+                        offer.title(p, theme, "marteau");
+                        if offer.locked.is_some() {
+                            return;
+                        }
                         if let Some(why) = &offer.refused {
                             p.spawn(theme.text(why.clone(), theme::BAD));
                         } else if let Some(room) = offer.room {
@@ -1403,6 +1419,10 @@ pub fn picture(
     image: &Option<Handle<Image>>,
     icon: &str,
 ) {
+    tinted(p, theme, image, icon, Color::WHITE);
+}
+
+fn tinted(p: &mut ChildSpawnerCommands, theme: &Theme, image: &Option<Handle<Image>>, icon: &str, tint: Color) {
     p.spawn(Node {
         width: px(44),
         justify_content: JustifyContent::Center,
@@ -1413,7 +1433,7 @@ pub fn picture(
     .with_children(|p| match image {
         Some(image) => {
             p.spawn((
-                ImageNode::new(image.clone()),
+                ImageNode::new(image.clone()).with_color(tint),
                 Node {
                     max_width: px(42),
                     max_height: px(38),

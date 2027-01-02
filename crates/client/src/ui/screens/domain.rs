@@ -4,9 +4,11 @@ use bevy::prelude::*;
 use shared::{OrganizationType, UpkeepRule};
 use shared::goods::stars;
 use shared::grid::GridCell;
+use shared::territory::Rank;
 
 use super::facts::Facts;
 use super::frame::*;
+use super::lands::{self, Lands};
 use super::orders::Order;
 use super::person::link;
 use super::sheet::picture;
@@ -16,22 +18,18 @@ use crate::ui::text::{self, Key};
 use crate::ui::theme::{self, Theme};
 use crate::ui::widgets::*;
 
-const TABS: [(&str, Key); 6] = [
+const TABS: [(&str, Key); 7] = [
     ("maison", Key::Summary),
     ("liste", Key::Buildings),
+    ("drapeau", Key::Lands),
     ("pieces", Key::Money),
     ("sceau", Key::Offices),
     ("blason", Key::Emblem),
     ("couronne", Key::Power),
 ];
 
-/// From the smallest place to the largest.
-const RANKS: [(OrganizationType, Key); 4] = [
-    (OrganizationType::Hamlet, Key::Hamlet),
-    (OrganizationType::Village, Key::Village),
-    (OrganizationType::Town, Key::Town),
-    (OrganizationType::City, Key::City),
-];
+/// The tab of the parcels.
+pub const LANDS: usize = 2;
 
 const COLUMNS: [(Key, f32); 8] = [
     (Key::Building, 290.0),
@@ -57,6 +55,7 @@ pub struct DomainScreen {
     pub busy: usize,
     pub free: usize,
     pub buildings: Vec<Building>,
+    pub lands: Lands,
 }
 
 #[derive(PartialEq)]
@@ -66,7 +65,6 @@ pub struct Domain {
     pub emblem: Option<Handle<Image>>,
     pub people: i32,
     pub room: i32,
-    pub named: i32,
     pub upkeep: UpkeepRule,
     pub to_repair: Option<usize>,
 }
@@ -109,13 +107,13 @@ pub(super) fn update(
                     .map(|path| kit.theme.image(path)),
                 people: domain.population,
                 room: domain.population_capacity,
-                named: domain.named_unit_count,
                 upkeep: domain.upkeep,
                 to_repair: facts.stock.worn_buildings.as_ref().map(Vec::len),
             }),
             busy: people.len() - free,
             free,
             buildings: buildings(&facts, nav.at(Group::Sort)),
+            lands: lands::read(&facts),
         }
     });
     show(&mut commands, &mut kit, &drawn, screen);
@@ -169,9 +167,10 @@ impl Region for DomainScreen {
             match self.tab {
                 0 => self.summary(p, &theme),
                 1 => self.buildings(p, &theme),
-                2 => money(p, &theme),
-                3 => offices(p, &theme),
-                4 => self.emblem(p, &theme),
+                LANDS => self.lands.draw(p, kit),
+                3 => money(p, &theme),
+                4 => offices(p, &theme),
+                5 => self.emblem(p, &theme),
                 _ => power(p, &theme),
             }
         });
@@ -229,11 +228,16 @@ impl DomainScreen {
                 });
             });
             main(p).with_children(|p| {
+                if let Some(domain) = &self.domain {
+                    // As tall as it has to be; the others share what is left.
+                    let mut block = block(p, 0.0);
+                    block.entry::<Node>().and_modify(|mut node| node.flex_basis = auto());
+                    block.with_children(|p| upkeep(p, theme, domain.upkeep));
+                }
                 for (icon, title, later) in [
                     ("pieces", Key::Money, Key::MoneyLater),
                     ("stock", Key::Shrinking, Key::ShrinkingLater),
                     ("cloche", Key::ToDecide, Key::ToDecideLater),
-                    ("sceau", Key::Offices, Key::OfficesLater),
                 ] {
                     block(p, 0.0).with_children(|p| {
                         heading(p, theme, icon, title);
@@ -283,9 +287,9 @@ impl DomainScreen {
                 ],
             ));
         });
-        let rank = RANKS.iter().position(|(kind, _)| *kind == domain.kind);
+        let rank = Rank::ALL.iter().position(|rank| rank.organization() == domain.kind);
         p.spawn(row(4.0)).with_children(|p| {
-            for (i, (_, name)) in RANKS.iter().enumerate() {
+            for (i, name) in Rank::ALL.map(Rank::name).into_iter().enumerate() {
                 let color = match rank {
                     Some(rank) if i < rank => theme::GOOD,
                     Some(rank) if i == rank => theme::ACCENT,
@@ -299,25 +303,15 @@ impl DomainScreen {
                 })
                 .with_children(|p| {
                     gauge(p, 1.0, color);
-                    p.spawn(theme.text(*name, theme::MUTED));
+                    p.spawn(theme.text(name, theme::MUTED));
                 });
             }
         });
-        if let Some((_, next)) = rank.and_then(|rank| RANKS.get(rank + 1)) {
-            let title = Key::ToBecome.with(next.fr().to_lowercase());
+        if let Some(next) = rank.and_then(|rank| Rank::ALL.get(rank + 1)) {
+            let title = Key::ToBecome.with(next.name().to_lowercase());
             p.spawn(theme.title(title, 21.0));
-            let people = text::number(domain.people);
-            fact(p, theme, Some("gens"), Key::Inhabitants, people);
-            fact(
-                p,
-                theme,
-                Some("pers"),
-                Key::NamedUnits,
-                domain.named.to_string(),
-            );
-            note(p, theme, Key::ConditionsLater);
         }
-        upkeep(p, theme, domain.upkeep);
+        self.lands.conditions(p, theme);
         spacer(p);
         if self.dissolving {
             p.spawn(theme.bold(Key::ReallyDissolve, 15.0, theme::TEXT));

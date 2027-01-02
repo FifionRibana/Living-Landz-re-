@@ -40,6 +40,7 @@ pub mod header;
 pub mod map;
 pub mod object;
 pub mod market;
+pub mod lands;
 pub mod lords;
 pub mod messages;
 pub mod orders;
@@ -80,6 +81,7 @@ impl Plugin for ScreensPlugin {
             .init_resource::<battle::Battles>()
             .init_resource::<battle::Troops>()
             .init_resource::<extend::Expansion>()
+            .init_resource::<lands::Known>()
             .configure_sets(
                 Update,
                 ScreenSet
@@ -87,7 +89,7 @@ impl Plugin for ScreensPlugin {
                     .after(crate::grid::input::handlers::handle_map_right_click),
             )
             // It comes with the login, before the first image of the game: unread, it would be lost.
-            .add_systems(Update, extend::receive.before(ScreenSet))
+            .add_systems(Update, (extend::receive, lands::receive).before(ScreenSet))
             .add_systems(
                 Update,
                 (
@@ -113,7 +115,7 @@ impl Plugin for ScreensPlugin {
                     ),
                     (
                         people::update,
-                        domain::update,
+                        (lands::ask, domain::update).chain(),
                         production::update,
                         market::update,
                         book::update,

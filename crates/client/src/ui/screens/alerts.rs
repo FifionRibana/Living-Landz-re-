@@ -25,6 +25,8 @@ pub enum Worry {
     NoStreet,
     Objects,
     Food,
+    /// Parcels that nobody guards.
+    Unguarded,
     /// Wild animals came to the flock of this cell. What is counted is the night: a visit heard
     /// comes back only for another one.
     Raid(GridCell),
@@ -46,6 +48,7 @@ impl Alert {
             Worry::Closed => (Key::BuildingClosed, Key::BuildingsClosed),
             Worry::Leaking => (Key::RoofLeaks, Key::RoofsLeak),
             Worry::NoStreet => (Key::BuildingAlone, Key::BuildingsAlone),
+            Worry::Unguarded => (Key::LandAlone, Key::LandsAlone),
             Worry::Objects => (Key::ObjectWornOut, Key::ObjectsWornOut),
             Worry::Food => (Key::FoodLost, Key::FoodLost),
             Worry::Raid(_) => unreachable!("see `Alert::raid`"),
@@ -88,6 +91,7 @@ impl Alert {
         match self.worry {
             Worry::Closed | Worry::Leaking => "maison",
             Worry::NoStreet => "route",
+            Worry::Unguarded => "bouclier",
             Worry::Objects => "usure",
             Worry::Food => "stock",
             Worry::Raid(_) => "patte",
@@ -131,6 +135,7 @@ pub fn alerts(facts: &Facts) -> Vec<Alert> {
         let text = format!("{first} {}", Key::WorksAlone.with(alone_percent()));
         all.push(Alert::new(Worry::NoStreet, count, text, Go::Cell(*cell)));
     }
+    all.extend(super::lands::alert(facts));
     let lord = facts.player.lord.as_ref();
     let stock = lord.and_then(|lord| facts.stock.get_inventory(lord.id)).into_iter().flatten();
     let stock: Vec<Object> = stock.map(|pile| object(facts, &[], None, pile)).collect();
@@ -176,7 +181,7 @@ pub(super) fn hear(
             nav.heard.insert(*worry, *count);
         }
     }
-    if nav.heard.is_empty() || !(facts.stock.is_changed() || facts.flocks.is_changed()) {
+    if nav.heard.is_empty() || !(facts.stock.is_changed() || facts.flocks.is_changed() || facts.standing.is_changed()) {
         return;
     }
     let now = alerts(&facts);

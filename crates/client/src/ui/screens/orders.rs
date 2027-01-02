@@ -5,6 +5,7 @@ use bevy::prelude::*;
 use shared::constants::CHUNK_SIZE;
 use shared::grid::{GridCell, GridConfig};
 use shared::protocol::combat::{ChallengeMsg, FightChoiceMsg, SetStanceMsg};
+use shared::protocol::standing::GuardLandMsg;
 use shared::protocol::messages::{DebugTimeMsg, EquipItemMsg, EraseStreetMsg, PaintFieldsMsg, ProtectMsg, Protection, SetRotationMsg, TendFieldsMsg};
 use shared::{BuildingTypeEnum, Manner, ProfessionEnum, ResourceSpecificTypeEnum, TerrainChunkId, UpkeepRule};
 
@@ -50,6 +51,8 @@ pub enum Order {
     GiveUp,
     /// The fields of the farm.
     Tend,
+    /// Someone goes round the parcels of the domain.
+    Guard(u64),
     /// Add a crop to the rotation of the field, 0 for a rest, or take one away.
     Rotate(i16),
     Unrotate(usize),
@@ -83,6 +86,7 @@ pub(super) struct Orders<'w> {
     erasures: MessageWriter<'w, SendEraseStreet>,
     fields: MessageWriter<'w, SendPaintFields>,
     farms: MessageWriter<'w, SendTendFields>,
+    rounds: MessageWriter<'w, SendGuardLand>,
     rotations: MessageWriter<'w, SendSetRotation>,
     trainings: MessageWriter<'w, SendActionTrainUnit>,
     ends: MessageWriter<'w, SendLiquidateOrganization>,
@@ -144,6 +148,17 @@ pub(super) fn send(
                 };
                 orders.fields.write(SendPaintFields(PaintFieldsMsg { plant, cells: verdicts.accepted() }));
                 brush.cells.clear();
+                continue;
+            }
+            Order::Guard(id) => {
+                if let Some(person) = facts.person(id) {
+                    orders.work(Work::Guard(SendGuardLand(GuardLandMsg {
+                        chunk_id: chunk_of(&grid, &person.cell),
+                        cell: person.cell,
+                        unit_ids: vec![id],
+                        manner: Manner::Ask,
+                    })));
+                }
                 continue;
             }
             Order::Train(target_profession) => {
@@ -304,6 +319,7 @@ pub(super) fn send(
             | Order::EraseStreet
             | Order::Fields
             | Order::Train(_)
+            | Order::Guard(_)
             | Order::Dissolve
             | Order::Speed(_)
             | Order::Stop(_)
@@ -364,6 +380,9 @@ impl Orders<'_> {
             }
             Work::Tend(order) => {
                 self.farms.write(order);
+            }
+            Work::Guard(order) => {
+                self.rounds.write(order);
             }
         }
         *self.question = Question { work: Some(work), asked: None };
