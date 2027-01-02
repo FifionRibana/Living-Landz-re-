@@ -249,12 +249,18 @@ fn happened(memory: &Memory, game: &GameDataCache) -> String {
         LifeEvent::Fight { foe, count, won, wound } => {
             let foe = COMBAT.foe(foe).map_or_else(|| Key::Unknown.into(), |foe| foe.name_fr.to_lowercase());
             let foes = if *count > 1 { format!("{count} {foe}{}", if foe.ends_with('s') { "" } else { "s" }) } else { foe };
-            let end = if *won { Key::BeatBeasts } else { Key::LostToBeasts };
-            match wound {
-                Severity::None => end.with(foes),
-                _ => format!("{}, {} {}", end.with(foes), Key::WoundWeighs.fr().to_lowercase(), wound.rule().name_fr.to_lowercase()),
-            }
+            with_wound(if *won { Key::BeatBeasts } else { Key::LostToBeasts }.with(foes), *wound)
         }
+        LifeEvent::Duel { rival, won, wound } => {
+            with_wound(if *won { Key::WonADuel } else { Key::LostADuel }.with(rival), *wound)
+        }
+    }
+}
+
+fn with_wound(end: String, wound: Severity) -> String {
+    match wound {
+        Severity::None => end,
+        _ => format!("{end}, {} {}", Key::WoundWeighs.fr().to_lowercase(), wound.rule().name_fr.to_lowercase()),
     }
 }
 

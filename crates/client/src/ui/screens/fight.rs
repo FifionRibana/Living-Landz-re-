@@ -6,12 +6,14 @@ use std::collections::BTreeMap;
 use bevy::prelude::*;
 use lightyear::prelude::MessageReceiver;
 use shared::combat::{Action, COMBAT, Event, Posture, Reaction, What};
+use shared::BiomeTypeEnum;
 use shared::protocol::combat::{Choice, FightChoiceMsg, FightMsg, SetStanceMsg, Stage, Stance};
 
 use super::facts::Facts;
 use super::frame::*;
 use super::orders::Order;
 use super::{Drawn, Go, Kit, Region, show};
+use crate::ui::systems::get_terrain_background_path;
 use crate::ui::text::Key;
 use crate::ui::theme::{self, Theme};
 use crate::ui::widgets::*;
@@ -36,7 +38,7 @@ pub struct Target(pub usize);
 
 /// The seconds left, until this time.
 #[derive(Component)]
-pub(super) struct Countdown(f32);
+pub(super) struct Countdown(pub(super) f32);
 
 #[derive(PartialEq)]
 pub struct FightPanel {
@@ -46,6 +48,8 @@ pub struct FightPanel {
     pub target: Option<usize>,
     /// When the time to choose runs out.
     pub until: f32,
+    /// The land behind a duel, once it has begun.
+    pub picture: Option<Handle<Image>>,
 }
 
 pub(super) fn receive(
@@ -75,20 +79,34 @@ pub(super) fn update(
     }
     // The one that waits for an answer first, and the oldest among them.
     let waits = |fight: &FightMsg| match fight.stage {
+        // Nobody else waits for the player.
+        _ if fight.duel.is_some() && !matches!(fight.stage, Stage::Over { .. }) => 0,
         Stage::React { .. } => 0,
         Stage::Choose { .. } | Stage::Offer { .. } => 1,
-        Stage::Continuous => 2,
+        Stage::Continuous | Stage::Challenge { .. } | Stage::Watch { .. } => 2,
         Stage::Over { .. } => 3,
     };
     let first = fights.all.values().min_by_key(|(fight, _)| (waits(fight), fight.id));
     let panel = first.map(|(fight, at)| {
         let seconds = match fight.stage {
-            Stage::Offer { seconds, .. } | Stage::Choose { seconds, .. } | Stage::React { seconds, .. } => seconds,
+            Stage::Offer { seconds, .. }
+            | Stage::Choose { seconds, .. }
+            | Stage::React { seconds, .. }
+            | Stage::Challenge { seconds, .. }
+            | Stage::Watch { seconds, .. } => seconds,
             _ => 0.0,
         };
+        let begun = fight.turn > 0 || matches!(fight.stage, Stage::Choose { .. });
         let standing = |target: &usize| fight.fighters.get(*target).is_some_and(|one| one.stands);
         FightPanel {
-            faces: fight.fighters.iter().map(|one| Some(facts.person(one.unit_id?)?.face)).collect(),
+            faces: match &fight.duel {
+                Some(duel) => duel.lords.iter().map(|lord| Some(facts.face_of(&lord.face))).collect(),
+                None => fight.fighters.iter().map(|one| Some(facts.person(one.unit_id?)?.face)).collect(),
+            },
+            picture: fight.duel.as_ref().filter(|_| begun).map(|_| {
+                let biome = facts.world.get_cell(&fight.cell).map_or(BiomeTypeEnum::Grassland, |data| data.biome);
+                kit.theme.image(&get_terrain_background_path(biome))
+            }),
             target: fights.target.filter(standing),
             until: at + seconds,
             fight: fight.clone(),
@@ -108,7 +126,7 @@ pub(super) fn count_down(time: Res<Time>, mut words: Query<(&Countdown, &mut Tex
 
 impl FightPanel {
     /// As in a sentence: « Bo », « le loup », « le 2e loup ».
-    fn name(&self, place: usize) -> String {
+    pub(super) fn name(&self, place: usize) -> String {
         let Some(one) = self.fight.fighters.get(place) else { return Key::Unknown.into() };
         let Some(slug) = &one.foe else { return one.name.clone() };
         let name = COMBAT.foe(slug).map_or_else(String::new, |foe| foe.name_fr.to_lowercase());
@@ -138,6 +156,14 @@ impl FightPanel {
         Some(capital(&words))
     }
 
+    /// The last lines of the log.
+    pub(super) fn sentences(&self, most: usize) -> Vec<String> {
+        let said = self.fight.log.iter().enumerate();
+        let mut said: Vec<String> = said.filter_map(|(i, event)| self.sentence(self.fight.rank + i, event)).collect();
+        said.drain(..said.len().saturating_sub(most));
+        said
+    }
+
     fn title(&self) -> (String, String) {
         let turn = || Key::Turn.with(self.fight.turn.max(1));
         match &self.fight.stage {
@@ -145,7 +171,8 @@ impl FightPanel {
                 let effect = if *fights { Key::TheyWillFight } else { Key::TheyWillStepBack };
                 (Key::AnEncounter.into(), effect.into())
             }
-            Stage::Continuous => (turn(), Key::TheyFightAlone.into()),
+            // The last two are those of a duel.
+            Stage::Continuous | Stage::Challenge { .. } | Stage::Watch { .. } => (turn(), Key::TheyFightAlone.into()),
             Stage::Choose { .. } => (Key::Turn.with(self.fight.turn + 1), Key::EveryoneChooses.into()),
             Stage::React { by, on, action, usual, .. } => {
                 let blow = format!("{} : {}", capital(&self.name(*by)), action.rule().name_fr.to_lowercase());
@@ -217,7 +244,7 @@ impl FightPanel {
         segmented(p, theme, &words, usize::from(!by_turns), |i| self.says(Choice::Turns(i == 0)));
     }
 
-    fn says(&self, choice: Choice) -> Order {
+    pub(super) fn says(&self, choice: Choice) -> Order {
         Order::Fight(FightChoiceMsg { id: self.fight.id, choice })
     }
 
@@ -243,6 +270,8 @@ impl FightPanel {
                 });
             }
             Stage::Continuous => self.pace(p, theme, false),
+            // Those of a duel.
+            Stage::Challenge { .. } | Stage::Watch { .. } => {}
             Stage::Choose { who, .. } => {
                 for (by, actions, chosen) in who {
                     p.spawn(row(6.0)).with_children(|p| {
@@ -299,6 +328,9 @@ impl FightPanel {
 
 impl Region for FightPanel {
     fn draw(&self, p: &mut ChildSpawnerCommands, kit: &mut Kit) {
+        if let Some(duel) = &self.fight.duel {
+            return super::duel::draw(self, duel, p, kit);
+        }
         let theme = kit.theme.clone();
         let over = matches!(self.fight.stage, Stage::Over { .. });
         let centre = Node {
@@ -339,13 +371,7 @@ impl Region for FightPanel {
                 }
                 let lines: Vec<String> = match &self.fight.stage {
                     Stage::Over { report, .. } => report.clone(),
-                    _ => {
-                        let said = self.fight.log.iter().enumerate();
-                        let said = said.filter_map(|(i, event)| self.sentence(self.fight.rank + i, event));
-                        let mut said: Vec<String> = said.collect();
-                        said.drain(..said.len().saturating_sub(LINES));
-                        said
-                    }
+                    _ => self.sentences(LINES),
                 };
                 if !lines.is_empty() {
                     well(p, Node { padding: px(11).all(), ..column(4.0) }).with_children(|p| {
@@ -366,12 +392,12 @@ fn wrapped() -> Node {
     Node { flex_grow: 1.0, flex_basis: px(0), flex_wrap: FlexWrap::Wrap, row_gap: px(6), ..row(6.0) }
 }
 
-fn capital(words: &str) -> String {
+pub(super) fn capital(words: &str) -> String {
     let mut letters = words.chars();
     letters.next().map_or_else(String::new, |first| first.to_uppercase().chain(letters).collect())
 }
 
-fn icon(action: Action) -> &'static str {
+pub(super) fn icon(action: Action) -> &'static str {
     match action {
         Action::Strike => "epees",
         Action::Heavy => "marteau",
@@ -379,7 +405,8 @@ fn icon(action: Action) -> &'static str {
         Action::Shoot => "point",
         Action::Guard => "bouclier",
         Action::LastStand => "flamme",
-        Action::Flee | Action::Yield => "fuite",
+        Action::Flee => "fuite",
+        Action::Yield => "drapeau",
     }
 }
 
@@ -392,7 +419,7 @@ pub fn reaction_icon(reaction: Reaction) -> &'static str {
     }
 }
 
-fn effect(reaction: Reaction) -> Key {
+pub(super) fn effect(reaction: Reaction) -> Key {
     match reaction {
         Reaction::Dodge => Key::DodgeEffect,
         Reaction::Parry => Key::ParryEffect,

@@ -21,6 +21,7 @@ use super::beasts::{self, Sign};
 use super::field::{self, FieldSheet};
 use super::flock::{self, FlockSheet};
 use super::frame::{line, spacer};
+use super::lords::{self, Visitor};
 use super::orders::{Order, workers};
 use super::outlook::{Told, told, value};
 use super::pages::Subject;
@@ -120,6 +121,8 @@ pub struct CellSheet {
     pub flock: Option<FlockSheet>,
     /// Of the wild animals.
     pub beasts: Vec<Sign>,
+    /// The lords of other players.
+    pub lords: Vec<Visitor>,
     /// The cells that a farm works, when it is one.
     pub tends: Option<usize>,
 }
@@ -338,6 +341,7 @@ pub(super) fn update(
             field: field::read(&facts, &grid, &cell, nav.page == Page::Rotation),
             flock: flock::read(&facts, &cell),
             beasts: beasts::read(&facts, &grid, &cell),
+            lords: lords::read(&facts, &cell),
             tends: building.filter(|_| kind == Some(BuildingTypeEnum::Ferme)).map(|farm| {
                 let mine = |field: &&Field| field.farm == Some(farm.base_data.id);
                 facts.world.fields().filter(mine).count()
@@ -767,6 +771,9 @@ impl CellSheet {
         }
         if let Some(flock) = &self.flock {
             flock.draw(p, theme);
+        }
+        for lord in &self.lords {
+            lord.draw(p, kit, theme);
         }
         for sign in &self.beasts {
             sign.draw(p, theme);

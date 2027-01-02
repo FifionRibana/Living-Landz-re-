@@ -159,6 +159,10 @@ pub struct SendFightChoice(pub shared::protocol::combat::FightChoiceMsg);
 #[derive(Message, Clone)]
 pub struct SendStance(pub shared::protocol::combat::SetStanceMsg);
 
+/// Our lord defies the one of another player.
+#[derive(Message, Debug, Clone)]
+pub struct SendChallenge(pub shared::protocol::combat::ChallengeMsg);
+
 #[derive(Message, Clone)]
 pub struct SendSetUpkeep(pub shared::UpkeepRule);
 
@@ -256,6 +260,7 @@ impl Plugin for GameClientPlugin {
             .add_message::<SendProtect>()
             .add_message::<SendFightChoice>()
             .add_message::<SendStance>()
+            .add_message::<SendChallenge>()
             .add_message::<SendPaintFields>()
             .add_message::<SendTendFields>()
             .add_message::<SendSetRotation>()
@@ -1935,9 +1940,14 @@ fn send_paint_fields(
 fn send_fight(
     mut choices: MessageReader<SendFightChoice>,
     mut stances: MessageReader<SendStance>,
+    mut challenges: MessageReader<SendChallenge>,
     mut fights: Query<&mut MessageSender<shared::protocol::combat::FightChoiceMsg>>,
     mut people: Query<&mut MessageSender<shared::protocol::combat::SetStanceMsg>>,
+    mut rivals: Query<&mut MessageSender<shared::protocol::combat::ChallengeMsg>>,
 ) {
+    if let Some(mut sender) = rivals.iter_mut().next() {
+        challenges.read().for_each(|event| sender.send::<ReliableGameChannel>(event.0));
+    }
     if let Some(mut sender) = fights.iter_mut().next() {
         choices.read().for_each(|event| sender.send::<ReliableGameChannel>(event.0));
     }

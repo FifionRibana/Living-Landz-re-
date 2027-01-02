@@ -4,7 +4,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use shared::constants::CHUNK_SIZE;
 use shared::grid::{GridCell, GridConfig};
-use shared::protocol::combat::{FightChoiceMsg, SetStanceMsg};
+use shared::protocol::combat::{ChallengeMsg, FightChoiceMsg, SetStanceMsg};
 use shared::protocol::messages::{DebugTimeMsg, EquipItemMsg, PaintFieldsMsg, ProtectMsg, Protection, SetRotationMsg, TendFieldsMsg};
 use shared::{BuildingTypeEnum, Manner, ProfessionEnum, ResourceSpecificTypeEnum, TerrainChunkId, UpkeepRule};
 
@@ -59,6 +59,8 @@ pub enum Order {
     /// An answer in a fight.
     Fight(FightChoiceMsg),
     CloseFight(u64),
+    /// Our lord defies the one of another player.
+    Challenge(ChallengeMsg),
     /// What someone does in a fight when nobody chooses for them.
     Stance(SetStanceMsg),
 }
@@ -85,6 +87,7 @@ pub(super) struct Orders<'w> {
     guards: MessageWriter<'w, SendProtect>,
     fights: MessageWriter<'w, SendFightChoice>,
     stances: MessageWriter<'w, SendStance>,
+    challenges: MessageWriter<'w, SendChallenge>,
     under_way: ResMut<'w, super::fight::Fights>,
     question: ResMut<'w, Question>,
 }
@@ -170,6 +173,10 @@ pub(super) fn send(
             }
             Order::CloseFight(id) => {
                 orders.under_way.all.remove(&id);
+                continue;
+            }
+            Order::Challenge(asked) => {
+                orders.challenges.write(SendChallenge(asked));
                 continue;
             }
             Order::Stance(asked) => {
@@ -280,6 +287,7 @@ pub(super) fn send(
             | Order::Upkeep(_)
             | Order::Fight(_)
             | Order::CloseFight(_)
+            | Order::Challenge(_)
             | Order::Stance(_)
             | Order::GiveUp => {}
         }

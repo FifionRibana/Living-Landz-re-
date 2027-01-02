@@ -23,6 +23,7 @@ use super::screens::facts::{Person, Task};
 use super::screens::orders::Order;
 use super::screens::pages::Subject;
 use super::screens::beasts::Sign;
+use super::screens::lords::Visitor;
 use super::screens::field::{Fence, FieldSheet};
 use super::screens::flock::FlockSheet;
 use super::screens::sheet::{CellSheet, Offer, Page, Room};
@@ -42,7 +43,7 @@ use crate::states::{GameView, Overlay};
 type Draw = fn(&mut ChildSpawnerCommands, &mut Kit);
 
 /// File name, close to the capture's, fabric tint, content.
-const SCREENS: [(&str, f32, Draw); 59] = [
+const SCREENS: [(&str, f32, Draw); 64] = [
     ("00_connexion", 0.0, login),
     ("00_compte", 0.0, register),
     ("00_personnage", 0.0, |p, kit| {
@@ -74,6 +75,11 @@ const SCREENS: [(&str, f32, Draw); 59] = [
     ("08_combat_reagir", 0.3, |p, kit| fight_screen(p, kit, 2)),
     ("08_combat_en_cours", 0.3, |p, kit| fight_screen(p, kit, 3)),
     ("08_combat_fini", 0.3, |p, kit| fight_screen(p, kit, 4)),
+    ("09_duel_defi", 0.3, |p, kit| duel_screen(p, kit, 0)),
+    ("09_duel_choisir", 0.3, |p, kit| duel_screen(p, kit, 1)),
+    ("09_duel_reagir", 0.3, |p, kit| duel_screen(p, kit, 2)),
+    ("09_duel_attendre", 0.3, |p, kit| duel_screen(p, kit, 3)),
+    ("09_duel_fini", 0.3, |p, kit| duel_screen(p, kit, 4)),
     ("10_a_faire", 0.3, |p, kit| side(p, kit, Overlay::Todo)),
     ("12_rues", 0.3, |p, kit| works(p, kit, 0, false)),
     ("13_maisons", 0.3, |p, kit| works(p, kit, 1, false)),
@@ -514,6 +520,7 @@ fn cell_sheet(theme: &Theme) -> CellSheet {
         field: None,
         flock: None,
         beasts: vec![],
+        lords: vec![],
         tends: None,
     }
 }
@@ -526,6 +533,12 @@ fn cell_screen(p: &mut ChildSpawnerCommands, kit: &mut Kit) {
             sign("renard", "Cerf × 9", "Mange, vers le nord-est"),
             sign("patte", "Traces : Loup", "environ 5, vers le sud, il y a 2 h"),
         ],
+        lords: vec![Visitor {
+            player: 2,
+            name: "Thierry de Valmont".into(),
+            face: everyone(&kit.theme.clone())[3].face.clone(),
+            near: true,
+        }],
         ..cell_sheet(&kit.theme.clone())
     }
     .draw(p, kit);
@@ -756,7 +769,7 @@ fn fight_screen(p: &mut ChildSpawnerCommands, kit: &mut Kit, stage: usize) {
         max_life: one.max_life,
         breath: (one.breath * 5 / one.max_breath) as u8,
         stands: one.stands(),
-        habit: one.habit,
+        habit: Some(one.habit).filter(|_| one.side == 0),
     });
     let msg = FightMsg {
         id: 1,
@@ -767,9 +780,96 @@ fn fight_screen(p: &mut ChildSpawnerCommands, kit: &mut Kit, stage: usize) {
         dangerous: true,
         rank: 0,
         log: fight.log,
+        duel: None,
     };
     let faces = ours.iter().map(|person| Some(person.face.clone())).chain([None, None]).collect();
-    fight::FightPanel { fight: msg, faces, target: Some(2), until: 12.0 }.draw(p, kit);
+    fight::FightPanel { fight: msg, faces, target: Some(2), until: 12.0, picture: None }.draw(p, kit);
+}
+
+fn duel_screen(p: &mut ChildSpawnerCommands, kit: &mut Kit, stage: usize) {
+    use shared::combat::{Action::*, COMBAT, Fight, Fighter, Order, Person, Posture, Reaction::*, Step};
+    use shared::people::Stats;
+    use shared::protocol::combat::{Duel, Duelist, Face, FightMsg, FighterView, Stage};
+    let theme = kit.theme.clone();
+    map_with(p, kit, Overlay::None, None);
+    let someone = |vigor, dexterity, perception, weapon, shield| {
+        Fighter::person(&Person {
+            side: 0,
+            stats: Stats { vigor, dexterity, perception, mind: 11, will: 12, presence: 11 },
+            level: 6.0,
+            ranged_level: 0.0,
+            weapon: COMBAT.weapon(weapon).unwrap(),
+            quality: 60.0,
+            armor: COMBAT.armor("none").unwrap(),
+            shield,
+            posture: Posture::Defensive,
+            habit: Some(Parry),
+        })
+    };
+    let pair = [someone(15, 13, 14, "ironSword", true), someone(12, 16, 13, "ironSword", false)];
+    let mut fight = Fight::duel(pair, 11);
+    let turns = [0, 0, 2, 2, 60][stage];
+    while fight.turn < turns || !matches!(fight.step(), Step::TurnOver | Step::Over) {
+        match fight.step() {
+            Step::React { .. } => fight.react(Some(Brace)),
+            Step::Over => break,
+            _ => fight.plan(&[0, 1].map(|i| Order { action: Strike, target: Some(1 - i) })),
+        }
+    }
+    let odds = vec![(Dodge, 0.68), (Parry, 0.87), (Brace, 1.0), (Counter, 0.59)];
+    let mine = vec![Strike, Heavy, Feint, Guard, Flee, Yield];
+    let stage = match stage {
+        0 => Stage::Challenge { by: 1, seconds: 52.0 },
+        1 => Stage::Choose { seconds: 12.0, who: vec![(0, mine, false)] },
+        2 => Stage::React { seconds: 5.0, by: 1, on: 0, action: Strike, choices: odds, usual: Some(Parry) },
+        3 => Stage::Watch { seconds: 5.0, by: 0, on: 1, action: Heavy },
+        _ => Stage::Over {
+            won: fight.fighters[0].stands(),
+            report: vec![
+                "Thierry a gagné son duel contre Odon : Odon ne peut plus se battre.".into(),
+                "Odon : blessure légère, 3 jours.".into(),
+                "Thierry : blessure légère, 3 jours.".into(),
+            ],
+        },
+    };
+    let names = ["Odon", "Thierry"];
+    let fighters = fight.fighters.iter().zip(names).enumerate().map(|(i, (one, name))| FighterView {
+        unit_id: Some(i as u64),
+        name: name.into(),
+        foe: None,
+        life: one.life,
+        max_life: one.max_life,
+        breath: (one.breath * 5 / one.max_breath) as u8,
+        stands: one.stands(),
+        habit: Some(one.habit).filter(|_| i == 0),
+    });
+    let lord = |domain: &str, arms: &str, one: &Fighter| Duelist {
+        face: Face::default(),
+        domain: Some(domain.into()),
+        arms: arms.into(),
+        vigor: one.stats.vigor,
+        dexterity: one.stats.dexterity,
+        perception: one.stats.perception,
+    };
+    let lords = vec![
+        lord("Bourg de Ribanes", "épée et bouclier", &fight.fighters[0]),
+        lord("Valmont", "épée", &fight.fighters[1]),
+    ];
+    let begun = !matches!(stage, Stage::Challenge { .. });
+    let msg = FightMsg {
+        id: 1,
+        cell: cell_at(0),
+        fighters: fighters.collect(),
+        turn: fight.turn,
+        stage,
+        dangerous: false,
+        rank: 0,
+        duel: Some(Duel { mine: 0, lords, first: fight.quickest() }),
+        log: fight.log,
+    };
+    let faces = everyone(&theme).into_iter().skip(2).take(2).map(|person| Some(person.face)).collect();
+    let picture = begun.then(|| theme.image("ui/backgrounds/terrain_Grassland.jpg"));
+    fight::FightPanel { fight: msg, faces, target: None, until: 12.0, picture }.draw(p, kit);
 }
 
 fn side(p: &mut ChildSpawnerCommands, kit: &mut Kit, side: Overlay) {

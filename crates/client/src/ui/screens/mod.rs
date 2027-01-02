@@ -29,6 +29,7 @@ pub mod events;
 pub mod facts;
 pub mod families;
 pub mod field;
+pub mod duel;
 pub mod fight;
 pub mod flock;
 pub mod fields;
@@ -37,6 +38,7 @@ pub mod header;
 pub mod map;
 pub mod object;
 pub mod market;
+pub mod lords;
 pub mod messages;
 pub mod orders;
 pub mod outlook;
@@ -69,6 +71,7 @@ impl Plugin for ScreensPlugin {
             .init_resource::<question::Question>()
             .init_resource::<fields::Fields>()
             .init_resource::<fight::Fights>()
+            .init_resource::<lords::Lords>()
             .configure_sets(
                 Update,
                 ScreenSet
@@ -78,6 +81,7 @@ impl Plugin for ScreensPlugin {
             .add_systems(
                 Update,
                 (
+                    lords::follow,
                     (shortcuts, orders::send_people, follow_clicks, orders::send),
                     facts::paint_portraits,
                     (
@@ -105,6 +109,7 @@ impl Plugin for ScreensPlugin {
                         messages::update,
                         (settings::dye, settings::follow_weather, settings::follow_speed, settings::update).chain(),
                     ),
+                    (lords::update, lords::place).chain(),
                     question::update,
                     (fight::receive, fight::update, fight::count_down).chain(),
                     alerts::hear,
