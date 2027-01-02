@@ -1,0 +1,215 @@
+use std::collections::HashMap;
+
+use serde::Deserialize;
+
+use super::*;
+use crate::grid::GridCell;
+use crate::{BiomeTypeEnum, BuildingTypeEnum};
+
+/// Made by `tests/data/territory.py` with the reference.
+#[derive(Deserialize)]
+struct Reference {
+    worlds: Vec<World>,
+    market: Vec<Market>,
+    phrases: HashMap<String, String>,
+}
+
+#[derive(Deserialize)]
+struct World {
+    name: String,
+    rank: Rank,
+    cells: Vec<(i32, i32, i16, u8, Option<String>, u8, u8)>,
+    asked: Vec<(i32, i32)>,
+    /// A letter for each cell asked.
+    answers: HashMap<String, String>,
+    isolated: Vec<(i32, i32)>,
+}
+
+#[derive(Deserialize)]
+struct Market {
+    cells: u32,
+    lost: f64,
+    way: String,
+}
+
+fn reference() -> Reference {
+    serde_json::from_str(include_str!("../../tests/data/territory.json")).unwrap()
+}
+
+fn named(slug: &str) -> Option<BuildingTypeEnum> {
+    BuildingTypeEnum::iter().find(|kind| settings::slug(*kind) == slug)
+}
+
+impl World {
+    fn land(&self) -> HashMap<GridCell, Land> {
+        let cells = self.cells.iter().map(|(q, r, biome, owner, built, field, street)| {
+            let land = Land {
+                biome: BiomeTypeEnum::from_id(*biome).unwrap_or(BiomeTypeEnum::TemperateRainForest),
+                owner: [Owner::Nobody, Owner::Us, Owner::Another][usize::from(*owner)],
+                built: built.as_deref().map(|slug| named(slug).unwrap()),
+                field: *field == 1,
+                street: *street == 1,
+            };
+            (GridCell { q: *q, r: *r }, land)
+        });
+        cells.collect()
+    }
+}
+
+fn letter(answer: Result<(), Refusal>) -> char {
+    match answer {
+        Ok(()) => '.',
+        Err(Refusal::Unknown) => 'U',
+        Err(Refusal::Water) => 'W',
+        Err(Refusal::OtherDomain) => 'D',
+        Err(Refusal::Outside) => 'O',
+        Err(Refusal::Occupied) => 'B',
+        Err(Refusal::Rank(_)) => 'R',
+        Err(Refusal::Ground(_)) => 'G',
+        Err(Refusal::NoStreet) => 'N',
+        Err(Refusal::TooDeep) => 'F',
+    }
+}
+
+#[test]
+fn the_rule_answers_as_the_reference_on_every_cell_of_the_valley() {
+    let mut compared = 0;
+    for world in reference().worlds {
+        let land = world.land();
+        let known = |cell: &GridCell| land.get(cell).copied();
+        for (wanted, answers) in &world.answers {
+            let kind = match wanted.as_str() {
+                "field" => Wanted::Field,
+                "street" => Wanted::Street,
+                slug => Wanted::Building(named(slug).unwrap()),
+            };
+            for (&(q, r), expected) in world.asked.iter().zip(answers.chars()).filter(|(_, answer)| *answer != '?') {
+                let answer = place(&GridCell { q, r }, kind, world.rank, &known);
+                // A camp leaves the domain only to found one, which is not decided here.
+                if wanted == "campement" && answer == Err(Refusal::Outside) {
+                    continue;
+                }
+                let answer = letter(answer);
+                assert_eq!(answer, expected, "{}: {wanted} on ({q},{r})", world.name);
+                compared += 1;
+            }
+        }
+        // The reference says nothing of what stands outside the domain.
+        let mut isolated: Vec<_> = land
+            .iter()
+            .filter(|(_, land)| land.owner == Owner::Us)
+            .filter(|(cell, land)| land.built.is_some_and(|kind| is_isolated(cell, kind, &known)))
+            .map(|(cell, _)| (cell.q, cell.r))
+            .collect();
+        let mut expected = world.isolated;
+        isolated.sort();
+        expected.sort();
+        assert_eq!(isolated, expected, "{}", world.name);
+    }
+    assert!(compared > 250_000, "{compared}");
+}
+
+#[test]
+fn the_market_costs_as_in_the_reference() {
+    for Market { cells, lost, way: color } in reference().market {
+        assert!((lost_on_the_way(cells) - lost).abs() < 1e-12);
+        assert_eq!(format!("{:?}", way(lost)).to_lowercase(), color);
+    }
+}
+
+#[test]
+fn a_refusal_is_said_as_in_the_reference() {
+    let said = reference().phrases;
+    assert_eq!(Refusal::OtherDomain.phrase("Valmont"), said["OtherDomain"]);
+    assert_eq!(Refusal::Rank(Rank::Village).phrase(""), said["Rank"]);
+    assert_eq!(Refusal::Ground(Ground::Shore).phrase(""), said["Ground"]);
+    assert_eq!(Refusal::TooDeep.phrase(""), said["TooDeep"]);
+}
+
+fn bare(biome: BiomeTypeEnum) -> Land {
+    Land { biome, owner: Owner::Us, built: None, field: false, street: false }
+}
+
+const AT: GridCell = GridCell { q: 0, r: 0 };
+
+#[test]
+fn a_quay_stands_on_either_side_of_the_shore() {
+    let quay = Wanted::Building(BuildingTypeEnum::QuaiPeche);
+    // West of q = 0 is the sea, and a street goes along q = 1.
+    let shore = |cell: &GridCell| {
+        let biome = if cell.q < 0 { BiomeTypeEnum::Ocean } else { BiomeTypeEnum::Grassland };
+        Some(Land { street: cell.q == 1, ..bare(biome) })
+    };
+    let wet = |cell: &GridCell| {
+        let biome = if cell.q < 1 { BiomeTypeEnum::Ocean } else { BiomeTypeEnum::Grassland };
+        Some(Land { street: cell.q == 1, ..bare(biome) })
+    };
+    assert_eq!(place(&AT, quay, Rank::Hamlet, &shore), Ok(()));
+    assert_eq!(place(&AT, quay, Rank::Hamlet, &wet), Ok(()));
+    let open = GridCell { q: -1, r: 0 };
+    assert_eq!(place(&open, quay, Rank::Hamlet, &wet), Err(Refusal::Water));
+    assert_eq!(place(&GridCell { q: 1, r: 0 }, quay, Rank::Hamlet, &shore), Err(Refusal::Ground(Ground::Shore)));
+    let forge = Wanted::Building(BuildingTypeEnum::Forge);
+    assert_eq!(place(&AT, forge, Rank::Hamlet, &wet), Err(Refusal::Water));
+}
+
+#[test]
+fn what_is_not_seen_is_neither_allowed_nor_refused() {
+    let forge = Wanted::Building(BuildingTypeEnum::Forge);
+    let alone = |cell: &GridCell| (*cell == AT).then(|| bare(BiomeTypeEnum::Grassland));
+    assert_eq!(place(&AT, forge, Rank::Hamlet, &alone), Err(Refusal::Unknown));
+    assert_eq!(place(&GridCell { q: 5, r: 0 }, forge, Rank::Hamlet, &alone), Err(Refusal::Unknown));
+    // A street in sight is enough.
+    let street = |cell: &GridCell| match (cell.q, cell.r) {
+        (0, 0) => Some(bare(BiomeTypeEnum::Grassland)),
+        (0, 1) => Some(Land { street: true, ..bare(BiomeTypeEnum::Grassland) }),
+        _ => None,
+    };
+    assert_eq!(place(&AT, forge, Rank::Hamlet, &street), Ok(()));
+}
+
+#[test]
+fn a_street_starts_from_a_street_or_the_camp_and_stops_at_a_neighbour() {
+    let line = |r: std::ops::Range<i32>| r.map(|r| GridCell { q: 0, r }).collect::<Vec<_>>();
+    let land = |cell: &GridCell| {
+        let mut land = bare(BiomeTypeEnum::Grassland);
+        land.built = (*cell == AT).then_some(BuildingTypeEnum::Campement);
+        land.owner = match cell.r {
+            ..3 => Owner::Us,
+            3..6 => Owner::Nobody,
+            _ => Owner::Another,
+        };
+        Some(land)
+    };
+    assert_eq!(lay(&line(1..5), &land), Ok(()));
+    let mut back = line(1..5);
+    back.reverse();
+    assert_eq!(lay(&back, &land), Ok(()));
+    assert_eq!(lay(&line(2..5), &land), Err((GridCell { q: 0, r: 2 }, Refusal::NoStreet)));
+    assert_eq!(lay(&line(1..7), &land), Err((GridCell { q: 0, r: 6 }, Refusal::OtherDomain)));
+}
+
+#[test]
+fn erasing_a_street_tells_what_it_cuts_off() {
+    let at = |r| GridCell { q: 0, r };
+    // A street of five cells along q = 0, houses on both sides of its end and one behind the other.
+    let streets: Vec<_> = (0..4).map(|r| [at(r), at(r + 1)]).collect();
+    let built = |cell: &GridCell| match (cell.q, cell.r) {
+        (1, 0) | (1, 4) | (2, 4) => Some(BuildingTypeEnum::HuttePalierI),
+        (-1, 5) => Some(BuildingTypeEnum::Forge),
+        _ => None,
+    };
+    let land = |cell: &GridCell| {
+        let street = cell.q == 0 && (0..5).contains(&cell.r);
+        Some(Land { built: built(cell), street, ..bare(BiomeTypeEnum::Grassland) })
+    };
+    let cells = [(1, 0), (1, 4), (2, 4), (-1, 5)].map(|(q, r)| GridCell { q, r });
+    let buildings = || cells.iter().map(|cell| (*cell, built(cell).unwrap()));
+    let way = along(&streets, at(4), at(2)).unwrap();
+    assert_eq!(way, [at(4), at(3), at(2)]);
+    assert_eq!(cut_off(buildings(), &streets, &way, &land), cells[1..]);
+    // Cut in two, it still goes through every cell.
+    assert_eq!(cut_off(buildings(), &streets, &[at(2), at(3)], &land), []);
+    assert_eq!(along(&streets, at(0), at(7)), None);
+    assert_eq!(along(&streets, at(1), at(1)), None);
+}
