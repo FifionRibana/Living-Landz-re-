@@ -329,7 +329,7 @@ impl Wilds {
 
     /// What these people see, and the tracks they read.
     pub fn seen_by(&self, eyes: &[Eye], species: &[Species], moment: &Moment, speed: f64) -> WildlifeMsg {
-        let mut seen = WildlifeMsg::default();
+        let mut seen = WildlifeMsg { wolf_moon: moment.wolf_moon, ..WildlifeMsg::default() };
         let Some(first) = eyes.first() else { return seen };
         let reach = eyes.iter().map(|eye| hex_distance(first.cell, eye.cell)).max().unwrap_or(0) + FAR + TRACE as i32;
         let night = moment.is_night();
@@ -551,7 +551,7 @@ mod tests {
 
     /// Ninety days of winter or of summer around a sheepfold, as in the reference: the sheep lost,
     /// the nights of alert, and whether two attacks came in a respite.
-    fn season(seed: i32, month: u32, change: impl Fn(&mut FlockView)) -> (u16, usize) {
+    fn season(seed: i32, month: u32, wolf_moon: bool, change: impl Fn(&mut FlockView)) -> (u16, usize) {
         let species = species();
         let mut wilds = country_at(&species, seed, 1, 9, 0.0);
         wilds.folk.clear();
@@ -561,7 +561,7 @@ mod tests {
         wilds.works = HashMap::from([(cell, Ground::Pasture)]);
         wilds.pens.insert(cell, pen);
         for step in 0..90 * 24 * 12 {
-            wilds.step(&species, &at(f64::from(step) * 5.0, month), 1.0);
+            wilds.step(&species, &Moment { wolf_moon, ..at(f64::from(step) * 5.0, month) }, 1.0);
         }
         let mut nights: Vec<(i64, f64)> = wilds
             .deeds
@@ -578,7 +578,7 @@ mod tests {
     #[test]
     fn a_guard_keeps_the_sheep_and_spaces_the_alerts() {
         let many = |month, change: fn(&mut FlockView)| {
-            let all: Vec<_> = (0..8).map(|seed| season(seed, month, change)).collect();
+            let all: Vec<_> = (0..8).map(|seed| season(seed, month, false, change)).collect();
             (all.iter().map(|one| one.0).sum::<u16>(), all.iter().map(|one| one.1).sum::<usize>())
         };
         let open = many(1, |_| {});
@@ -591,6 +591,14 @@ mod tests {
         assert!(indoors.1 <= 8 * 90 / 14, "{indoors:?}");
         // Nobody there to bring them in: it is as if the player had asked nothing.
         assert_eq!(many(1, |view| view.indoors = true), open);
+    }
+
+    #[test]
+    fn the_moon_of_the_wolves_makes_a_summer_worse() {
+        let summers = |moon| (0..8).map(|seed| u32::from(season(seed, 6, moon, |_| {}).0)).sum::<u32>();
+        let [usual, moon] = [false, true].map(summers);
+        println!("Eight summers: {usual} sheep lost, {moon} if each night had that moon");
+        assert!(moon > usual);
     }
 
     fn lone(species: &[Species], slug: &str, cell: GridCell) -> Herd {

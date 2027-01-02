@@ -14,6 +14,8 @@ pub struct DevConfig {
     pub bypass_resources: bool,
     /// Hours to add to the clock of the computer.
     hour_shift: u32,
+    /// Each night has the moon of the wolves.
+    pub wolf_moon: bool,
 }
 
 impl DevConfig {
@@ -24,6 +26,7 @@ impl DevConfig {
     /// DEV_DAY_OF_YEAR=170 starts the server on that day (0 to 365), whatever the clock says: the
     /// fields, the cold and what keeps follow it
     /// DEV_HOUR=22 starts the server at that hour (0 to 23): the wild animals follow it
+    /// DEV_WOLF_MOON=true gives each night the moon of the wolves
     pub fn from_env() -> Self {
         let dev_mode = std::env::var("DEV_MODE")
             .map(|v| v == "true" || v == "1")
@@ -59,6 +62,7 @@ impl DevConfig {
             speed_factor: AtomicU64::new(speed_factor),
             bypass_resources,
             hour_shift,
+            wolf_moon: dev_mode && std::env::var("DEV_WOLF_MOON").is_ok_and(|v| v == "true" || v == "1"),
         }
     }
 

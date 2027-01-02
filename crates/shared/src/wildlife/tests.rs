@@ -352,3 +352,18 @@ fn the_best_guard_counts_and_each_has_its_enemies() {
     assert_eq!((Flock::Hives.risk("bear", Guard::Shed), Flock::Hives.respite_days(Guard::Shed)), (0.8, 2.0));
     assert_eq!((Flock::Sheep.risk("wolf", Guard::Fence), Flock::Sheep.respite_days(Guard::Fence)), (0.3, 5.0));
 }
+
+/// Three days and a bit without a meal; two in winter, and less under the moon of the wolves.
+#[test]
+fn winter_and_the_moon_make_the_wolves_bold_sooner() {
+    let species = species();
+    let wolf = species.iter().find(|one| one.slug == WOLF).unwrap();
+    let days = |month, wolf_moon| {
+        let moment = Moment { wolf_moon, ..at(22, month) };
+        let hunger = |tenth: i32| WILDLIFE.hunger_per_day[WOLF] * f64::from(tenth) / 10.0;
+        (0..40).find(|tenth| is_bold(wolf, &herd(wolf, HERE, hunger(*tenth)), &moment)).unwrap()
+    };
+    assert_eq!([days(6, false), days(1, false), days(6, true), days(1, true)], [31, 23, 20, 15]);
+    // Never by day, whatever the moon.
+    assert!(!is_bold(wolf, &herd(wolf, HERE, 1.0), &Moment { wolf_moon: true, ..at(12, 1) }));
+}

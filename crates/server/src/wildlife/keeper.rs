@@ -8,7 +8,7 @@ use shared::GameState;
 use shared::farming::{Climate, FARMING, FieldState, Plant, Stage, month, stage};
 use shared::goods::day_of_year;
 use shared::protocol::messages::{FlocksMsg, WildlifeMsg};
-use shared::wildlife::{Eye, Flock, Ground, Moment, Zone};
+use shared::wildlife::{Eye, Flock, Ground, Moment, Zone, is_wolf_moon};
 use shared::{BuildingTypeEnum, grid::GridCell};
 use sqlx::PgPool;
 use tokio::sync::Mutex;
@@ -63,7 +63,7 @@ impl Keeper {
     }
 
     pub fn moment(&self) -> Moment {
-        Moment { hour: self.dev.hour(), month: month(day_of_year()), wolf_moon: false, now: now() }
+        Moment { hour: self.dev.hour(), month: month(day_of_year()), wolf_moon: self.dev.wolf_moon || is_wolf_moon(now()), now: now() }
     }
 
     fn speed(&self) -> f64 {

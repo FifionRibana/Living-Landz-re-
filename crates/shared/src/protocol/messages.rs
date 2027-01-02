@@ -226,6 +226,8 @@ pub struct WornBuilding {
 pub struct WildlifeMsg {
     pub herds: Vec<crate::wildlife::HerdView>,
     pub tracks: Vec<crate::wildlife::Track>,
+    /// Everyone sees it in the sky, but not before it comes.
+    pub wolf_moon: bool,
 }
 
 /// The flocks of the player's domain: all of them, each time something changes.

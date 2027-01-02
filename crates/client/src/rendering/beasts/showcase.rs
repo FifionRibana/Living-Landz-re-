@@ -210,6 +210,7 @@ fn told(herds: &[Herd]) -> WildlifeMsg {
     WildlifeMsg {
         herds: herds.iter().map(|herd| herd.view(TRAVEL)).collect(),
         tracks: herds.iter().filter_map(|herd| herd.track(&eyes, 600.0)).collect(),
+        wolf_moon: false,
     }
 }
 
