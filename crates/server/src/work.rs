@@ -284,7 +284,7 @@ impl ActionProcessor {
         if !self.db_tables.units.belongs_to(unit_id, player_id).await {
             return Err("Cette personne n'est pas à votre service".into());
         }
-        self.check_no_fight(&[unit_id]).await?;
+        self.check_here(&[unit_id]).await?;
         let mut tx = self.db_tables.pool.begin().await.map_err(failed)?;
         hold(&mut tx, &[Place::Person(lord)]).await.map_err(failed)?;
         if let Some(instance) = instance_id {
@@ -449,7 +449,7 @@ impl ActionProcessor {
             }
         }
 
-        self.check_no_fight(unit_ids).await?;
+        self.check_here(unit_ids).await?;
 
         let building = self.db_tables.buildings.get_building_type_at_cell(&post.cell).await?;
         let standing = self.db_tables.buildings.load_on(&post.cell).await?;

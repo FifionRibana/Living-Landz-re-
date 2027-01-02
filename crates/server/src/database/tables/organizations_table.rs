@@ -209,6 +209,23 @@ impl OrganizationsTable {
     // MEMBERS
     // ========================================================================
 
+    /// The known people on the land of a domain, and those who are away with its surveyors.
+    pub async fn count_named(&self, org_id: u64) -> Result<usize, String> {
+        let count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM units.units u WHERE NOT u.is_lord AND (
+                 EXISTS (SELECT FROM organizations.territory_cells t WHERE t.organization_id = $1
+                         AND t.cell_q = u.current_cell_q AND t.cell_r = u.current_cell_r)
+                 OR EXISTS (SELECT FROM organizations.survey_members m
+                            JOIN organizations.surveys s ON s.id = m.survey_id
+                            WHERE m.unit_id = u.id AND s.organization_id = $1))",
+        )
+        .bind(org_id as i64)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|e| format!("Failed to count named units: {e}"))?;
+        Ok(count as usize)
+    }
+
     /// Add a member to the organization
     pub async fn add_member(
         &self,

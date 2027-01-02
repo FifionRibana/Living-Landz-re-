@@ -1700,16 +1700,7 @@ impl ActionProcessor {
             .sum();
 
         // Count named units
-        let named_count: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM units.units u \
-             INNER JOIN organizations.territory_cells tc \
-                 ON u.current_cell_q = tc.cell_q AND u.current_cell_r = tc.cell_r \
-             WHERE tc.organization_id = $1 AND u.is_lord = false",
-        )
-        .bind(org_id)
-        .fetch_one(&self.db_tables.pool)
-        .await
-        .unwrap_or(0);
+        let named_count = self.db_tables.organizations.count_named(org_id as u64).await.unwrap_or(0);
 
         self.bridge_sender.send(
             crate::networking::server::bridge::BridgeEvent::SendPopulationChanged {

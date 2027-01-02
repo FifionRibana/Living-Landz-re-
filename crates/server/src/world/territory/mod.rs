@@ -1,7 +1,9 @@
 mod sdf_generation;
 mod territory_contours;
 pub mod contour_generation;
+pub mod border;
 pub mod parcels;
+pub mod walk;
 
 pub use sdf_generation::*;
 pub use territory_contours::*;

@@ -116,6 +116,10 @@ pub enum BridgeEvent {
         player_id: u64,
         battle: shared::protocol::combat::BattleMsg,
     },
+    SendExpansion {
+        player_id: u64,
+        expansion: shared::protocol::survey::ExpansionMsg,
+    },
     SendTroops {
         player_id: u64,
         troops: shared::protocol::combat::TroopsMsg,
@@ -391,6 +395,10 @@ pub enum ActionRequest {
     SetStance {
         player_id: u64,
         asked: shared::protocol::combat::SetStanceMsg,
+    },
+    Survey {
+        player_id: u64,
+        asked: shared::protocol::survey::SurveyMsg,
     },
     SetTroop {
         player_id: u64,

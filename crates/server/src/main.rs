@@ -25,6 +25,7 @@ mod outlook;
 mod population;
 mod road;
 mod siting;
+mod surveys;
 mod units;
 mod upkeep;
 mod utils;
@@ -260,6 +261,7 @@ fn main() {
 
         // ── Background processors ──
         action_processor::start_action_processor(action_processor.clone());
+        surveys::start_surveys(action_processor.clone());
 
         let fights = Arc::new(fights::Fights::new(action_processor.clone(), fights::Clocks::default()));
         match fights.resume().await {

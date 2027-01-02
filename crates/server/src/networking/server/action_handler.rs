@@ -10,14 +10,13 @@ use shared::protocol::combat::Face;
 use shared::protocol::components::LordLook;
 use crate::wildlife::Keeper;
 use crate::work::{Order, Post};
-use crate::world;
 use crate::world::placement::{can_lay_street, place_anyhow, show_building};
 use crate::world::resources::WorldGlobalState;
+use crate::world::territory::border::draw_border;
 use crate::world::territory::parcels;
 use shared::grid::GridCell;
-use shared::protocol::ColorData;
 use shared::{
-    ActionStatusEnum, ActionTypeEnum, BuildingTypeEnum, ContourSegmentData, GameState,
+    ActionStatusEnum, ActionTypeEnum, BuildingTypeEnum, GameState,
     OrganizationType, ProfessionEnum, SlotPosition, TerrainChunkId,
 };
 use sqlx::Row;
@@ -165,6 +164,7 @@ pub fn start_action_rpc_handler(
                 ActionRequest::SetStance { player_id, asked } => {
                     action_processor.set_stance(player_id, asked).await;
                 }
+                ActionRequest::Survey { player_id, asked } => action_processor.survey(player_id, asked).await,
                 ActionRequest::SetTroop { player_id, asked } => action_processor.set_troop(player_id, asked).await,
                 ActionRequest::Challenge { player_id, asked } => match asked.battle {
                     true => fights.call_to_battle(player_id, asked.player_id).await,
@@ -228,6 +228,7 @@ pub fn start_action_rpc_handler(
                     }
                     fights.watch(player_id).await;
                     action_processor.show_domain(player_id).await;
+                    action_processor.show_expansion(player_id).await;
                 }
                 ActionRequest::PlayerLeft { player_id } => {
                     if let Some(wildlife) = &wildlife {
@@ -426,7 +427,7 @@ async fn handle_move_unit(
         return;
     }
 
-    if let Err(reason) = action_processor.check_no_fight(&[unit_id]).await {
+    if let Err(reason) = action_processor.check_here(&[unit_id]).await {
         bridge_sender.send(BridgeEvent::SendActionError { player_id, reason });
         return;
     }
@@ -1038,9 +1039,7 @@ async fn handle_load_player_data(
         ).bind(lord_data.id as i64).fetch_optional(&db_tables.pool).await {
             Ok(Some((id, name, type_id, leader_id, pop, emblem, objects, buildings))) => {
                 let org_id = id;
-                let named_count: i64 = sqlx::query_scalar(
-                    "SELECT COUNT(*) FROM units.units u INNER JOIN organizations.territory_cells tc ON u.current_cell_q = tc.cell_q AND u.current_cell_r = tc.cell_r WHERE tc.organization_id = $1 AND u.is_lord = false"
-                ).bind(org_id).fetch_one(&db_tables.pool).await.unwrap_or(0);
+                let named_count = db_tables.organizations.count_named(org_id as u64).await.unwrap_or(0);
 
                 let building_rows = sqlx::query(
                     "SELECT building_type_id FROM buildings.buildings_base b INNER JOIN organizations.territory_cells tc ON b.cell_q = tc.cell_q AND b.cell_r = tc.cell_r WHERE tc.organization_id = $1 AND b.is_built AND b.condition >= 1"
@@ -1478,53 +1477,8 @@ async fn finish_hamlet(
         .execute(&db_tables.pool)
         .await;
 
-    // Generate territory contours
-    if let Ok(territory_cells) = db_tables.organizations.load_territory_cells(org_id).await
-        && !territory_cells.is_empty()
-    {
-        tracing::info!(
-            "Building contour for org {} from {} territory cells. Sample: {:?}",
-            org_id,
-            territory_cells.len(),
-            &territory_cells[..territory_cells.len().min(5)]
-        );
-
-        use hexx::Hex;
-        let territory_hex: std::collections::HashSet<Hex> =
-            territory_cells.iter().map(|c| c.to_hex()).collect();
-        let contour_points = &world::territory::build_contour(
-            &grid_config.layout,
-            &territory_hex,
-            0.0,
-            org_id as u64,
-        );
-        let contour_chunks = crate::utils::chunks::split_contour_into_chunks(contour_points);
-
-        tracing::info!(
-            "Contour generated: {} points, split into {} chunks",
-            contour_points.len(),
-            contour_chunks.len()
-        );
-        for (chunk_id, contour_segments) in &contour_chunks {
-            let _ = db_tables
-                .territory_contours
-                .store_contour(org_id, chunk_id.x, chunk_id.y, contour_segments)
-                .await;
-            let (border_color, fill_color) = world::territory::generate_org_colors(org_id);
-            bridge_sender.send(BridgeEvent::BroadcastTerritoryContourUpdate {
-                chunk_id: *chunk_id,
-                contours: vec![shared::protocol::TerritoryContourChunkData {
-                    organization_id: org_id,
-                    chunk_id: *chunk_id,
-                    segments: contour_segments
-                        .iter()
-                        .map(ContourSegmentData::from_contour_segment)
-                        .collect(),
-                    border_color: ColorData::from_array(border_color),
-                    fill_color: ColorData::from_array(fill_color),
-                }],
-            });
-        }
+    if let Err(e) = draw_border(db_tables, &grid_config.layout, bridge_sender, org_id).await {
+        tracing::error!("The border of domain {org_id} is not drawn: {e}");
     }
 
     bridge_sender.send(BridgeEvent::SendHamletFounded {
@@ -1714,42 +1668,8 @@ async fn handle_debug_create_organization(
                 return;
             }
 
-            // Generate contours
-            if let Ok(territory_cells) = db_tables.organizations.load_territory_cells(org_id).await
-            {
-                if !territory_cells.is_empty() {
-                    use hexx::Hex;
-                    let territory_hex: std::collections::HashSet<Hex> =
-                        territory_cells.iter().map(|c| c.to_hex()).collect();
-                    let contour_points = &world::territory::build_contour(
-                        &grid_config.layout,
-                        &territory_hex,
-                        0.0,
-                        org_id as u64,
-                    );
-                    let contour_chunks =
-                        crate::utils::chunks::split_contour_into_chunks(contour_points);
-                    for (chunk_id, segs) in &contour_chunks {
-                        let _ = db_tables
-                            .territory_contours
-                            .store_contour(org_id, chunk_id.x, chunk_id.y, segs)
-                            .await;
-                        let (bc, fc) = world::territory::generate_org_colors(org_id);
-                        bridge_sender.send(BridgeEvent::BroadcastTerritoryContourUpdate {
-                            chunk_id: *chunk_id,
-                            contours: vec![shared::protocol::TerritoryContourChunkData {
-                                organization_id: org_id,
-                                chunk_id: *chunk_id,
-                                segments: segs
-                                    .iter()
-                                    .map(ContourSegmentData::from_contour_segment)
-                                    .collect(),
-                                border_color: ColorData::from_array(bc),
-                                fill_color: ColorData::from_array(fc),
-                            }],
-                        });
-                    }
-                }
+            if let Err(e) = draw_border(db_tables, &grid_config.layout, bridge_sender, org_id).await {
+                tracing::error!("The border of domain {org_id} is not drawn: {e}");
             }
 
             bridge_sender.send(BridgeEvent::SendDebugOrganizationCreated {

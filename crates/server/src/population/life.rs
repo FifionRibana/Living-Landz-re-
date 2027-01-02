@@ -135,6 +135,11 @@ impl PopulationSystem {
         lived.live(catalogue, hours, rand::random::<f64>);
 
         close_stores(&mut tx, catalogue, domain, lord, &lived.stores).await?;
+        sqlx::query("UPDATE organizations.surveys SET food = $2 WHERE organization_id = $1 AND outcome IS NULL")
+            .bind(domain)
+            .bind(lived.pack)
+            .execute(&mut *tx)
+            .await?;
         // After the meals: what was eaten meanwhile did not rot.
         let processor = &self.action_processor;
         let rotten = match processor.keeping(&mut tx, lord).await? {
@@ -269,6 +274,7 @@ pub(crate) async fn open_domain(
         "SELECT u.id, u.first_name || ' ' || u.last_name AS name, u.id = $2 AS lord,
                 u.current_cell_q IS NULL AS child, u.father_id, u.mother_id, u.partner_id,
                 u.profession_id = $3 AS settler, d.happiness, d.unhappy_days,
+                EXISTS (SELECT FROM organizations.survey_members m WHERE m.unit_id = u.id) AS away,
                 ARRAY(SELECT t.slug FROM units.unit_traits k
                       JOIN units.traits t ON t.id = k.trait_id
                       WHERE k.unit_id = u.id) AS traits,
@@ -314,9 +320,16 @@ pub(crate) async fn open_domain(
             lord: one.get("lord"),
             child: one.get("child"),
             household: household(one),
+            away: one.get("away"),
             ..Default::default()
         })
         .collect();
+
+    let pack: Option<f64> =
+        sqlx::query_scalar("SELECT food FROM organizations.surveys WHERE organization_id = $1 AND outcome IS NULL")
+            .bind(domain)
+            .fetch_optional(&mut *db)
+            .await?;
 
     // The notables are among the inhabitants, the lord is not.
     let population: i32 = row.get("population");
@@ -331,6 +344,7 @@ pub(crate) async fn open_domain(
             ..Default::default()
         },
         inhabitants: (population - known).max(0),
+        pack: pack.unwrap_or(0.0),
         ..Default::default()
     };
     let people = people.iter().map(|one| (one.get("id"), one.get("name"))).collect();

@@ -130,6 +130,17 @@ impl TerritoryContoursTable {
         Ok(result)
     }
 
+    /// The chunks that the border of an organization goes through.
+    pub async fn chunks_of(&self, organization_id: u64) -> Result<Vec<TerrainChunkId>, String> {
+        let chunks: Vec<(i32, i32)> =
+            sqlx::query_as("SELECT chunk_x, chunk_y FROM organizations.territory_contours WHERE organization_id = $1")
+                .bind(organization_id as i64)
+                .fetch_all(&self.pool)
+                .await
+                .map_err(|e| format!("Failed to load the chunks of a contour: {}", e))?;
+        Ok(chunks.into_iter().map(|(x, y)| TerrainChunkId { x, y }).collect())
+    }
+
     /// Delete all contours for a specific organization
     pub async fn delete_organization_contours(&self, organization_id: u64) -> Result<(), String> {
         sqlx::query(

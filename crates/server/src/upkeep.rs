@@ -218,6 +218,7 @@ impl ActionProcessor {
              WHERE m.organization_id = $1 AND NOT u.is_lord AND u.working_on_action_id IS NULL
                AND u.current_cell_q IS NOT NULL AND u.profession_id = ANY($2)
                AND NOT EXISTS (SELECT FROM combat.fighters f WHERE f.unit_id = u.id AND f.outcome IS NULL)
+               AND NOT EXISTS (SELECT FROM organizations.survey_members s WHERE s.unit_id = u.id)
                AND NOT EXISTS (SELECT FROM combat.wounds w
                    WHERE w.unit_id = u.id AND w.severity = 'severe' AND w.heals_at > now())
              ORDER BY u.id",

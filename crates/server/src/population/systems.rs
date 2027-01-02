@@ -84,7 +84,7 @@ impl PopulationSystem {
         let capacity = self.calculate_housing_capacity(org_id).await?;
         let new_pop = self.load_population(org_id).await?;
         // Named unit count (non-lord units in territory)
-        let named_count = self.count_named_units(org_id).await?;
+        let named_count = self.db_tables.organizations.count_named(org_id).await?;
         if new_pop != before {
             self.notify_population_changed(
                 org_id,
@@ -204,20 +204,6 @@ impl PopulationSystem {
         .fetch_one(&self.db_tables.pool)
         .await
         .map_err(|e| format!("Failed to load population: {}", e))
-    }
-
-    async fn count_named_units(&self, org_id: u64) -> Result<usize, String> {
-        let count = sqlx::query_scalar::<_, i64>(
-            r#"SELECT COUNT(*) FROM units.units u
-               INNER JOIN organizations.territory_cells tc
-                   ON u.current_cell_q = tc.cell_q AND u.current_cell_r = tc.cell_r
-               WHERE tc.organization_id = $1 AND u.is_lord = false"#,
-        )
-        .bind(org_id as i64)
-        .fetch_one(&self.db_tables.pool)
-        .await
-        .map_err(|e| format!("Failed to count named units: {}", e))?;
-        Ok(count as usize)
     }
 
     pub(super) async fn get_player_id(&self, leader_unit_id: u64) -> Result<u64, String> {
