@@ -26,9 +26,6 @@ pub(crate) struct ChunkBoundsToggle;
 pub(crate) struct DomainHexesToggle;
 
 #[derive(Component)]
-pub(crate) struct VoronoiDomainsToggle;
-
-#[derive(Component)]
 pub(crate) struct VoronoiMistToggle;
 
 #[derive(Component)]
@@ -89,7 +86,6 @@ pub fn setup_debug_panel(mut commands: Commands) {
             spawn_toggle_btn(panel, "Shore Types", ShoreTypesToggle);
             spawn_toggle_btn(panel, "Chunks", ChunkBoundsToggle);
             spawn_toggle_btn(panel, "Domain Hexes", DomainHexesToggle);
-            spawn_toggle_btn(panel, "Voronoi Domains", VoronoiDomainsToggle);
             spawn_toggle_btn(panel, "Voronoi Mist", VoronoiMistToggle);
             spawn_toggle_btn(panel, "Ymir cliffs (ground truth)", YmirCliffsToggle);
             spawn_toggle_btn(panel, "Ymir rivers (Strahler)", YmirRiversToggle);
@@ -178,7 +174,6 @@ pub fn handle_debug_panel_clicks(
     shore_types: Query<&Interaction, (Changed<Interaction>, With<ShoreTypesToggle>)>,
     chunk_bounds: Query<&Interaction, (Changed<Interaction>, With<ChunkBoundsToggle>)>,
     domain_hexes: Query<&Interaction, (Changed<Interaction>, With<DomainHexesToggle>)>,
-    voronoi_domains: Query<&Interaction, (Changed<Interaction>, With<VoronoiDomainsToggle>)>,
     voronoi_mist: Query<&Interaction, (Changed<Interaction>, With<VoronoiMistToggle>)>,
     ymir_cliffs: Query<&Interaction, (Changed<Interaction>, With<YmirCliffsToggle>)>,
     ymir_rivers: Query<&Interaction, (Changed<Interaction>, With<YmirRiversToggle>)>,
@@ -205,7 +200,6 @@ pub fn handle_debug_panel_clicks(
     toggle_on_press(&shore_types, &mut debug.hex_shore_types);
     toggle_on_press(&chunk_bounds, &mut debug.chunk_boundaries);
     toggle_on_press(&domain_hexes, &mut debug.domain_hexes);
-    toggle_on_press(&voronoi_domains, &mut debug.voronoi_domains);
     toggle_on_press(&voronoi_mist, &mut debug.voronoi_mist);
     toggle_on_press(&ymir_cliffs, &mut debug.ymir_cliffs);
     toggle_on_press(&ymir_rivers, &mut debug.ymir_rivers);
@@ -226,7 +220,6 @@ pub fn update_debug_button_visuals(
     q_st: Query<Entity, With<ShoreTypesToggle>>,
     q_cb: Query<Entity, With<ChunkBoundsToggle>>,
     q_dh: Query<Entity, With<DomainHexesToggle>>,
-    q_vd: Query<Entity, With<VoronoiDomainsToggle>>,
     q_vm: Query<Entity, With<VoronoiMistToggle>>,
     q_yc: Query<Entity, With<YmirCliffsToggle>>,
     q_yr: Query<Entity, With<YmirRiversToggle>>,
@@ -243,7 +236,6 @@ pub fn update_debug_button_visuals(
         (q_st.iter().next(), debug.hex_shore_types),
         (q_cb.iter().next(), debug.chunk_boundaries),
         (q_dh.iter().next(), debug.domain_hexes),
-        (q_vd.iter().next(), debug.voronoi_domains),
         (q_vm.iter().next(), debug.voronoi_mist),
         (q_yc.iter().next(), debug.ymir_cliffs),
         (q_yr.iter().next(), debug.ymir_rivers),
