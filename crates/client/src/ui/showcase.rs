@@ -13,6 +13,7 @@ use bevy::window::WindowResolution;
 use shared::grid::GridCell;
 use shared::atlas::BuildingAtlas;
 use shared::kit::BUILDINGS;
+use shared::wildlife::{Flock, FlockView};
 use shared::{BuildingCategoryEnum, BuildingTypeEnum, OrganizationType, ProfessionEnum};
 
 use super::fabric::FabricPlugin;
@@ -22,6 +23,8 @@ use super::screens::facts::{Person, Task};
 use super::screens::orders::Order;
 use super::screens::pages::Subject;
 use super::screens::beasts::Sign;
+use super::screens::field::{Fence, FieldSheet};
+use super::screens::flock::FlockSheet;
 use super::screens::sheet::{CellSheet, Offer, Page, Room};
 use super::screens::*;
 use super::systems::panels::auth::{login, register};
@@ -39,7 +42,7 @@ use crate::states::{GameView, Overlay};
 type Draw = fn(&mut ChildSpawnerCommands, &mut Kit);
 
 /// File name, close to the capture's, fabric tint, content.
-const SCREENS: [(&str, f32, Draw); 52] = [
+const SCREENS: [(&str, f32, Draw); 54] = [
     ("00_connexion", 0.0, login),
     ("00_compte", 0.0, register),
     ("00_personnage", 0.0, |p, kit| {
@@ -53,6 +56,8 @@ const SCREENS: [(&str, f32, Draw); 52] = [
     ("01_carte_alerte", 0.3, alert_screen),
     ("02_bandeau_reduit", 0.3, reduced_screen),
     ("04_fiche_case", 0.3, cell_screen),
+    ("04_fiche_champ", 0.3, field_screen),
+    ("04_fiche_bergerie", 0.3, fold_screen),
     ("05_fiche_atelier", 0.3, workshop_screen),
     ("05_fiche_moulin", 0.3, mill_screen),
     ("05_avant_un_ordre", 0.3, before_work_screen),
@@ -502,6 +507,7 @@ fn cell_sheet(theme: &Theme) -> CellSheet {
         offers: vec![],
         plan: None,
         field: None,
+        flock: None,
         beasts: vec![],
         tends: None,
     }
@@ -515,6 +521,49 @@ fn cell_screen(p: &mut ChildSpawnerCommands, kit: &mut Kit) {
             sign("renard", "Cerf × 9", "Mange, vers le nord-est"),
             sign("patte", "Traces : Loup", "environ 5, vers le sud, il y a 2 h"),
         ],
+        ..cell_sheet(&kit.theme.clone())
+    }
+    .draw(p, kit);
+}
+
+fn field_screen(p: &mut ChildSpawnerCommands, kit: &mut Kit) {
+    map_with(p, kit, Overlay::None, None);
+    let field = FieldSheet {
+        stage: Key::StageGreen.into(),
+        grown: Some(42),
+        left: Some("23 j".into()),
+        soil: 61,
+        harvest: Some((Key::Kilos.with(214), vec!["Mangé par les bêtes : −18\u{a0}%".into(), "Sol à 61 : −8\u{a0}%".into()])),
+        months: None,
+        rotation: Some(vec!["Trèfle".into()]),
+        fence: Fence::Possible { cost: Some(sample::cost("Bois", 30, 24)), why: Key::DeerEat.with(4) },
+        now: "Blé".into(),
+        choices: vec![],
+    };
+    CellSheet { title: "Champ : blé".into(), trees: None, gathers: vec![], can_build: false, field: Some(field), ..cell_sheet(&kit.theme.clone()) }
+        .draw(p, kit);
+}
+
+fn fold_screen(p: &mut ChildSpawnerCommands, kit: &mut Kit) {
+    map_with(p, kit, Overlay::None, None);
+    let view = FlockView {
+        cell: cell_at(0),
+        kind: Flock::Sheep,
+        count: 37,
+        fenced: false,
+        shepherd: true,
+        indoors: false,
+        alone: false,
+        raid: None,
+    };
+    CellSheet {
+        title: "Bergerie".into(),
+        about: Subject::Building(BuildingTypeEnum::Bergerie),
+        trees: None,
+        gathers: vec![],
+        can_build: false,
+        built: true,
+        flock: Some(FlockSheet { view, fence: Some(sample::cost("Bois", 20, 24)) }),
         ..cell_sheet(&kit.theme.clone())
     }
     .draw(p, kit);

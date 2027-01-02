@@ -34,6 +34,7 @@ pub struct Facts<'w> {
     pub stock: Res<'w, InventoryCache>,
     pub outlook: Res<'w, Outlook>,
     pub wildlife: Res<'w, Wildlife>,
+    pub flocks: Res<'w, Flocks>,
     atlas: Res<'w, BuildingAtlas>,
     portraits: Res<'w, Portraits>,
     assets: Res<'w, AssetServer>,
@@ -317,6 +318,12 @@ impl Facts<'_> {
 
     pub fn recipe(&self, id: i32) -> String {
         self.game.recipe_name(id, FRENCH)
+    }
+
+    /// What fences are made of, when the server has told of it.
+    pub fn wood(&self) -> Option<i32> {
+        let wood = shared::ResourceSpecificTypeEnum::Wood.to_id();
+        self.game.harvest_yields.iter().find(|y| y.resource_specific_type_id == wood).map(|y| y.result_item_id)
     }
 
     /// How many of an item the lord and their farms have, of this quality at least: that is where

@@ -31,5 +31,5 @@ pub use streaming_config::StreamingConfig;
 pub use unit_work_state::UnitWorkState;
 pub use units_cache::UnitsCache;
 pub use units_data_cache::UnitsDataCache;
-pub use wildlife::Wildlife;
+pub use wildlife::{Flocks, Wildlife};
 pub use world_cache::WorldCache;

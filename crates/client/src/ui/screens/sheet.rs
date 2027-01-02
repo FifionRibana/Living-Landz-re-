@@ -11,6 +11,7 @@ use shared::grid::{GridCell, GridConfig};
 use shared::kit::{BUILDINGS, Manner};
 use shared::land::{NoRoom, choose};
 use shared::protocol::people::Outcome;
+use shared::wildlife::HUNT_LUCK;
 use shared::{
     BiomeTypeEnum, BuildingCategoryEnum, BuildingTypeEnum, ResourceSpecificTypeEnum, ShoreType, StreetData,
 };
@@ -18,6 +19,7 @@ use shared::{
 use super::facts::{Facts, Task, now};
 use super::beasts::{self, Sign};
 use super::field::{self, FieldSheet};
+use super::flock::{self, FlockSheet};
 use super::frame::{line, spacer};
 use super::orders::{Order, workers};
 use super::outlook::{Told, told, value};
@@ -115,6 +117,7 @@ pub struct CellSheet {
     pub offers: Vec<Offer>,
     pub plan: Option<Plan>,
     pub field: Option<FieldSheet>,
+    pub flock: Option<FlockSheet>,
     /// Of the wild animals.
     pub beasts: Vec<Sign>,
     /// The cells that a farm works, when it is one.
@@ -333,6 +336,7 @@ pub(super) fn update(
             offers: offers(&facts, &nav, kind, |kind| rooms.get(&facts, &grid.layout, cell, kind)),
             plan: plan(&facts, &nav, cell, &chosen),
             field: field::read(&facts, &grid, &cell, nav.page == Page::Rotation),
+            flock: flock::read(&facts, &cell),
             beasts: beasts::read(&facts, &grid, &cell),
             tends: building.filter(|_| kind == Some(BuildingTypeEnum::Ferme)).map(|farm| {
                 let mine = |field: &&Field| field.farm == Some(farm.base_data.id);
@@ -377,7 +381,7 @@ fn plan(facts: &Facts, nav: &Nav, cell: GridCell, chosen: &UnitSelectionState) -
                 .clone()
                 .find(|y| y.resource_specific_type_id == resource.to_id())?;
             (
-                Key::Gather.with(facts.item(found.result_item_id)),
+                gathering(resource, &facts.item(found.result_item_id)),
                 Subject::Item(found.result_item_id),
                 "arbre",
                 0,
@@ -454,6 +458,14 @@ fn expected((least, most): (f64, f64)) -> String {
     })
 }
 
+/// Hunting takes an animal of a herd around, rather than what lies there.
+fn gathering(resource: ResourceSpecificTypeEnum, item: &str) -> String {
+    match resource {
+        ResourceSpecificTypeEnum::Game => Key::Hunt.into(),
+        _ => Key::Gather.with(item),
+    }
+}
+
 /// What the land or a building gives. The server gathers anything anywhere: only offer what is
 /// really there.
 pub fn resources(
@@ -524,7 +536,7 @@ pub fn build_offer(facts: &Facts, kind: BuildingTypeEnum) -> Offer {
     }
 }
 
-fn cost(facts: &Facts, item: i32, need: i32, least: f64) -> Cost {
+pub(super) fn cost(facts: &Facts, item: i32, need: i32, least: f64) -> Cost {
     Cost {
         item,
         name: facts.item(item),
@@ -753,6 +765,9 @@ impl CellSheet {
         if let Some(field) = &self.field {
             field.draw(p, theme);
         }
+        if let Some(flock) = &self.flock {
+            flock.draw(p, theme);
+        }
         for sign in &self.beasts {
             sign.draw(p, theme);
         }
@@ -775,10 +790,13 @@ impl CellSheet {
                     ..column(-1.0)
                 })
                 .with_children(|p| {
-                    p.spawn(theme.bold(Key::Gather.with(name), 15.0, theme::TEXT));
+                    p.spawn(theme.bold(gathering(*resource, name), 15.0, theme::TEXT));
                     time_left(p, theme, time);
                 });
-                tag(p, theme, format!("+{quantity}"));
+                tag(p, theme, match resource {
+                    ResourceSpecificTypeEnum::Game => Key::HuntLuck.with((HUNT_LUCK * 100.0).round()),
+                    _ => format!("+{quantity}"),
+                });
             });
             if self.someone_here {
                 line.insert((
@@ -1254,6 +1272,14 @@ pub(super) fn slot<'a>(
         fill(p);
     });
     line
+}
+
+/// What something takes, on the right of its line: red when there is not enough.
+pub(super) fn price(p: &mut ChildSpawnerCommands, theme: &Theme, cost: &Option<Cost>) {
+    if let Some(cost) = cost {
+        let ink = if cost.have < cost.need { theme::BAD } else { theme::TEXT };
+        p.spawn(theme.bold(format!("{} × {}", cost.need, cost.name), 15.0, ink));
+    }
 }
 
 /// A task with its people: its name, the bar, when it ends.

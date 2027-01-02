@@ -26,7 +26,7 @@ use shared::wildlife::{Track, WILDLIFE, look};
 use crate::camera::MainCamera;
 use crate::networking::client::game_client::world_name;
 use crate::rendering::houses::{self, BuiltGround, ShadowMaterial};
-use crate::state::resources::{Wildlife, WorldCache};
+use crate::state::resources::{Flocks, Wildlife, WorldCache};
 use crate::states::AppState;
 use atlas::{BeastAtlas, Loading, Picture, Pose, picture};
 use material::{BadgeMaterial, BeastMaterial};
@@ -46,7 +46,10 @@ pub struct BeastsPlugin;
 impl Plugin for BeastsPlugin {
     fn build(&self, app: &mut App) {
         drawing(app, in_state(AppState::InGame));
-        app.add_systems(OnExit(AppState::InGame), |mut wildlife: ResMut<Wildlife>| wildlife.0 = default());
+        app.add_systems(OnExit(AppState::InGame), |mut wildlife: ResMut<Wildlife>, mut flocks: ResMut<Flocks>| {
+            wildlife.0 = default();
+            flocks.0 = default();
+        });
     }
 }
 
@@ -54,6 +57,7 @@ impl Plugin for BeastsPlugin {
 fn drawing<M>(app: &mut App, playing: impl SystemCondition<M> + Clone) {
     app.add_plugins((Material2dPlugin::<BeastMaterial>::default(), Material2dPlugin::<BadgeMaterial>::default()))
         .init_resource::<Wildlife>()
+        .init_resource::<Flocks>()
         .init_resource::<Walks>()
         .add_systems(Startup, atlas::load)
         .add_systems(

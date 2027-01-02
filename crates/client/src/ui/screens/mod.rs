@@ -29,6 +29,7 @@ pub mod events;
 pub mod facts;
 pub mod families;
 pub mod field;
+pub mod flock;
 pub mod fields;
 pub mod frame;
 pub mod header;

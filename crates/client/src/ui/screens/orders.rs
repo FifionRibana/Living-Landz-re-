@@ -4,7 +4,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use shared::constants::CHUNK_SIZE;
 use shared::grid::{GridCell, GridConfig};
-use shared::protocol::messages::{DebugTimeMsg, EquipItemMsg, PaintFieldsMsg, SetRotationMsg, TendFieldsMsg};
+use shared::protocol::messages::{DebugTimeMsg, EquipItemMsg, PaintFieldsMsg, ProtectMsg, Protection, SetRotationMsg, TendFieldsMsg};
 use shared::{BuildingTypeEnum, Manner, ProfessionEnum, ResourceSpecificTypeEnum, TerrainChunkId, UpkeepRule};
 
 use super::question::{Question, Work};
@@ -53,6 +53,8 @@ pub enum Order {
     Equip(EquipItemMsg),
     /// When the craftsmen of the domain repair by themselves.
     Upkeep(UpkeepRule),
+    /// Keep the wild animals away from the flock or the field.
+    Protect(Protection),
 }
 
 #[derive(SystemParam)]
@@ -74,6 +76,7 @@ pub(super) struct Orders<'w> {
     stops: MessageWriter<'w, SendStopWork>,
     equips: MessageWriter<'w, SendEquipItem>,
     upkeeps: MessageWriter<'w, SendSetUpkeep>,
+    guards: MessageWriter<'w, SendProtect>,
     question: ResMut<'w, Question>,
 }
 
@@ -234,6 +237,9 @@ pub(super) fn send(
                 orders.rotations.write(SendSetRotation(SetRotationMsg { cell, rotation }));
                 // The page stays open: there may be more to change.
                 continue;
+            }
+            Order::Protect(what) => {
+                orders.guards.write(SendProtect(ProtectMsg { cell, what }));
             }
             Order::Explore => {
                 orders.explores.write(SendActionExplore {
