@@ -1,9 +1,8 @@
 //! The fights, `combat.*`: written at the end of each turn, so that they go on after a stop.
 
 use serde::Serialize;
-use serde::de::DeserializeOwned;
 use shared::EquipmentSlotEnum;
-use shared::combat::{COMBAT, Event, Severity};
+use shared::combat::{COMBAT, Severity};
 use shared::grid::GridCell;
 use shared::protocol::combat::Stance;
 use sqlx::types::Json;
@@ -151,10 +150,10 @@ pub async fn domain_of(db: &mut PgConnection, lord: u64) -> Result<Option<String
         .await
 }
 
-/// Opens a fight, if none of these people is in another one. `people`: with their side. A `rival`
-/// makes it a duel.
+/// Opens a fight, if none of these people is in another one. `people`: with their side.
 pub async fn open_fight(
     pool: &PgPool,
+    kind: &str,
     player: u64,
     rival: Option<u64>,
     seed: i64,
@@ -172,7 +171,7 @@ pub async fn open_fight(
     .bind(cell.q)
     .bind(cell.r)
     .bind(text(state)?)
-    .bind(if rival.is_some() { "duel" } else { "beast" })
+    .bind(kind)
     .bind(rival.map(|id| id as i64))
     .fetch_one(&mut *tx)
     .await?;
@@ -192,7 +191,7 @@ pub async fn save_turn(
     fight: i64,
     turn: u32,
     orders: &impl Serialize,
-    events: &[Event],
+    events: &impl Serialize,
     state: &impl Serialize,
 ) -> Result<(), sqlx::Error> {
     let mut tx = pool.begin().await?;
@@ -203,7 +202,7 @@ pub async fn save_turn(
     .bind(fight)
     .bind(turn as i32)
     .bind(text(orders)?)
-    .bind(text(&events)?)
+    .bind(text(events)?)
     .execute(&mut *tx)
     .await?;
     sqlx::query("UPDATE combat.fights SET turn = $2, state = $3::jsonb WHERE id = $1 AND ended_at IS NULL")
@@ -256,14 +255,11 @@ pub async fn stop_fight(pool: &PgPool, fight: i64) -> Result<(), sqlx::Error> {
     tx.commit().await
 }
 
-/// The fights that a stop of the server cut short. Nothing in place of a state that this server
-/// cannot read.
-pub async fn running_fights<S: DeserializeOwned>(pool: &PgPool) -> Result<Vec<(i64, Option<S>)>, sqlx::Error> {
-    let rows: Vec<(i64, String)> =
-        sqlx::query_as("SELECT id, state::text FROM combat.fights WHERE ended_at IS NULL ORDER BY id")
-            .fetch_all(pool)
-            .await?;
-    Ok(rows.into_iter().map(|(id, state)| (id, serde_json::from_str(&state).ok())).collect())
+/// The fights that a stop of the server cut short: their number, their kind and their state.
+pub async fn running_fights(pool: &PgPool) -> Result<Vec<(i64, String, String)>, sqlx::Error> {
+    sqlx::query_as("SELECT id, kind, state::text FROM combat.fights WHERE ended_at IS NULL ORDER BY id")
+        .fetch_all(pool)
+        .await
 }
 
 /// What happened while the player was away, told once.

@@ -335,6 +335,9 @@ pub async fn remember(
             ("fight", json!({ "foe": foe, "count": count, "won": won, "wound": wound }))
         }
         LifeEvent::Duel { rival, won, wound } => ("duel", json!({ "name": rival, "won": won, "wound": wound })),
+        LifeEvent::Battle { against, won, wound } => {
+            ("battle", json!({ "name": against, "won": won, "wound": wound }))
+        }
     };
     sqlx::query("INSERT INTO units.life_events (unit_id, kind, data) VALUES ($1, $2, $3::jsonb)")
         .bind(unit_id as i64)
@@ -392,6 +395,11 @@ pub async fn load_stories(
             },
             "duel" => LifeEvent::Duel {
                 rival: name()?,
+                won: row.get::<Option<bool>, _>("won")?,
+                wound: row.get::<Option<Severity>, _>("wound")?,
+            },
+            "battle" => LifeEvent::Battle {
+                against: name()?,
                 won: row.get::<Option<bool>, _>("won")?,
                 wound: row.get::<Option<Severity>, _>("wound")?,
             },

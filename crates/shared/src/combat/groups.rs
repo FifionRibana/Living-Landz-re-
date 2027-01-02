@@ -767,9 +767,10 @@ impl Fighter {
             will: whole(|one| one.stats.will),
             presence: whole(|one| one.stats.presence),
         };
+        // As they are: those who were hurt before make it weaker.
+        (one.max_life, one.max_breath) = (whole(|one| one.life).max(1), whole(|one| one.max_breath));
         one.level = mean(&|one| one.level);
         one.ranged_level = mean(&|one| one.ranged_level);
-        (one.max_life, one.max_breath) = (whole(|one| one.max_life), whole(|one| one.max_breath));
         (one.life, one.breath) = (one.max_life, one.max_breath);
         one.damage = mean(&|one| one.damage);
         one.armor = mean(&|one| one.armor);

@@ -6,7 +6,7 @@ use crate::protocol::{
         ExplorationChannel, ReliableGameChannel,
     },
     components::{LordLook, LordPosition, OwnedByPlayer},
-    combat::{ChallengeMsg, FightChoiceMsg, FightMsg, SetStanceMsg},
+    combat::{BattleMsg, ChallengeMsg, FightChoiceMsg, FightMsg, SetStanceMsg, SetTroopMsg, TroopsMsg},
     people::{ForecastMsg, PeopleMsg, RequestForecastMsg, RequestPeopleMsg},
     messages::{
         ActionBuildBuildingMsg, ActionBuildRoadMsg, ActionCompletedMsg, ActionCraftResourceMsg,
@@ -120,6 +120,12 @@ impl Plugin for ProtocolPlugin {
             .add_direction(NetworkDirection::ServerToClient);
         app.register_message::<FlocksMsg>()
             .add_direction(NetworkDirection::ServerToClient);
+        app.register_message::<BattleMsg>()
+            .add_direction(NetworkDirection::ServerToClient);
+        app.register_message::<TroopsMsg>()
+            .add_direction(NetworkDirection::ServerToClient);
+        app.register_message::<SetTroopMsg>()
+            .add_direction(NetworkDirection::ClientToServer);
         app.register_message::<FightMsg>()
             .add_direction(NetworkDirection::ServerToClient);
         app.register_message::<FightChoiceMsg>()

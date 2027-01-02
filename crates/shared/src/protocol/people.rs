@@ -91,6 +91,8 @@ pub enum LifeEvent {
     Fight { foe: String, count: u16, won: bool, wound: Severity },
     /// Of honour, against another lord.
     Duel { rival: String, won: bool, wound: Severity },
+    /// In a group, against the people of someone.
+    Battle { against: String, won: bool, wound: Severity },
 }
 
 /// Someone in a family: alive or dead, child or grown-up.
