@@ -468,3 +468,45 @@ fn one_in_three_dies_of_a_fall_without_a_healer() {
     }
     assert_eq!(aftermath(&one, false, true, &mut dice), Aftermath::Wounded(Severity::Severe, 30));
 }
+
+#[test]
+fn a_duel_stops_at_a_fifth_of_the_life_and_never_kills() {
+    let mut strong = Person { stats: stats([18, 14, 11, 11, 11, 11]), level: 15.0, ..ordinary() };
+    strong.weapon = COMBAT.weapon("warAxe").unwrap();
+    let (mut ends, mut turns) = ([0; 3], 0);
+    for seed in 1..=2000 {
+        let mut fight = Fight::duel([Fighter::person(&strong), Fighter::person(&ordinary())], seed);
+        play(&mut fight, 60, Fight::habit, usual);
+        turns += fight.turn;
+        for one in &fight.fighters {
+            assert!(f64::from(one.life) >= 0.2 * f64::from(one.max_life), "{one:?}");
+            let Aftermath::Wounded(severity, days) = after_duel(one, false) else { panic!("dead") };
+            assert!(severity <= Severity::Light && days <= 3);
+        }
+        let standing: Vec<bool> = fight.fighters.iter().map(Fighter::stands).collect();
+        let end = match standing[..] {
+            [true, false] => 0,
+            [false, true] => 1,
+            _ => 2,
+        };
+        ends[end] += 1;
+        if fight.fighters[1].is_down() {
+            assert!(matches!(fight.log.last(), Some(Event { on: Some(1), what: What::Down, .. })));
+        }
+    }
+    println!("{ends:?}, {} turns", f64::from(turns) / 2000.0);
+    assert!(ends[0] > 1500 && ends[2] == 0, "{ends:?}");
+
+    let hurt = Fighter { life: 90, max_life: 100, ..Fighter::person(&ordinary()) };
+    assert_eq!(after_duel(&hurt, false), Aftermath::Wounded(Severity::None, 0));
+}
+
+#[test]
+fn equals_win_as_many_duels() {
+    let wins = |seed| {
+        let mut fight = Fight::duel([Fighter::person(&ordinary()), Fighter::person(&ordinary())], seed);
+        play(&mut fight, 60, Fight::habit, usual);
+        f64::from(fight.fighters[0].stands())
+    };
+    near("equals in a duel of honour", 100.0 * mean(DUELS, wins), 50.0, 2.0);
+}

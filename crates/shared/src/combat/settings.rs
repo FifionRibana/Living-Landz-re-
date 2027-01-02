@@ -465,6 +465,8 @@ pub struct Down {
     pub beaten_too_hard: f64,
     /// How much faster a healer makes a wound heal.
     pub healer_speed: f64,
+    /// The part of the life at which a duel stops.
+    pub duel_stops_at: f64,
 }
 
 /// Points of stress that a fight leaves.

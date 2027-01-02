@@ -33,6 +33,9 @@ pub struct Fighter {
     /// Under zero, they were beaten harder than needed.
     pub life: i32,
     pub max_life: i32,
+    /// Life never goes lower, and who comes down to it is beaten: nothing but in a duel.
+    #[serde(default)]
+    pub floor: i32,
     pub breath: i32,
     pub max_breath: i32,
     pub damage: f64,
@@ -78,6 +81,7 @@ impl Fighter {
             ranged_level: person.ranged_level,
             life,
             max_life: life,
+            floor: 0,
             breath: 0,
             max_breath: 0,
             damage: weapon.damage * settings.quality.effect(person.quality),
@@ -151,7 +155,11 @@ impl Fighter {
     }
 
     pub fn stands(&self) -> bool {
-        self.life > 0 && !self.fled && !self.yielded
+        !self.is_down() && !self.fled && !self.yielded
+    }
+
+    pub fn is_down(&self) -> bool {
+        self.life <= self.floor
     }
 
     /// The part of the life that is left.

@@ -99,6 +99,22 @@ impl Fight {
         }
     }
 
+    /// A duel of honour: it stops before anyone is in danger.
+    pub fn duel(mut pair: [Fighter; 2], seed: i64) -> Self {
+        for (side, one) in pair.iter_mut().enumerate() {
+            one.side = side as u8;
+            one.floor = (COMBAT.down.duel_stops_at * f64::from(one.max_life)).ceil() as i32;
+        }
+        Self::new(pair.into(), seed, 0)
+    }
+
+    /// The place of the one who strikes first if everyone does the same, chance aside.
+    pub fn quickest(&self) -> Option<usize> {
+        let quick = |i: &usize| initiative(&self.fighters[*i], Action::Strike, 0.5);
+        let standing = (0..self.fighters.len()).filter(|i| self.fighters[*i].stands());
+        standing.max_by(|a, b| quick(a).total_cmp(&quick(b)).then(b.cmp(a)))
+    }
+
     pub fn seed(&self) -> i64 {
         self.dice.seed()
     }
@@ -354,10 +370,10 @@ impl Fight {
                 // A feint is only worth something against someone who moves.
                 if action.rule().opens.contains(&reaction) {
                     target.get(State::Exposed);
-                } else if let Some(state) = end.gives.filter(|_| target.life > 0) {
+                } else if let Some(state) = end.gives.filter(|_| !target.is_down()) {
                     target.get(state);
                 }
-                let stands = target.life > 0;
+                let stands = !target.is_down();
                 if let Some(state) = end.foe_gets {
                     self.fighters[i].get(state);
                 }
@@ -371,7 +387,7 @@ impl Fight {
         strike.life = self.fighters[j].life;
         self.note(Some(i), Some(j), What::Strike(strike));
         for (by, on) in [(i, j), (j, i)] {
-            if self.fighters[on].life <= 0 {
+            if self.fighters[on].is_down() {
                 self.note(Some(by), Some(on), What::Down);
             }
         }
@@ -387,6 +403,9 @@ impl Fight {
         }
         let one = &mut self.fighters[i];
         one.life -= lost;
+        if one.floor > 0 {
+            one.life = one.life.max(one.floor);
+        }
         one.wear.armor += u32::from(one.armor > 0.0);
         lost
     }

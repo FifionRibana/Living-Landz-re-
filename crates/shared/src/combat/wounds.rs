@@ -20,7 +20,17 @@ pub fn aftermath(one: &Fighter, healer: bool, spared: bool, dice: &mut Dice) -> 
         }
     }
     let lost = if one.life > 0 { 1.0 - one.health() } else { 1.0 };
-    let wound = COMBAT.wounds.iter().rfind(|wound| wound.lost_from <= lost).unwrap();
-    let days = wound.days / if healer { down.healer_speed } else { 1.0 };
+    hurt(lost, healer, Severity::Severe)
+}
+
+/// A duel of honour leaves a light wound at worst.
+pub fn after_duel(one: &Fighter, healer: bool) -> Aftermath {
+    hurt(1.0 - one.health(), healer, Severity::Light)
+}
+
+fn hurt(lost: f64, healer: bool, worst: Severity) -> Aftermath {
+    let fits = |wound: &&WoundRule| wound.lost_from <= lost && wound.slug <= worst;
+    let wound = COMBAT.wounds.iter().rfind(fits).unwrap();
+    let days = wound.days / if healer { COMBAT.down.healer_speed } else { 1.0 };
     Aftermath::Wounded(wound.slug, days.round_ties_even() as u32)
 }
