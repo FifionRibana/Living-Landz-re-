@@ -27,6 +27,13 @@ pub struct Expansion {
     guess_slow: f64,
     pub food_per_person_day: f64,
     refund_when_taken: f64,
+    /// For each parcel, to keep it.
+    pub(super) upkeep_hours_per_week: super::keeping::Hours,
+    /// People go and guard a parcel when what was done there lasts less than that.
+    pub(super) guard_ahead_days: f64,
+    pub condition_lost_per_week: f64,
+    pub(super) condition_back_per_week: f64,
+    pub(super) contestable_below: f64,
     /// The level from which a surveyor says what grows there.
     pub clue_level: f64,
 }

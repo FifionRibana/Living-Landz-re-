@@ -87,6 +87,7 @@
    "per_step": 1.35,
    "step_from": 1
   },
+  "guard_ahead_days": 3.5,
   "condition_lost_per_week": 25,
   "condition_back_per_week": 40,
   "contestable_below": 1,

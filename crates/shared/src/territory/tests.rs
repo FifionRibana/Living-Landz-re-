@@ -243,3 +243,105 @@ fn what_is_missing_is_told_in_words() {
     assert_eq!(told, "Il manque encore 1 habitant, 3 logis et 8 jours");
     assert_eq!(has(70.0, 7.0, 9.0).lacks(&needed).unwrap(), "Il manque encore 1 jour");
 }
+
+/// Made by `tests/data/ranks.py` with the reference.
+#[derive(Deserialize)]
+struct Ranks {
+    ranks: Vec<Asks>,
+    hours: Vec<f64>,
+    states: Vec<Weeks>,
+}
+
+#[derive(Deserialize)]
+struct Asks {
+    rank: Rank,
+    people: u32,
+    built: Vec<String>,
+    /// Nothing at the last rank.
+    missing: Option<Vec<(String, u32, u32)>>,
+}
+
+#[derive(Deserialize)]
+struct Weeks {
+    paid: Vec<bool>,
+    condition: Vec<f64>,
+    contestable: Vec<bool>,
+}
+
+fn ranks() -> Ranks {
+    serde_json::from_str(include_str!("../../tests/data/ranks.json")).unwrap()
+}
+
+#[test]
+fn a_rank_asks_for_what_the_reference_says() {
+    for one in ranks().ranks {
+        let built = one.built.iter().map(|slug| named(slug).unwrap()).collect();
+        let missing = one.rank.next().map(|next| {
+            let all = conditions(next, one.people, &built);
+            let name = |what| match what {
+                Asked::People => "people".to_string(),
+                Asked::Building(kind) => settings::slug(kind),
+                Asked::Workshops => "workshops".to_string(),
+            };
+            all.iter().filter(|one| !one.is_met()).map(|one| (name(one.what), one.has, one.needs)).collect::<Vec<_>>()
+        });
+        assert_eq!(missing, one.missing);
+    }
+}
+
+#[test]
+fn a_parcel_goes_bad_and_gets_better_as_in_the_reference() {
+    const WEEK: f64 = 7.0 * 86400.0;
+    let reference = ranks();
+    for (steps, hours) in (0..).zip(reference.hours) {
+        assert!((hours_a_week(steps) - hours).abs() < 1e-9);
+    }
+    for weeks in reference.states {
+        let mut keep = Keep { condition: 100.0, at: 0.0, until: 0.0 };
+        for (week, paid) in weeks.paid.iter().enumerate() {
+            let start = week as f64 * WEEK;
+            if *paid {
+                keep.guard(start, WEEK, hours_a_week(2), 2);
+            }
+            keep.pass(start + WEEK, WEEK);
+            assert!((keep.condition - weeks.condition[week]).abs() < 1e-6, "{keep:?}");
+            assert_eq!(is_contestable(keep.condition), weeks.contestable[week]);
+        }
+    }
+    // The first parcel never asks for anything.
+    assert!(!Keep { condition: 100.0, at: 0.0, until: 0.0 }.is_due(WEEK, WEEK, 0));
+    // Half a week ahead, and no hour is lost.
+    let mut keep = Keep { condition: 50.0, at: 0.0, until: 0.0 };
+    assert!(keep.is_due(0.0, WEEK, 1));
+    keep.guard(0.0, WEEK, 6.0, 1);
+    assert!(!keep.is_due(0.4 * WEEK, WEEK, 1) && keep.is_due(0.6 * WEEK, WEEK, 1));
+    keep.guard(0.6 * WEEK, WEEK, 3.0, 1);
+    assert!((keep.until - 1.5 * WEEK).abs() < 1.0);
+}
+
+#[test]
+fn a_rank_comes_with_time_and_goes_with_time() {
+    const DAY: f64 = 86400.0;
+    let built = ["placeMarche", "lieuDeCulte", "forge", "tannerie"].map(|slug| named(slug).unwrap()).into();
+    let mut climb = Climb { rank: Rank::Hamlet, ready_since: None, short_since: None };
+    climb.pass(0.0, DAY, 200, &built);
+    climb.pass(13.9 * DAY, DAY, 200, &built);
+    assert_eq!((climb.rank, climb.rises_at(DAY)), (Rank::Hamlet, Some(14.0 * DAY)));
+    // One leaves: all is to be held again.
+    climb.pass(13.95 * DAY, DAY, 199, &built);
+    climb.pass(14.0 * DAY, DAY, 200, &built);
+    assert_eq!(climb.rises_at(DAY), Some(28.0 * DAY));
+    climb.pass(28.0 * DAY, DAY, 200, &built);
+    assert_eq!(climb, Climb { rank: Rank::Village, ready_since: None, short_since: None });
+    // Without its buildings it stays, and with four people out of five too.
+    climb.pass(30.0 * DAY, DAY, 160, &Default::default());
+    assert_eq!(climb.falls_at(DAY), None);
+    climb.pass(31.0 * DAY, DAY, 159, &built);
+    climb.pass(60.9 * DAY, DAY, 159, &built);
+    assert_eq!(climb.rank, Rank::Village);
+    climb.pass(61.0 * DAY, DAY, 159, &built);
+    assert_eq!(climb.rank, Rank::Hamlet);
+    // Nothing is under a hamlet.
+    climb.pass(200.0 * DAY, DAY, 0, &built);
+    assert_eq!((climb.rank, climb.falls_at(DAY)), (Rank::Hamlet, None));
+}

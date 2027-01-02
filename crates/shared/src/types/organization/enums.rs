@@ -18,6 +18,8 @@ pub enum OrganizationType {
     Duchy = 7,
     Kingdom = 8,
     Empire = 9,
+    /// The largest of the settlements, after the city.
+    Metropolis = 10,
 
     // Religious (20-39)
     Chapel = 20,
@@ -65,6 +67,7 @@ impl OrganizationType {
             7 => Self::Duchy,
             8 => Self::Kingdom,
             9 => Self::Empire,
+            10 => Self::Metropolis,
 
             20 => Self::Chapel,
             21 => Self::Church,
@@ -105,6 +108,7 @@ impl OrganizationType {
             Self::Duchy => "Duchy".to_string(),
             Self::Kingdom => "Kingdom".to_string(),
             Self::Empire => "Empire".to_string(),
+            Self::Metropolis => "Metropolis".to_string(),
 
             Self::Chapel => "Chapel".to_string(),
             Self::Church => "Church".to_string(),
@@ -137,7 +141,7 @@ impl OrganizationType {
     pub fn category(&self) -> OrganizationCategory {
         match self {
             Self::Hamlet | Self::Village | Self::Town | Self::City |
-            Self::Barony | Self::County | Self::Duchy | Self::Kingdom | Self::Empire => {
+            Self::Barony | Self::County | Self::Duchy | Self::Kingdom | Self::Empire | Self::Metropolis => {
                 OrganizationCategory::Territorial
             }
             Self::Chapel | Self::Church | Self::Abbey | Self::Diocese |

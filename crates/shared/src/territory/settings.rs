@@ -1,7 +1,7 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::Expansion;
 use crate::BuildingTypeEnum;
@@ -16,7 +16,10 @@ pub struct Territory {
     pub placement: Placement,
     pub parcels: Cut,
     pub expansion: Expansion,
-    pub ranks: Vec<RankName>,
+    pub ranks: Vec<RankRule>,
+    pub(super) promotion: Promotion,
+    /// Those that a rank counts.
+    pub(super) workshops: HashSet<BuildingTypeEnum>,
     pub buildings: HashMap<BuildingTypeEnum, Needs>,
     pub(super) refusals: HashMap<String, String>,
     pub(super) ground: HashMap<Ground, String>,
@@ -63,7 +66,7 @@ pub struct StreetFactor {
     pub dirt: f64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Rank {
     Hamlet,
@@ -73,10 +76,25 @@ pub enum Rank {
     City,
 }
 
-#[derive(Debug, Deserialize)]
-pub struct RankName {
+/// What it takes to have a rank.
+#[derive(Debug)]
+pub struct RankRule {
     pub slug: Rank,
     pub name_fr: String,
+    pub(super) people: u32,
+    pub(super) needs: Vec<BuildingTypeEnum>,
+    /// How many different ones.
+    pub(super) workshops: u32,
+}
+
+#[derive(Debug, Deserialize)]
+pub(super) struct Promotion {
+    /// The conditions have to be held for so long.
+    pub automatic_after_days: f64,
+    /// The part of its people under which a domain may lose its rank…
+    pub fall_below: f64,
+    /// …after so long.
+    pub grace_days: f64,
 }
 
 /// What a building asks of its cell.
@@ -113,10 +131,22 @@ fn read(file: &str) -> Result<Territory, String> {
         placement: Placement,
         parcels: Cut,
         expansion: Expansion,
-        ranks: Vec<RankName>,
+        ranks: Vec<RankEntry>,
+        promotion: Promotion,
+        workshops: Vec<String>,
         refusals: HashMap<String, String>,
         ground_fr: HashMap<Ground, String>,
         buildings: Vec<Entry>,
+    }
+    #[derive(Deserialize)]
+    struct RankEntry {
+        slug: Rank,
+        name_fr: String,
+        people: u32,
+        #[serde(default)]
+        needs: Vec<String>,
+        #[serde(default)]
+        workshops: u32,
     }
     #[derive(Deserialize)]
     struct Entry {
@@ -125,6 +155,15 @@ fn read(file: &str) -> Result<Territory, String> {
         needs: Needs,
     }
     let file: File = serde_json::from_str(file).map_err(|e| e.to_string())?;
+    let kind = |name: &String| {
+        BuildingTypeEnum::iter().find(|kind| slug(*kind) == *name).ok_or_else(|| format!("{name}: no such building"))
+    };
+    let rule = |one: RankEntry| {
+        let needs = one.needs.iter().map(kind).collect::<Result<_, _>>()?;
+        Ok(RankRule { slug: one.slug, name_fr: one.name_fr, people: one.people, needs, workshops: one.workshops })
+    };
+    let ranks: Vec<RankRule> = file.ranks.into_iter().map(rule).collect::<Result<_, String>>()?;
+    let workshops = file.workshops.iter().map(kind).collect::<Result<_, _>>()?;
     let mut needs: HashMap<_, _> = file.buildings.into_iter().map(|one| (one.slug, one.needs)).collect();
     let mut buildings = HashMap::new();
     for kind in BuildingTypeEnum::iter() {
@@ -137,7 +176,9 @@ fn read(file: &str) -> Result<Territory, String> {
             placement: file.placement,
             parcels: file.parcels,
             expansion: file.expansion,
-            ranks: file.ranks,
+            ranks,
+            promotion: file.promotion,
+            workshops,
             buildings,
             refusals: file.refusals,
             ground: file.ground_fr,

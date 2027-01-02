@@ -58,11 +58,7 @@ impl Refusal {
             Self::OtherDomain => ("OtherDomain", owner),
             Self::Outside => ("Outside", ""),
             Self::Occupied => ("Occupied", ""),
-            Self::Rank(rank) => {
-                let rank = TERRITORY.ranks.iter().find(|one| one.slug == rank);
-                let rank = rank.map_or(String::new(), |one| one.name_fr.to_lowercase());
-                return TERRITORY.refusals["Rank"].replace("{}", &rank);
-            }
+            Self::Rank(rank) => return TERRITORY.refusals["Rank"].replace("{}", &rank.name().to_lowercase()),
             Self::Ground(ground) => ("Ground", TERRITORY.ground[&ground].as_str()),
             Self::NoStreet => ("NoStreet", ""),
             Self::TooDeep => ("TooDeep", ""),
