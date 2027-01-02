@@ -15,6 +15,10 @@ impl Dice {
         Self { seed, drawn: 0 }
     }
 
+    pub fn seed(&self) -> i64 {
+        self.seed
+    }
+
     /// From 0 to 1.
     pub fn roll(&mut self) -> f64 {
         self.drawn += 1;
@@ -35,7 +39,7 @@ pub struct Fight {
     pub fighters: Vec<Fighter>,
     pub turn: u32,
     pub log: Vec<Event>,
-    pub(super) dice: Dice,
+    pub dice: Dice,
     /// Steps before they touch, from 0 to 2. Only archers act from afar.
     gap: u8,
     /// How many blows each one received in this turn.
@@ -95,6 +99,10 @@ impl Fight {
         }
     }
 
+    pub fn seed(&self) -> i64 {
+        self.dice.seed()
+    }
+
     /// Whether only one side is left, or none.
     pub fn is_over(&self) -> bool {
         let mut sides = self.fighters.iter().filter(|one| one.stands()).map(|one| one.side);
@@ -104,6 +112,18 @@ impl Fight {
 
     pub fn is_continuous(&self) -> bool {
         matches!(self.pace, Pace::Continuous { .. })
+    }
+
+    /// Whether someone had better choose: more enemies than people, or one worth several.
+    pub fn is_dangerous(&self, side: u8) -> bool {
+        let standing = |ours: bool| self.fighters.iter().filter(move |one| one.stands() && (one.side == side) == ours);
+        standing(false).count() > standing(true).count()
+            || standing(false).any(|one| one.foe.as_deref().is_some_and(|slug| DANGEROUS.contains(&slug)))
+    }
+
+    /// The blow that waits for a reaction: from whom, and on whom.
+    pub fn coming(&self) -> Option<(usize, usize)> {
+        self.coming.as_ref().map(|blow| (blow.by, blow.on))
     }
 
     pub(super) fn enemies(&self, i: usize) -> impl Iterator<Item = usize> + '_ {

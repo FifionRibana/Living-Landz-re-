@@ -24,6 +24,7 @@ pub enum Why {
     Mood,
     Stress,
     Fatigue,
+    Wound,
     Work,
     Rest,
     Will,

@@ -22,6 +22,7 @@ pub struct Combat {
     pub postures: Vec<PostureRule>,
     pub wounds: Vec<WoundRule>,
     pub down: Down,
+    pub stress: Stress,
     /// The sentences of each line, by key. In French, with `{a}`, `{d}`, `{n}` and `{r}`.
     pub log: HashMap<String, Vec<String>>,
 }
@@ -31,8 +32,21 @@ impl Combat {
         self.weapons.iter().find(|weapon| weapon.slug == slug)
     }
 
+    /// The weapon that an object of the game is.
+    pub fn weapon_of(&self, item: i32) -> Option<&Weapon> {
+        self.weapons.iter().find(|weapon| weapon.item_id == Some(item))
+    }
+
     pub fn armor(&self, slug: &str) -> Option<&Armor> {
         self.armors.iter().find(|armor| armor.slug == slug)
+    }
+
+    /// The armour that these objects make: each piece is worth its part of the whole.
+    pub fn armor_of(&self, worn: &[i32]) -> Armor {
+        let pieces = |armor: &Armor| armor.items.iter().filter(|item| worn.contains(item)).count();
+        let armor = self.armors.iter().max_by_key(|armor| pieces(armor)).unwrap();
+        let part = pieces(armor) as f64 / armor.items.len().max(1) as f64;
+        Armor { armor: armor.armor * part, weight: armor.weight * part, ..armor.clone() }
     }
 
     pub fn foe(&self, slug: &str) -> Option<&Foe> {
@@ -225,7 +239,8 @@ pub struct ActionRule {
     pub below: Option<f64>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, sqlx::Type)]
+#[sqlx(type_name = "varchar", rename_all = "snake_case")]
 #[serde(rename_all = "snake_case")]
 pub enum Reaction {
     Dodge,
@@ -235,6 +250,8 @@ pub enum Reaction {
 }
 
 impl Reaction {
+    pub const ALL: [Self; 4] = [Self::Dodge, Self::Parry, Self::Brace, Self::Counter];
+
     pub fn rule(self) -> &'static ReactionRule {
         COMBAT.reactions.iter().find(|rule| rule.slug == self).unwrap()
     }
@@ -331,7 +348,7 @@ pub struct Weapon {
     pub ranged: bool,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct Armor {
     pub slug: String,
     pub name_fr: String,
@@ -380,16 +397,20 @@ pub enum Body {
 }
 
 /// What someone does when nobody chooses for them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, sqlx::Type)]
+#[sqlx(type_name = "varchar", rename_all = "snake_case")]
 #[serde(rename_all = "snake_case")]
 pub enum Posture {
     Aggressive,
+    #[default]
     Defensive,
     Cautious,
     Protector,
 }
 
 impl Posture {
+    pub const ALL: [Self; 4] = [Self::Aggressive, Self::Defensive, Self::Cautious, Self::Protector];
+
     pub fn rule(self) -> &'static PostureRule {
         COMBAT.postures.iter().find(|rule| rule.slug == self).unwrap()
     }
@@ -405,13 +426,21 @@ pub struct PostureRule {
     pub flees_below: f64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, sqlx::Type)]
+#[sqlx(type_name = "varchar", rename_all = "snake_case")]
 #[serde(rename_all = "snake_case")]
 pub enum Severity {
+    #[default]
     None,
     Light,
     Medium,
     Severe,
+}
+
+impl Severity {
+    pub fn rule(self) -> &'static WoundRule {
+        COMBAT.wounds.iter().find(|wound| wound.slug == self).unwrap()
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -438,8 +467,33 @@ pub struct Down {
     pub healer_speed: f64,
 }
 
+/// Points of stress that a fight leaves.
+#[derive(Debug, Deserialize)]
+pub struct Stress {
+    pub fight: f64,
+    pub wounded: f64,
+    pub severe: f64,
+    pub companion_dead: f64,
+    pub lost: f64,
+    pub won: f64,
+}
+
+impl Stress {
+    /// For one of those who come back. `dead`: whether a companion did not.
+    pub fn of(&self, won: bool, wound: Severity, dead: bool) -> f64 {
+        let wound = match wound {
+            Severity::None => 0.0,
+            Severity::Severe => self.severe,
+            _ => self.wounded,
+        };
+        self.fight + wound + if dead { self.companion_dead } else { 0.0 } + if won { self.won } else { self.lost }
+    }
+}
+
 // Not in the file: the reference writes them in its formulas.
 
+/// Those against whom turns are offered, however few they are.
+pub(super) const DANGEROUS: [&str; 2] = ["bear", "banditChief"];
 /// The statistics of an ordinary person.
 pub(super) const AVERAGE: i32 = 11;
 /// The damage of an ordinary person, against whom a habit is chosen.

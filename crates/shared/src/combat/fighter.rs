@@ -45,6 +45,9 @@ pub struct Fighter {
     pub actions: Vec<Action>,
     pub reactions: Vec<Reaction>,
     pub posture: Posture,
+    /// The companion that someone protective watches over, by their place.
+    #[serde(default)]
+    pub protects: Option<usize>,
     pub habit: Reaction,
     pub states: Vec<State>,
     /// Turns before doing it again.
@@ -97,6 +100,7 @@ impl Fighter {
             },
             reactions: vec![Reaction::Dodge, Reaction::Parry, Reaction::Brace, Reaction::Counter],
             posture: person.posture,
+            protects: None,
             habit: Reaction::Brace,
             states: Vec::new(),
             cooldowns: Vec::new(),

@@ -1,5 +1,6 @@
 pub mod bulk_compress;
 pub mod channels;
+pub mod combat;
 pub mod components;
 pub mod compression;
 pub mod messages;

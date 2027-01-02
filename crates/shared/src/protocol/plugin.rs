@@ -6,6 +6,7 @@ use crate::protocol::{
         ExplorationChannel, ReliableGameChannel,
     },
     components::{LordPosition, OwnedByPlayer},
+    combat::{FightChoiceMsg, FightMsg, SetStanceMsg},
     people::{ForecastMsg, PeopleMsg, RequestForecastMsg, RequestPeopleMsg},
     messages::{
         ActionBuildBuildingMsg, ActionBuildRoadMsg, ActionCompletedMsg, ActionCraftResourceMsg,
@@ -118,6 +119,12 @@ impl Plugin for ProtocolPlugin {
             .add_direction(NetworkDirection::ServerToClient);
         app.register_message::<FlocksMsg>()
             .add_direction(NetworkDirection::ServerToClient);
+        app.register_message::<FightMsg>()
+            .add_direction(NetworkDirection::ServerToClient);
+        app.register_message::<FightChoiceMsg>()
+            .add_direction(NetworkDirection::ClientToServer);
+        app.register_message::<SetStanceMsg>()
+            .add_direction(NetworkDirection::ClientToServer);
         app.register_message::<ProtectMsg>()
             .add_direction(NetworkDirection::ClientToServer);
         app.register_message::<InventoryDataMsg>()

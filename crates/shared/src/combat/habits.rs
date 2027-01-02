@@ -33,12 +33,24 @@ impl Fight {
     /// Whom they go for: the weakest, or for a pack the one already attacked.
     pub(super) fn prey(&self, i: usize) -> Option<usize> {
         let one = &self.fighters[i];
+        if one.posture == Posture::Protector
+            && let Some(attacker) = one.protects.and_then(|ward| self.attacker_of(ward))
+        {
+            return Some(attacker);
+        }
         let pack = foe_of(one).is_some_and(|foe| foe.pack);
         let worth = |j: &usize| (if pack { self.struck[*j] } else { 0 }, self.fighters[*j].health());
         self.enemies(i).min_by(|a, b| {
             let (a, b) = (worth(a), worth(b));
             b.0.cmp(&a.0).then(a.1.total_cmp(&b.1))
         })
+    }
+
+    /// The last one who struck someone, if they still stand.
+    fn attacker_of(&self, ward: usize) -> Option<usize> {
+        let struck = |event: &&Event| event.on == Some(ward) && matches!(event.what, What::Strike(_) | What::Miss);
+        let attacker = self.log.iter().rev().find(struck)?.by?;
+        self.enemies(ward).find(|enemy| *enemy == attacker)
     }
 
     /// The order of someone who received none. It draws from the dice: to be called once a turn,

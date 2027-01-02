@@ -231,6 +231,42 @@ fn the_chance_shown_is_the_one_played() {
     });
 }
 
+#[test]
+fn a_protector_strikes_the_one_who_hurts_their_companion() {
+    let person = ordinary();
+    let wolf = || Fighter::foe(COMBAT.foe("wolf").unwrap(), 1, 50.0);
+    let mut guard = Fighter::person(&Person { posture: Posture::Protector, ..person.clone() });
+    guard.protects = Some(1);
+    let mut fight = Fight::new(vec![guard, Fighter::person(&person), wolf(), wolf()], 1, 0);
+    // The second wolf is the weakest, but the first one bites.
+    fight.fighters[3].life = 20;
+    assert_eq!(fight.prey(0), Some(3));
+    let strike = Strike {
+        action: Action::Strike, reaction: None, success: true, odds: 0.0, lost: 5, returned: 0, life: 9,
+    };
+    fight.log.push(Event { turn: 1, by: Some(2), on: Some(1), what: What::Strike(strike) });
+    assert_eq!(fight.prey(0), Some(2));
+    fight.fighters[2].life = 0;
+    assert_eq!(fight.prey(0), Some(3));
+}
+
+#[test]
+fn a_fight_is_dangerous_when_outnumbered_or_before_a_bear() {
+    let against = |people: usize, foes: &[&str]| {
+        let foes = foes.iter().map(|foe| Fighter::foe(COMBAT.foe(foe).unwrap(), 1, 50.0));
+        let fighters = (0..people).map(|_| Fighter::person(&ordinary())).chain(foes).collect();
+        Fight::new(fighters, 1, 0).is_dangerous(0)
+    };
+    assert!(!against(1, &["wolf"]) && !against(2, &["wolf"; 2]) && !against(1, &["boar"]));
+    assert!(against(1, &["wolf"; 2]) && against(3, &["bear"]));
+}
+
+#[test]
+fn each_piece_of_leather_is_worth_half_a_point() {
+    let pieces = |worn: &[i32]| COMBAT.armor_of(worn).armor;
+    assert_eq!([pieces(&[]), pieces(&[21]), pieces(&[40]), pieces(&[40, 41, 42, 43])], [0.0, 0.0, 0.5, 2.0]);
+}
+
 // ─── The tables of the rules ────────────────────────────────────────
 
 const DUELS: i64 = 10_000;

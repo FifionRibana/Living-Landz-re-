@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::combat::{Stance, WoundState};
+use crate::combat::Severity;
 use crate::goods::Pace;
 use crate::people::{Explained, Need, Stats, Trait};
 use crate::{ProfessionEnum, ResourceSpecificTypeEnum, TerrainChunkId, grid::GridCell};
@@ -45,6 +47,8 @@ pub struct PersonState {
     /// 100 for a craftsman of level 7 in good shape, in the skill that follows.
     pub speed: Explained,
     pub at_skill: i16,
+    pub wound: Option<WoundState>,
+    pub stance: Stance,
     /// The last events, the most recent first.
     pub story: Vec<Memory>,
 }
@@ -83,6 +87,8 @@ pub enum LifeEvent {
     Child(String),
     /// Someone close died.
     Grief(String),
+    /// Against wild animals: which, how many, and what it cost.
+    Fight { foe: String, count: u16, won: bool, wound: Severity },
 }
 
 /// Someone in a family: alive or dead, child or grown-up.
