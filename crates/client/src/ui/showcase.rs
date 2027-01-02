@@ -43,7 +43,7 @@ use crate::states::{GameView, Overlay};
 type Draw = fn(&mut ChildSpawnerCommands, &mut Kit);
 
 /// File name, close to the capture's, fabric tint, content.
-const SCREENS: [(&str, f32, Draw); 70] = [
+const SCREENS: [(&str, f32, Draw); 72] = [
     ("00_connexion", 0.0, login),
     ("00_compte", 0.0, register),
     ("00_personnage", 0.0, |p, kit| {
@@ -90,6 +90,8 @@ const SCREENS: [(&str, f32, Draw); 70] = [
     ("12_rues", 0.3, |p, kit| works(p, kit, 0, false)),
     ("13_maisons", 0.3, |p, kit| works(p, kit, 1, false)),
     ("13_champs_choix", 0.3, |p, kit| works(p, kit, works::FIELDS, false)),
+    ("12_agrandir", 0.3, |p, kit| extend_screen(p, kit, false)),
+    ("12_equipe", 0.3, |p, kit| extend_screen(p, kit, true)),
     ("13_champs_peints", 0.3, |p, kit| works(p, kit, works::FIELDS, true)),
     ("14_temps", 0.3, |p, kit| side(p, kit, Overlay::Time)),
     ("20_gens_liste", 0.3, |p, kit| people(p, kit, 1, 0)),
@@ -1025,8 +1027,52 @@ fn works(p: &mut ChildSpawnerCommands, kit: &mut Kit, tab: usize, painted: bool)
         free: Some(Ok(())),
         sites: 1,
         fields: fields(painted),
+        extend: default(),
     }
     .draw(p, kit);
+}
+
+/// Choosing who leaves, or the team on its way and the report of another one.
+fn extend_screen(p: &mut ChildSpawnerCommands, kit: &mut Kit, away: bool) {
+    use shared::protocol::survey::Report;
+    use shared::territory::{Stage, guess, needs, rations};
+    let theme = kit.theme.clone();
+    map_with(p, kit, Overlay::Works, None);
+    let people = everyone(&theme).into_iter().skip(1).enumerate().map(|(i, person)| extend::Candidate {
+        person,
+        level: 9.0 - i as f32,
+        rank: (i < 4).then_some(i),
+    });
+    works::Works {
+        tab: works::EXTEND,
+        street: None,
+        home: 0,
+        homes: vec![],
+        stopped: None,
+        there: None,
+        useless: false,
+        free: None,
+        sites: 1,
+        fields: default(),
+        extend: extend::Extend {
+            stage: Some((Stage { people: 74.0, dwellings: 9.0, days: 12.0 }, needs(1))),
+            sides: 6,
+            side: true,
+            team: away.then(|| extend::Team {
+                who: "Ysolde et trois aides".into(),
+                left: "Encore 2 jours, peut-être moins".into(),
+                posts: 11,
+                food: 14,
+            }),
+            people: people.collect(),
+            told: Some((guess(9.0, 3), rations(9.0, 3))),
+        },
+    }
+    .draw(p, kit);
+    if away {
+        let report = Report::Done { posts: vec![], cells: 92, wood: 32, water: 6, trees: Some(vec![1, 2]) };
+        extend::told(&report, |id| Some(if id == 1 { "Chêne" } else { "Hêtre" }.into())).draw(p, kit);
+    }
 }
 
 /// The crops to choose from, or wheat being painted.

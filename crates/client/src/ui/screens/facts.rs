@@ -41,6 +41,7 @@ pub struct Facts<'w> {
     pub flocks: Res<'w, Flocks>,
     pub lords: Res<'w, Lords>,
     pub domain: Res<'w, Domain>,
+    pub expansion: Res<'w, super::extend::Expansion>,
     atlas: Res<'w, BuildingAtlas>,
     portraits: Res<'w, Portraits>,
     assets: Res<'w, AssetServer>,
@@ -214,6 +215,7 @@ impl Facts<'_> {
             })
             .collect();
         actions.sort_by_key(|a| (a.completion_time, a.action_id));
+        let away = self.expansion.now.team.as_ref().map(|team| self.surveying(team, now));
         actions
             .into_iter()
             .map(|a| (a, a.status == ActionStatusEnum::Resting))
@@ -251,7 +253,27 @@ impl Facts<'_> {
                     .collect(),
                 field: a.field,
             })
+            .chain(away)
             .collect()
+    }
+
+    /// The team that marks out a parcel. It is done at the latest then, maybe sooner.
+    fn surveying(&self, team: &shared::protocol::survey::TeamView, now: u64) -> Task {
+        Task {
+            token: None,
+            work: None,
+            site: None,
+            name: Key::MarkingOut.into(),
+            icon: "drapeau",
+            done: 0,
+            end: clock::until(now, team.back[1] as u64),
+            cell: team.cell,
+            place: self.land(&team.cell),
+            people: (team.people.iter().filter_map(|id| self.units.get_unit(*id)))
+                .map(|unit| (unit.id, self.face(unit)))
+                .collect(),
+            field: None,
+        }
     }
 
     /// Whether what the server says of the land or of the people has just changed.

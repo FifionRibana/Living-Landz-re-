@@ -1,10 +1,11 @@
-//! Works: streets, houses, fields, and later extensions and repairs.
+//! Works: streets, houses, fields, the enlarging of the domain, and later repairs.
 
 use bevy::prelude::*;
 use shared::grid::{GridCell, GridConfig};
 use shared::territory::{Wanted, along, cut_off, lay};
 
 use super::alerts::alone_percent;
+use super::extend::{self, Extend};
 use super::facts::Facts;
 use super::fields::Fields;
 use super::frame::*;
@@ -29,6 +30,7 @@ const TABS: [(&str, Key); 5] = [
 pub const STREETS: usize = 0;
 pub const HOMES_TAB: usize = 1;
 pub const FIELDS: usize = 2;
+pub const EXTEND: usize = 3;
 
 #[derive(PartialEq)]
 pub struct Works {
@@ -47,6 +49,7 @@ pub struct Works {
     pub free: Option<Result<(), String>>,
     pub sites: usize,
     pub fields: Fields,
+    pub extend: Extend,
 }
 
 pub(super) fn update(
@@ -94,6 +97,7 @@ pub(super) fn update(
         free: chosen.zip(home).map(|(cell, kind)| verdict(&facts, &ground, &grid, &cell, Wanted::Building(kind))),
         sites: facts.tasks().iter().filter(|task| task.is_site()).count(),
         fields: fields.clone(),
+        extend: if nav.at(Group::Works) == EXTEND { extend::read(&facts) } else { default() },
         }
     });
     show(&mut commands, &mut kit, &drawn, works);
@@ -137,7 +141,7 @@ impl Region for Works {
                 STREETS => self.streets(p, kit),
                 HOMES_TAB => self.homes(p, kit),
                 FIELDS => self.fields.draw(p, kit),
-                3 => note(p, &theme, Key::ExtendLater),
+                EXTEND => self.extend.draw(p, kit),
                 _ => note(p, &theme, Key::RepairLater),
             }
             rule(p);

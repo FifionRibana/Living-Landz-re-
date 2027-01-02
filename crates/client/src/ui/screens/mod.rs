@@ -27,6 +27,7 @@ pub mod book;
 pub mod clock;
 pub mod domain;
 pub mod events;
+pub mod extend;
 pub mod facts;
 pub mod families;
 pub mod field;
@@ -78,12 +79,15 @@ impl Plugin for ScreensPlugin {
             .init_resource::<places::Places>()
             .init_resource::<battle::Battles>()
             .init_resource::<battle::Troops>()
+            .init_resource::<extend::Expansion>()
             .configure_sets(
                 Update,
                 ScreenSet
                     .run_if(in_state(AppState::InGame))
                     .after(crate::grid::input::handlers::handle_map_right_click),
             )
+            // It comes with the login, before the first image of the game: unread, it would be lost.
+            .add_systems(Update, extend::receive.before(ScreenSet))
             .add_systems(
                 Update,
                 (
@@ -100,6 +104,7 @@ impl Plugin for ScreensPlugin {
                     ),
                     (
                         (fields::follow, works::update).chain(),
+                        (extend::act, extend::ask, extend::update, extend::paint, extend::tell).chain(),
                         (places::follow, places::draw, places::outline, places::update).chain(),
                         todo::update,
                         time::update,
