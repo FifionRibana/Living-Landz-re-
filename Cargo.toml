@@ -64,7 +64,8 @@ rayon = "1.10"
 
 # Database (server) and serialization
 serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+# A fight that is saved goes on with the very same numbers.
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
 sqlx = { version = "0.8", features = [
     "runtime-tokio",
     "tls-native-tls",
