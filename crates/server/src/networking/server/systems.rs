@@ -1,4 +1,5 @@
 use bevy::platform::collections::HashMap;
+use shared::protocol::combat::{ChallengeMsg, FightChoiceMsg, SetStanceMsg, SetTroopMsg};
 use bevy::prelude::*;
 use lightyear::connection::client::PeerMetadata;
 use lightyear::connection::client_of::ClientOf;
@@ -9,7 +10,7 @@ use shared::protocol::{
     channels::{
         ExplorationChannel, ReliableGameChannel,
     },
-    components::{LordPosition, MovingUnitId, MovingUnitPosition, OwnedByPlayer},
+    components::{LordLook, LordPosition, MovingUnitId, MovingUnitPosition, OwnedByPlayer},
     messages::{
         ActionBuildBuildingMsg, ActionBuildRoadMsg, ActionCompletedMsg, ActionCraftResourceMsg,
         ActionErrorMsg, OrderQuestionMsg, UnitsGoneMsg, ActionExploreMsg, ActionHarvestResourceMsg, ActionMoveUnitMsg,
@@ -118,6 +119,7 @@ impl Plugin for NetworkGamePlugin {
                     receive_equip_item_messages,
                     receive_set_upkeep_messages,
                     receive_paint_fields_messages,
+                    receive_fight_messages,
                     receive_farm_messages,
                 ),
             );
@@ -227,6 +229,7 @@ pub fn poll_bridge_events(
                 player_id,
                 chunk,
                 cell,
+                look,
             } => {
                 handle_spawn_lord(
                     &mut commands,
@@ -236,6 +239,7 @@ pub fn poll_bridge_events(
                     player_id,
                     chunk,
                     cell,
+                    look,
                 );
             }
 
@@ -526,6 +530,30 @@ pub fn poll_bridge_events(
                 }
             }
 
+            BridgeEvent::SendFight { player_id, fight } => {
+                let Some(srv) = srv else { continue; };
+                let target = NetworkTarget::Single(PeerId::Netcode(player_id));
+                if let Err(e) = msg_sender.send::<_, ReliableGameChannel>(&fight, srv, &target) {
+                    tracing::error!("Failed to send FightMsg to player {}: {:?}", player_id, e);
+                }
+            }
+
+            BridgeEvent::SendBattle { player_id, battle } => {
+                let Some(srv) = srv else { continue; };
+                let target = NetworkTarget::Single(PeerId::Netcode(player_id));
+                if let Err(e) = msg_sender.send::<_, ReliableGameChannel>(&battle, srv, &target) {
+                    tracing::error!("Failed to send BattleMsg to player {}: {:?}", player_id, e);
+                }
+            }
+
+            BridgeEvent::SendTroops { player_id, troops } => {
+                let Some(srv) = srv else { continue; };
+                let target = NetworkTarget::Single(PeerId::Netcode(player_id));
+                if let Err(e) = msg_sender.send::<_, ReliableGameChannel>(&troops, srv, &target) {
+                    tracing::error!("Failed to send TroopsMsg to player {}: {:?}", player_id, e);
+                }
+            }
+
             BridgeEvent::SendFlocks { player_id, flocks } => {
                 let Some(srv) = srv else { continue; };
                 let target = NetworkTarget::Single(PeerId::Netcode(player_id));
@@ -751,6 +779,7 @@ fn handle_spawn_lord(
     player_id: u64,
     chunk: shared::TerrainChunkId,
     cell: shared::grid::GridCell,
+    look: LordLook,
 ) {
     // Don't spawn twice
     if lords.iter().any(|(_, pid, _)| pid.0 == player_id) {
@@ -773,6 +802,7 @@ fn handle_spawn_lord(
                 cell_r: cell.r,
             },
             OwnedByPlayer(player_id),
+            look,
             // Replicate to all clients + enable room-based visibility
             Replicate::to_clients(NetworkTarget::All),
             NetworkVisibility,
@@ -1355,6 +1385,38 @@ fn receive_farm_messages(
         let player_id = remote_id.0.to_bits();
         for asked in receiver.receive() {
             bridge.send_action(ActionRequest::Protect { player_id, asked });
+        }
+    }
+}
+
+fn receive_fight_messages(
+    mut choices: Query<(&mut MessageReceiver<FightChoiceMsg>, &RemoteId)>,
+    mut stances: Query<(&mut MessageReceiver<SetStanceMsg>, &RemoteId)>,
+    mut challenges: Query<(&mut MessageReceiver<ChallengeMsg>, &RemoteId)>,
+    mut troops: Query<(&mut MessageReceiver<SetTroopMsg>, &RemoteId)>,
+    bridge: Res<NetworkBridge>,
+) {
+    for (mut receiver, remote_id) in choices.iter_mut() {
+        for choice in receiver.receive() {
+            bridge.send_choice(remote_id.0.to_bits(), choice);
+        }
+    }
+    for (mut receiver, remote_id) in challenges.iter_mut() {
+        let player_id = remote_id.0.to_bits();
+        for asked in receiver.receive() {
+            bridge.send_action(super::bridge::ActionRequest::Challenge { player_id, asked });
+        }
+    }
+    for (mut receiver, remote_id) in troops.iter_mut() {
+        let player_id = remote_id.0.to_bits();
+        for asked in receiver.receive() {
+            bridge.send_action(super::bridge::ActionRequest::SetTroop { player_id, asked });
+        }
+    }
+    for (mut receiver, remote_id) in stances.iter_mut() {
+        let player_id = remote_id.0.to_bits();
+        for asked in receiver.receive() {
+            bridge.send_action(super::bridge::ActionRequest::SetStance { player_id, asked });
         }
     }
 }

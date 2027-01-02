@@ -8,6 +8,8 @@ use lightyear::prelude::{MessageReceiver, MessageSender};
 use shared::grid::{GridCell, GridConfig};
 use shared::people::{Catalogue, Cause, Explained, Need, Stats, StressLevel, Trait, Why};
 use shared::protocol::channels::ReliableGameChannel;
+use shared::combat::{COMBAT, Severity};
+use shared::protocol::combat::{Stance, WoundState};
 use shared::protocol::people::*;
 
 use super::facts::Facts;
@@ -67,6 +69,17 @@ pub struct State {
     pub tired: bool,
     /// When, and what.
     pub story: Vec<(String, String)>,
+    pub wound: Option<Wound>,
+    pub stance: Stance,
+}
+
+/// A wound, in words.
+#[derive(Clone, PartialEq)]
+pub struct Wound {
+    pub severity: Severity,
+    pub name: String,
+    /// From when it heals to whom cares for it.
+    pub more: String,
 }
 
 impl State {
@@ -133,6 +146,8 @@ impl State {
                 .iter()
                 .map(|one| (clock::date(one.at), happened(one, game)))
                 .collect(),
+            wound: from.wound.as_ref().map(wound),
+            stance: from.stance,
         }
     }
 
@@ -196,6 +211,25 @@ fn name_of(why: Why, game: &GameDataCache) -> String {
     }
 }
 
+fn wound(from: &WoundState) -> Wound {
+    let name = match from.severity {
+        Severity::None => Key::NotWounded,
+        Severity::Light => Key::WoundLight,
+        Severity::Medium => Key::WoundMedium,
+        Severity::Severe => Key::WoundSevere,
+    };
+    let left = match from.heals_in {
+        left if left >= 86_400 => Key::InDays.with(left.div_ceil(86_400)),
+        left if left >= 3600 => Key::AtHour.with(left.div_ceil(3600)),
+        left => Key::InMinutes.with(left.div_ceil(60)),
+    };
+    let mut more = Key::HealsIn.with(left);
+    if let Some(healer) = &from.healer {
+        more = format!("{more}. {}", Key::CaredBy.with(healer));
+    }
+    Wound { severity: from.severity, name: name.into(), more }
+}
+
 fn happened(memory: &Memory, game: &GameDataCache) -> String {
     let mark = |one: Trait| name_of(Why::Trait(one), game);
     match &memory.event {
@@ -212,6 +246,24 @@ fn happened(memory: &Memory, game: &GameDataCache) -> String {
         LifeEvent::Couple(name) => Key::CoupleWith.with(name),
         LifeEvent::Child(name) => Key::HadAChild.with(name),
         LifeEvent::Grief(name) => Key::Mourned.with(name),
+        LifeEvent::Fight { foe, count, won, wound } => {
+            let foe = COMBAT.foe(foe).map_or_else(|| Key::Unknown.into(), |foe| foe.name_fr.to_lowercase());
+            let foes = if *count > 1 { format!("{count} {foe}{}", if foe.ends_with('s') { "" } else { "s" }) } else { foe };
+            with_wound(if *won { Key::BeatBeasts } else { Key::LostToBeasts }.with(foes), *wound)
+        }
+        LifeEvent::Battle { against, won, wound } => {
+            with_wound(if *won { Key::WonABattle } else { Key::FoughtABattle }.with(against), *wound)
+        }
+        LifeEvent::Duel { rival, won, wound } => {
+            with_wound(if *won { Key::WonADuel } else { Key::LostADuel }.with(rival), *wound)
+        }
+    }
+}
+
+fn with_wound(end: String, wound: Severity) -> String {
+    match wound {
+        Severity::None => end,
+        _ => format!("{end}, {} {}", Key::WoundWeighs.fr().to_lowercase(), wound.rule().name_fr.to_lowercase()),
     }
 }
 

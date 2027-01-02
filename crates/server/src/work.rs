@@ -33,7 +33,7 @@ use crate::networking::server::bridge::BridgeEvent;
 use crate::units::PortraitGenerator;
 
 /// The language of the messages.
-const FRENCH: i16 = 1;
+pub(crate) const FRENCH: i16 = 1;
 const MS_PER_HOUR: f64 = 3_600_000.0;
 
 /// Where an order is carried out, and for whom.
@@ -86,7 +86,7 @@ pub(crate) fn speed_of(workers: &[Worker], skill: &Skill) -> f64 {
     let speed = |one: &Worker| {
         let (level, tool) = (one.knowledge(skill), one.tool.map(|tool| tool.value()));
         let (character, team) = (one.around.character, workers.len() > 1);
-        speed_at_work(level, tool, &one.condition, character, team, one.teaches)
+        speed_at_work(level, tool, &one.condition, character, team, one.teaches) * one.pace()
     };
     workers.iter().map(speed).sum()
 }
@@ -284,6 +284,7 @@ impl ActionProcessor {
         if !self.db_tables.units.belongs_to(unit_id, player_id).await {
             return Err("Cette personne n'est pas à votre service".into());
         }
+        self.check_no_fight(&[unit_id]).await?;
         let mut tx = self.db_tables.pool.begin().await.map_err(failed)?;
         hold(&mut tx, &[Place::Person(lord)]).await.map_err(failed)?;
         if let Some(instance) = instance_id {
@@ -448,6 +449,8 @@ impl ActionProcessor {
             }
         }
 
+        self.check_no_fight(unit_ids).await?;
+
         let building = self.db_tables.buildings.get_building_type_at_cell(&post.cell).await?;
         let standing = self.db_tables.buildings.load_on(&post.cell).await?;
         let standing = building.and(standing);
@@ -489,6 +492,9 @@ impl ActionProcessor {
         let mut db = self.db_tables.pool.acquire().await.map_err(failed)?;
         let mut workers = load_workers(&mut db, catalogue, unit_ids).await.map_err(failed)?;
         drop(db);
+        if let Some(one) = workers.iter().find(|one| one.pace() == 0.0) {
+            return Err(format!("{} garde le lit : blessure grave", one.name));
+        }
         let tool = self.tool_for(order);
         let Post { player_id, chunk_id, cell } = post;
 
@@ -860,10 +866,26 @@ impl ActionProcessor {
         let Some(herd) = wilds.game_near(all, from) else { return Ok(None) };
         let killed = wilds.kill(all, herd);
         drop(wilds);
-        let Some(one) = all.iter().find(|one| one.id == killed) else { return Ok(None) };
+        let gains = self.spoils(db, killed, 1, to, quality).await?;
+        let name = self.game_state.get_translation("species", killed.into(), "name", FRENCH);
+        Ok(Some(format!("La chasse a réussi : {}. {}", name.unwrap_or_default().to_lowercase(), gains.join(", "))))
+    }
+
+    /// What dead animals give goes `to` someone. Gives it as the player reads it.
+    pub(crate) async fn spoils(
+        &self,
+        db: &mut PgConnection,
+        species: i16,
+        animals: u16,
+        to: Place,
+        quality: f64,
+    ) -> Result<Vec<String>, String> {
+        let all = &self.game_state.species;
         let mut gains = Vec::new();
+        let Some(one) = all.iter().find(|one| one.id == species) else { return Ok(gains) };
         for part in LOOT {
-            let Some(&count) = one.params.loot.get(part) else { continue };
+            let Some(&each) = one.params.loot.get(part) else { continue };
+            let count = each * i32::from(animals);
             // A hide comes tanned, as it always did.
             let slug = if part == "hide" { "leather" } else { part };
             let Some(item) = self.game_state.item_by_slug(slug) else { continue };
@@ -871,8 +893,7 @@ impl ActionProcessor {
             transfer(db, goods, Some(to)).await.map_err(failed)?;
             gains.push(format!("{count} × {}", self.game_state.item_name(item.id, FRENCH).to_lowercase()));
         }
-        let name = self.game_state.get_translation("species", killed.into(), "name", FRENCH);
-        Ok(Some(format!("La chasse a réussi : {}. {}", name.unwrap_or_default().to_lowercase(), gains.join(", "))))
+        Ok(gains)
     }
 
     pub(crate) fn tell_masterpiece(&self, player_id: u64, name: &str, item: i32, quality: f64) {

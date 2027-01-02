@@ -9,6 +9,8 @@ use shared::people::{
     Catalogue, Cause, Explained, Good, Link, Need, NeedRule, Skill, Stat, Stats, Trade, Trait,
     TraitRule, Why, cap,
 };
+use shared::combat::Severity;
+use shared::protocol::combat::{Stance, WoundState};
 use shared::protocol::people::{Kin, LifeEvent, Memory, PersonState, SkillState};
 use shared::protocol::{
     BuildingTypeNet, ConstructionCostNet, GameDataPayload, HarvestYieldNet, ItemDefinitionNet, RecipeIngredientNet,
@@ -366,10 +368,21 @@ pub fn state(game: &GameDataCache, i: usize, job: ProfessionEnum) -> State {
             &[(Why::Fatigue, -12.0), (Why::Level, 9.0), (Why::Mood, -4.0)],
         ),
         at_skill: main.unwrap_or(103),
+        wound: (i == 4).then(|| WoundState {
+            severity: Severity::Light,
+            cause: "wolf".into(),
+            heals_in: 200_000,
+            healer: Some("Aude".into()),
+        }),
+        stance: Stance::default(),
         story: vec![
             Memory {
                 at: clock_at(3),
                 event: LifeEvent::Crisis(Trait::Melancholy),
+            },
+            Memory {
+                at: clock_at(1),
+                event: LifeEvent::Fight { foe: "wolf".into(), count: 2, won: true, wound: Severity::Light },
             },
             Memory {
                 at: clock_at(41),

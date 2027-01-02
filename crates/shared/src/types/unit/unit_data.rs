@@ -52,15 +52,12 @@ impl UnitData {
 
     /// Parse les indices de couches du portrait (bust, face, clothes, hair)
     pub fn parse_portrait_layers(&self) -> Option<[usize; 4]> {
-        self.portrait_layers.as_ref().and_then(|s| {
-            let parts: Vec<&str> = s.split(',').collect();
-            if parts.len() == 4 {
-                let indices: Result<Vec<usize>, _> = parts.iter().map(|p| p.trim().parse()).collect();
-                indices.ok().map(|v| [v[0], v[1], v[2], v[3]])
-            } else {
-                None
-            }
-        })
+        self.portrait_layers.as_deref().and_then(Self::read_layers)
+    }
+
+    pub fn read_layers(layers: &str) -> Option<[usize; 4]> {
+        let indices: Result<Vec<usize>, _> = layers.split(',').map(|one| one.trim().parse()).collect();
+        indices.ok()?.try_into().ok()
     }
 
     /// Encode les indices de couches en string

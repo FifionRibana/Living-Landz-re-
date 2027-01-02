@@ -33,6 +33,12 @@ const WILDLIFE: &str = include_str!("../../../../migrations/20261231_wildlife.sq
 
 const DEEDS: &str = include_str!("../../../../migrations/20270102_wildlife_deeds.sql");
 
+const COMBAT: &str = include_str!("../../../../migrations/20270103_combat.sql");
+
+const DUELS: &str = include_str!("../../../../migrations/20270104_duels.sql");
+
+const GROUPS: &str = include_str!("../../../../migrations/20270105_groups.sql");
+
 /// Runs a test on a new database, filled by `before` as it was before the piles, and drops it
 /// afterwards. `TEST_DATABASE_URL` says where to make
 /// it, with the right to do so: `postgres://postgres:…@localhost/postgres`. Without it, nothing
@@ -75,7 +81,7 @@ async fn fill(pool: &PgPool, before: &'static str) {
     let mut db = pool.acquire().await.unwrap();
     db.execute(schema.join("\n").as_str()).await.unwrap();
     db.execute("RESET ALL").await.unwrap();
-    for script in [SEED_TABLES].into_iter().chain(MIGRATIONS).chain([before, PILES, OBJECTS, REPAIRS, FRESHNESS, FIELDS, FARM_WORK, WILDLIFE, DEEDS]) {
+    for script in [SEED_TABLES].into_iter().chain(MIGRATIONS).chain([before, PILES, OBJECTS, REPAIRS, FRESHNESS, FIELDS, FARM_WORK, WILDLIFE, DEEDS, COMBAT, DUELS, GROUPS]) {
         db.execute(script).await.unwrap();
     }
 }

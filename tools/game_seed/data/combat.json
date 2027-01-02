@@ -1,0 +1,951 @@
+{
+ "settings": {
+  "health": {
+   "base": 67,
+   "per_vigor": 3
+  },
+  "breath": {
+   "base": 60,
+   "per_vigor": 4,
+   "back_per_turn": 5,
+   "tired_below": 15
+  },
+  "initiative": {
+   "dexterity": 1.0,
+   "skill": 0.2,
+   "weight": -0.35,
+   "wound_max": -3.0,
+   "spread": 3.0,
+   "group_officer": 0.25
+  },
+  "damage": {
+   "per_vigor": 0.03,
+   "per_dexterity": 0.015,
+   "per_dexterity_ranged": 0.045,
+   "per_level": 0.022,
+   "spread": 0.3,
+   "gap_chance": 0.035,
+   "gap_damage": 3
+  },
+  "reaction_cap": [
+   0.05,
+   0.92
+  ],
+  "surrounded": {
+   "per_extra_attacker": -0.08,
+   "max": -0.24
+  },
+  "last_breath": {
+   "below": 0.35,
+   "reaction": 0.06
+  },
+  "quality": {
+   "at_0": 0.85,
+   "at_50": 1.0,
+   "at_100": 1.2
+  },
+  "ranged": {
+   "base": 0.52,
+   "per_dexterity": 0.025,
+   "per_perception": 0.02,
+   "per_level": 0.02,
+   "at_contact": 0.6
+  },
+  "flee": {
+   "base": 0.38,
+   "per_dexterity": 0.045,
+   "per_extra_hunter": -0.08,
+   "cap": [
+    0.08,
+    0.92
+   ]
+  },
+  "modifiers": {
+   "exposed": {
+    "reaction": -0.25,
+    "until": "blow",
+    "name_fr": "À découvert"
+   },
+   "off_balance": {
+    "initiative": -3,
+    "until": "order",
+    "name_fr": "Déséquilibré"
+   },
+   "momentum": {
+    "initiative": 3,
+    "until": "order",
+    "name_fr": "De l’élan"
+   },
+   "guarding": {
+    "reaction": 0.18,
+    "until": "action",
+    "name_fr": "En garde"
+   }
+  },
+  "timers_s": {
+   "duel_plan": 15,
+   "skirmish_plan": 30,
+   "battle_plan_base": 15,
+   "battle_plan_per_group": 8,
+   "battle_plan_max": 60,
+   "reaction": 6,
+   "network_margin": 0.5
+  },
+  "continuous_turn_s": 6
+ },
+ "actions": [
+  {
+   "slug": "strike",
+   "name_fr": "Frapper",
+   "damage": 1.0,
+   "breath": 14,
+   "speed": 0,
+   "cooldown": 0,
+   "react": 0
+  },
+  {
+   "slug": "heavy",
+   "name_fr": "Coup lourd",
+   "damage": 1.6,
+   "breath": 26,
+   "speed": -4,
+   "cooldown": 2,
+   "react": 0,
+   "react_by": {
+    "dodge": 0.12,
+    "parry": -0.18
+   }
+  },
+  {
+   "slug": "feint",
+   "name_fr": "Feinter",
+   "damage": 0.55,
+   "breath": 9,
+   "speed": 2,
+   "cooldown": 1,
+   "react": 0,
+   "opens": [
+    "dodge",
+    "parry",
+    "counter"
+   ]
+  },
+  {
+   "slug": "shoot",
+   "name_fr": "Tirer",
+   "damage": 1.0,
+   "breath": 7,
+   "speed": 0,
+   "cooldown": 0,
+   "react": 0,
+   "ranged": true,
+   "reactions": [
+    "dodge",
+    "parry_shield",
+    "brace"
+   ]
+  },
+  {
+   "slug": "guard",
+   "name_fr": "Se garder",
+   "damage": 0,
+   "breath": -22,
+   "speed": 0,
+   "cooldown": 0,
+   "gives": "guarding"
+  },
+  {
+   "slug": "last_stand",
+   "name_fr": "Dernier effort",
+   "damage": 1.45,
+   "breath": 0,
+   "speed": 3,
+   "cooldown": 99,
+   "react": -0.05,
+   "below": 0.35
+  },
+  {
+   "slug": "flee",
+   "name_fr": "Fuir",
+   "damage": 0,
+   "breath": 10,
+   "speed": 0,
+   "cooldown": 0
+  },
+  {
+   "slug": "yield",
+   "name_fr": "Se rendre",
+   "damage": 0,
+   "breath": 0,
+   "speed": 99,
+   "cooldown": 0
+  }
+ ],
+ "reactions": [
+  {
+   "slug": "dodge",
+   "name_fr": "Esquiver",
+   "breath": 8,
+   "base": 0.46,
+   "own": {
+    "dexterity": 0.035
+   },
+   "foe": {
+    "dexterity": -0.02
+   },
+   "per_level": 0.02,
+   "per_weight": -0.014,
+   "success": {
+    "taken": 0,
+    "gives": "momentum"
+   },
+   "fail": {
+    "taken": 1.15,
+    "gives": "exposed"
+   }
+  },
+  {
+   "slug": "parry",
+   "name_fr": "Parer",
+   "breath": 5,
+   "base": 0.37,
+   "own": {
+    "vigor": 0.018,
+    "dexterity": 0.014
+   },
+   "foe": {
+    "vigor": -0.018
+   },
+   "per_level": 0.024,
+   "shield": 0.14,
+   "bare": -0.3,
+   "success": {
+    "taken": 0.3,
+    "foe_gets": "off_balance"
+   },
+   "fail": {
+    "taken": 0.85
+   }
+  },
+  {
+   "slug": "brace",
+   "name_fr": "Encaisser",
+   "breath": 2,
+   "taken": 0.7,
+   "own": {
+    "vigor": -0.007,
+    "will": -0.01
+   },
+   "range": [
+    0.4,
+    0.95
+   ],
+   "armor_factor": 1.5
+  },
+  {
+   "slug": "counter",
+   "name_fr": "Contre-attaquer",
+   "breath": 10,
+   "needs": {
+    "dexterity": 12,
+    "level": 6
+   },
+   "base": 0.24,
+   "own": {
+    "dexterity": 0.03
+   },
+   "foe": {
+    "dexterity": -0.02
+   },
+   "per_level": 0.025,
+   "success": {
+    "taken": 0.35,
+    "returns": 0.75
+   },
+   "fail": {
+    "taken": 1.2,
+    "gives": "exposed"
+   }
+  }
+ ],
+ "weapons": [
+  {
+   "slug": "fists",
+   "name_fr": "Poings",
+   "item_id": null,
+   "damage": 7,
+   "weight": 0,
+   "hands": 1,
+   "reach": 0
+  },
+  {
+   "slug": "club",
+   "name_fr": "Gourdin",
+   "item_id": null,
+   "damage": 12,
+   "weight": 2,
+   "hands": 1,
+   "reach": 0
+  },
+  {
+   "slug": "pitchfork",
+   "name_fr": "Fourche",
+   "item_id": null,
+   "damage": 13,
+   "weight": 2,
+   "hands": 2,
+   "reach": 0
+  },
+  {
+   "slug": "ironAxe",
+   "name_fr": "Hache d’outil",
+   "item_id": 21,
+   "damage": 15,
+   "weight": 2.5,
+   "hands": 1,
+   "reach": 0
+  },
+  {
+   "slug": "ironSword",
+   "name_fr": "Épée",
+   "item_id": 30,
+   "damage": 18,
+   "weight": 3.5,
+   "hands": 1,
+   "reach": 0
+  },
+  {
+   "slug": "spear",
+   "name_fr": "Lance",
+   "item_id": null,
+   "damage": 17,
+   "weight": 2.5,
+   "hands": 2,
+   "reach": 1
+  },
+  {
+   "slug": "warAxe",
+   "name_fr": "Hache d’armes",
+   "item_id": null,
+   "damage": 21,
+   "weight": 4,
+   "hands": 2,
+   "reach": 0
+  },
+  {
+   "slug": "woodenBow",
+   "name_fr": "Arc",
+   "item_id": 31,
+   "damage": 17,
+   "weight": 1,
+   "hands": 2,
+   "reach": 2,
+   "ranged": true
+  },
+  {
+   "slug": "crossbow",
+   "name_fr": "Arbalète",
+   "item_id": null,
+   "damage": 24,
+   "weight": 4,
+   "hands": 2,
+   "reach": 2,
+   "ranged": true,
+   "reload": 1
+  }
+ ],
+ "armors": [
+  {
+   "slug": "none",
+   "name_fr": "Vêtements",
+   "armor": 0,
+   "weight": 0
+  },
+  {
+   "slug": "leather",
+   "name_fr": "Cuir",
+   "armor": 2,
+   "weight": 4.8,
+   "items": [
+    40,
+    41,
+    42,
+    43
+   ]
+  },
+  {
+   "slug": "mail",
+   "name_fr": "Mailles",
+   "armor": 4,
+   "weight": 11
+  },
+  {
+   "slug": "plate",
+   "name_fr": "Plates",
+   "armor": 6,
+   "weight": 18
+  }
+ ],
+ "shield": {
+  "item_id": 32,
+  "weight": 5
+ },
+ "foes": [
+  {
+   "slug": "wolf",
+   "name_fr": "Loup",
+   "stats": [
+    8,
+    14,
+    13,
+    4,
+    9,
+    4
+   ],
+   "level": 4,
+   "health": 38,
+   "damage": 11,
+   "armor": 0,
+   "weight": 0,
+   "actions": [
+    "strike"
+   ],
+   "reactions": [
+    "dodge"
+   ],
+   "flees_below": 0.45,
+   "pack": true,
+   "attack_fr": "mord"
+  },
+  {
+   "slug": "bear",
+   "name_fr": "Ours",
+   "stats": [
+    18,
+    8,
+    10,
+    4,
+    15,
+    4
+   ],
+   "level": 7,
+   "health": 150,
+   "damage": 17,
+   "armor": 2,
+   "weight": 0,
+   "actions": [
+    "strike",
+    "heavy"
+   ],
+   "reactions": [
+    "brace"
+   ],
+   "flees_below": 0.0,
+   "enraged_below": 0.4,
+   "attack_fr": "abat sa patte sur"
+  },
+  {
+   "slug": "boar",
+   "name_fr": "Sanglier",
+   "stats": [
+    14,
+    10,
+    7,
+    4,
+    13,
+    4
+   ],
+   "level": 4,
+   "health": 75,
+   "damage": 13,
+   "armor": 1,
+   "weight": 0,
+   "actions": [
+    "strike",
+    "heavy"
+   ],
+   "reactions": [
+    "brace"
+   ],
+   "flees_below": 0.25,
+   "attack_fr": "charge"
+  },
+  {
+   "slug": "bandit",
+   "name_fr": "Brigand",
+   "stats": [
+    12,
+    12,
+    11,
+    10,
+    9,
+    9
+   ],
+   "level": 5,
+   "weapon": "ironSword",
+   "armor_worn": "leather",
+   "actions": [
+    "strike",
+    "heavy"
+   ],
+   "reactions": [
+    "parry",
+    "dodge"
+   ],
+   "flees_below": 0.3,
+   "flees_outnumbered": 2.0,
+   "attack_fr": "frappe"
+  },
+  {
+   "slug": "banditChief",
+   "name_fr": "Chef de brigands",
+   "stats": [
+    14,
+    14,
+    12,
+    12,
+    13,
+    14
+   ],
+   "level": 10,
+   "weapon": "warAxe",
+   "armor_worn": "mail",
+   "actions": [
+    "strike",
+    "heavy",
+    "feint"
+   ],
+   "reactions": [
+    "parry",
+    "counter"
+   ],
+   "flees_below": 0.15,
+   "attack_fr": "frappe"
+  }
+ ],
+ "postures": [
+  {
+   "slug": "aggressive",
+   "name_fr": "Agressif",
+   "rule_fr": "frappe la cible la plus faible à portée, garde peu de souffle",
+   "guard_below": 14,
+   "flees_below": 0.0
+  },
+  {
+   "slug": "defensive",
+   "name_fr": "Défensif",
+   "rule_fr": "se garde un tour sur trois, ne poursuit pas",
+   "guard_below": 45,
+   "flees_below": 0.0,
+   "chases": false
+  },
+  {
+   "slug": "cautious",
+   "name_fr": "Prudent",
+   "rule_fr": "s’en va s’il est mal en point",
+   "guard_below": 30,
+   "flees_below": 0.35
+  },
+  {
+   "slug": "protector",
+   "name_fr": "Protecteur",
+   "rule_fr": "frappe celui qui s’en prend à la personne qu’il garde",
+   "guard_below": 25,
+   "flees_below": 0.0
+  }
+ ],
+ "wounds": [
+  {
+   "slug": "none",
+   "name_fr": "Indemne",
+   "days": 0,
+   "work": 1.0
+  },
+  {
+   "slug": "light",
+   "name_fr": "Légère",
+   "lost_from": 0.25,
+   "days": 3,
+   "work": 0.9
+  },
+  {
+   "slug": "medium",
+   "name_fr": "Moyenne",
+   "lost_from": 0.55,
+   "days": 10,
+   "work": 0.7
+  },
+  {
+   "slug": "severe",
+   "name_fr": "Grave",
+   "lost_from": 0.85,
+   "days": 30,
+   "work": 0.0
+  }
+ ],
+ "down": {
+  "dies": 0.18,
+  "dies_alone": 0.35,
+  "per_vigor": -0.015,
+  "beaten_too_hard": 0.25,
+  "healer_speed": 2.0,
+  "duel_stops_at": 0.2
+ },
+ "stress": {
+  "fight": 6,
+  "wounded": 10,
+  "severe": 18,
+  "companion_dead": 25,
+  "lost": 12,
+  "won": -4
+ },
+ "groups": {
+  "types": [
+   {
+    "slug": "infantry",
+    "name_fr": "À pied",
+    "move": 2,
+    "reach": 1
+   },
+   {
+    "slug": "spears",
+    "name_fr": "Lances",
+    "move": 2,
+    "reach": 1
+   },
+   {
+    "slug": "archers",
+    "name_fr": "Archers",
+    "move": 2,
+    "reach": 3
+   },
+   {
+    "slug": "cavalry",
+    "name_fr": "Cavaliers",
+    "move": 4,
+    "reach": 1,
+    "damage": 1.2
+   }
+  ],
+  "orders": [
+   {
+    "slug": "charge",
+    "name_fr": "Charger",
+    "help_fr": "Marche droit dessus. Le premier coup compte plus",
+    "move": 1,
+    "damage": 1.4,
+    "taken": 1.2,
+    "speed": 2,
+    "breaks_cover": true
+   },
+   {
+    "slug": "hold",
+    "name_fr": "Tenir",
+    "help_fr": "Ne bouge pas, encaisse mieux. En forêt : embuscade",
+    "move": 0,
+    "damage": 0.0,
+    "taken": 0.62,
+    "speed": 0,
+    "returns": 0.75
+   },
+   {
+    "slug": "flank",
+    "name_fr": "Flanquer",
+    "help_fr": "Contourne. Très fort si un autre groupe les fixe",
+    "move": 1,
+    "damage": 0.85,
+    "with_ally": 1.6,
+    "taken": 1.05,
+    "speed": 1,
+    "breaks_cover": true
+   },
+   {
+    "slug": "shoot",
+    "name_fr": "Tirer",
+    "help_fr": "Reste à distance",
+    "move": 0,
+    "damage": 0.8,
+    "taken": 1.0,
+    "speed": 0,
+    "ranged": true
+   },
+   {
+    "slug": "withdraw",
+    "name_fr": "Reculer",
+    "help_fr": "Recule en ordre. Coûte un peu de courage",
+    "move": 1,
+    "damage": 0.0,
+    "taken": 0.85,
+    "speed": 3,
+    "morale": -6
+   }
+  ],
+  "versus": [
+   {
+    "who": "cavalry",
+    "order": "charge",
+    "against": "archers",
+    "factor": 1.5
+   },
+   {
+    "who": "spears",
+    "order": "hold",
+    "against": "cavalry",
+    "factor": 1.5
+   },
+   {
+    "who": "archers",
+    "order": "shoot",
+    "against": "infantry",
+    "target_order": "hold",
+    "factor": 1.15
+   }
+  ],
+  "pace": 0.68,
+  "front": 40,
+  "return_blow": 0.5,
+  "max_turns": 8,
+  "morale": {
+   "base": 50,
+   "per_presence": 1.0,
+   "per_level": 1.0,
+   "lost_share": -110,
+   "ally_routs": -7,
+   "officer_lost": -14,
+   "commander_lost": -25,
+   "surrounded": -6,
+   "back_per_turn": 2,
+   "rout_below": 25,
+   "rally_from": 40,
+   "max": 100
+  },
+  "officer": {
+   "lost_per_share": 0.55,
+   "lost_factor": {
+    "charge": 1.6
+   },
+   "initiative_if_lost": -4
+  },
+  "commander": {
+   "morale": 10,
+   "initiative": 2,
+   "damage": 1.08,
+   "wounded_per_share": 0.9
+  },
+  "losses": {
+   "dead": 0.22,
+   "wounded": 0.48,
+   "scattered": 0.3
+  },
+  "spread": {
+   "people_per_cell": 8,
+   "cells_max": 3
+  }
+ },
+ "cover": [
+  {
+   "slug": "plain",
+   "name_fr": "Prairie",
+   "cover": 0,
+   "slow": 1.0
+  },
+  {
+   "slug": "forest",
+   "name_fr": "Forêt",
+   "cover": 0.2,
+   "slow": 2.0,
+   "hides": true,
+   "ambush": 2.0
+  },
+  {
+   "slug": "road",
+   "name_fr": "Route",
+   "cover": 0,
+   "slow": 0.67
+  },
+  {
+   "slug": "water",
+   "name_fr": "Eau",
+   "blocked": true
+  },
+  {
+   "slug": "field",
+   "name_fr": "Champ",
+   "cover": 0.05,
+   "slow": 1.2
+  },
+  {
+   "slug": "houses",
+   "name_fr": "Maisons",
+   "cover": 0.5,
+   "slow": 1.5,
+   "note_fr": "les habitants restent à l’abri"
+  },
+  {
+   "slug": "forge",
+   "name_fr": "Forge",
+   "cover": 0.5,
+   "slow": 1.5,
+   "damage_near": [
+    2,
+    1.15
+   ]
+  },
+  {
+   "slug": "cult",
+   "name_fr": "Lieu de culte",
+   "cover": 0.6,
+   "slow": 1.5,
+   "morale_near": [
+    2,
+    4
+   ]
+  },
+  {
+   "slug": "watchtower",
+   "name_fr": "Tour de guet",
+   "cover": 0.6,
+   "slow": 1.5,
+   "reach": 1
+  },
+  {
+   "slug": "warehouse",
+   "name_fr": "Entrepôt",
+   "cover": 0.5,
+   "slow": 1.5
+  },
+  {
+   "slug": "iceHouse",
+   "name_fr": "Glacière",
+   "cover": 0.6,
+   "slow": 1.5,
+   "note_fr": "ne brûle pas"
+  },
+  {
+   "slug": "farm",
+   "name_fr": "Ferme",
+   "cover": 0.3,
+   "slow": 1.2,
+   "note_fr": "les chiens éventent les embuscades",
+   "sees_ambush": 2
+  },
+  {
+   "slug": "stable",
+   "name_fr": "Écurie",
+   "cover": 0.3,
+   "slow": 1.2,
+   "note_fr": "les cavaliers arrivent un tour plus tôt"
+  },
+  {
+   "slug": "market",
+   "name_fr": "Marché",
+   "cover": 0.2,
+   "slow": 1.2,
+   "stops_charge": true
+  }
+ ],
+ "walls": {
+  "levels": [
+   1.0,
+   1.3,
+   1.55,
+   1.8
+  ],
+  "men_per_cell": 12
+ },
+ "log": {
+  "strike.dodge.success": [
+   "{a} frappe, {d} s’efface au dernier moment.",
+   "{d} esquive le coup de {a} et reprend l’avantage."
+  ],
+  "strike.dodge.fail": [
+   "{d} esquive trop tard : {n}.",
+   "{a} touche {d} en plein mouvement : {n}. Le voilà à découvert."
+  ],
+  "strike.parry.success": [
+   "{d} pare, et {a} perd l’équilibre."
+  ],
+  "strike.parry.fail": [
+   "{d} tente de parer, le coup passe : {n}."
+  ],
+  "strike.brace.success": [
+   "{d} encaisse : {n}.",
+   "{d} serre les dents : {n}."
+  ],
+  "strike.counter.success": [
+   "{d} rentre dans la garde de {a} et lui rend son coup : {r}."
+  ],
+  "strike.counter.fail": [
+   "{d} veut riposter et s’expose : {n}."
+  ],
+  "strike.none.success": [
+   "{a} touche {d} : {n}."
+  ],
+  "shoot.miss": [
+   "La flèche de {a} se perd."
+  ],
+  "approach": [
+   "{a} se rapproche."
+  ],
+  "guard": [
+   "{a} se garde et souffle."
+  ],
+  "flee.success": [
+   "{a} s’enfuit."
+  ],
+  "flee.fail": [
+   "{a} veut s’enfuir, on lui coupe la route."
+  ],
+  "yield": [
+   "{a} se rend."
+  ],
+  "down": [
+   "{d} tombe."
+  ],
+  "cancelled": [
+   "{a} n’a pas eu le temps d’agir."
+  ],
+  "group.hit": [
+   "{a} contre {d}, qui encaisse : {n}."
+  ],
+  "group.dodge.success": [
+   "{a} contre {d} : esquivé."
+  ],
+  "group.dodge.fail": [
+   "{a} surprend {d} en plein mouvement : {n}."
+  ],
+  "group.parry.success": [
+   "{a} contre {d} : paré, {n}."
+  ],
+  "group.parry.fail": [
+   "{a} passe la garde. {d} : {n}."
+  ],
+  "group.counter.success": [
+   "{a} contre {d} : contre-attaque réussie, {n}."
+  ],
+  "group.counter.fail": [
+   "{a} contre {d} : contre-attaque manquée, {n}."
+  ],
+  "group.return": [
+   "Coups rendus à {a} : {n}."
+  ],
+  "group.ambush": [
+   "Embuscade ! {a} surgit du bois. {d} : {n}."
+  ],
+  "group.move": [
+   "{a} : {o}."
+  ],
+  "group.rout": [
+   "Déroute pour {d}."
+  ],
+  "group.officer": [
+   "{x} tombe. {d} : sans officier."
+  ],
+  "group.commander": [
+   "Le seigneur est blessé. Toute l’armée le sait."
+  ],
+  "group.rally": [
+   "{a} : ralliement."
+  ]
+ }
+}

@@ -51,26 +51,26 @@ pub fn draw_brush(
     for entity in &old {
         commands.entity(entity).despawn();
     }
-    if let Some(Layer { mesh, at }) = Layer::new(&grid, cells.collect()) {
-        let material = ColorMaterial { alpha_mode: AlphaMode2d::Blend, ..default() };
+    if let Some(Layer { mesh, at }) = Layer::new(&grid, cells.collect(), BRUSH_Z) {
         commands.spawn((
             BrushLayer,
             Mesh2d(meshes.add(mesh)),
-            MeshMaterial2d(materials.add(material)),
+            MeshMaterial2d(materials.add(Layer::material())),
             Transform::from_translation(at),
             DespawnOnExit(AppState::InGame),
         ));
     }
 }
 
-struct Layer {
-    mesh: Mesh,
-    at: Vec3,
+/// Cells in colour, over the ground.
+pub struct Layer {
+    pub mesh: Mesh,
+    pub at: Vec3,
 }
 
 impl Layer {
     /// Hexagons in one mesh, around the first of them: far from the origin, positions are coarse.
-    fn new(grid: &GridConfig, cells: Vec<(GridCell, Color)>) -> Option<Self> {
+    pub fn new(grid: &GridConfig, cells: Vec<(GridCell, Color)>, z: f32) -> Option<Self> {
         let center = |cell: &GridCell| grid.layout.hex_to_world_pos(cell.to_hex());
         let origin = center(&cells.first()?.0);
         let middle = grid.layout.hex_to_world_pos(Hex::ZERO);
@@ -87,6 +87,10 @@ impl Layer {
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
             .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
             .with_inserted_indices(Indices::U32(indices));
-        Some(Self { mesh, at: origin.extend(BRUSH_Z) })
+        Some(Self { mesh, at: origin.extend(z) })
+    }
+
+    pub fn material() -> ColorMaterial {
+        ColorMaterial { alpha_mode: AlphaMode2d::Blend, ..default() }
     }
 }

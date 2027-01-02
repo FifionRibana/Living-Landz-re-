@@ -9,6 +9,7 @@ use shared::people::{
     Why, cap, days_to, happiness_causes, hours_a_day, lacks, settings, speed_at_work,
     speed_causes, stress_causes,
 };
+use shared::protocol::combat::{Stance, WoundState};
 use shared::protocol::people::{
     DomainState, ForecastMsg, Lesson, Memory, NeedState, Outcome, PeopleMsg, PersonState,
     RequestForecastMsg, SkillState, Steps, Together, WorkOrder,
@@ -16,7 +17,7 @@ use shared::protocol::people::{
 use shared::{ProfessionEnum, Recipe};
 
 use crate::action_processor::ActionProcessor;
-use crate::database::tables::{Worker, load_kin, load_stories, load_workers, quality_ahead, stock, stores};
+use crate::database::tables::{Worker, load_kin, load_stances, load_stories, load_workers, quality_ahead, stock, stores};
 use crate::networking::server::bridge::BridgeEvent;
 use crate::population::{OpenDomain, open_domain};
 use crate::work::{Post, best_of, ease_of, failed, gathering, speed_of, tool_of, workshop_quality};
@@ -63,6 +64,8 @@ impl ActionProcessor {
         for (id, memory) in load_stories(&mut db, &mine, EVENTS).await.map_err(failed)? {
             stories.entry(id).or_default().push(memory);
         }
+        let ids: Vec<i64> = mine.iter().map(|id| *id as i64).collect();
+        let stances = load_stances(&mut db, &ids).await.map_err(failed)?;
         let led: Option<(i64, i64)> = sqlx::query_as(
             "SELECT o.id, l.id FROM organizations.organizations o
              JOIN units.units l ON l.id = o.leader_unit_id
@@ -107,7 +110,10 @@ impl ActionProcessor {
             .map(|one| {
                 let story = stories.remove(&one.id).unwrap_or_default();
                 let works = working.contains(&one.id);
-                person_state(catalogue, one, works, open.as_ref(), story)
+                PersonState {
+                    stance: stances.iter().find(|(id, _)| *id == one.id).map(|(_, stance)| *stance).unwrap_or_default(),
+                    ..person_state(catalogue, one, works, open.as_ref(), story)
+                }
             })
             .collect();
         let domain = open.filter(|_| everyone).zip(stores).map(|(mut open, stores)| {
@@ -375,8 +381,9 @@ impl ActionProcessor {
 fn explained_speed(one: &Worker, skill: &Skill, tool: Option<f64>) -> Explained {
     let level = one.knowledge(skill);
     let (condition, character) = (&one.condition, one.around.character);
-    let speed = speed_at_work(level, tool, condition, character, false, one.teaches);
-    let causes = speed_causes(level, tool, condition, character, false, one.teaches);
+    let speed = speed_at_work(level, tool, condition, character, false, one.teaches) * one.pace();
+    let mut causes = speed_causes(level, tool, condition, character, false, one.teaches);
+    causes.push(Cause { why: Why::Wound, value: 100.0 * (one.pace() - 1.0) });
     Explained::new(100.0 * speed, causes)
 }
 
@@ -445,6 +452,13 @@ fn person_state(
         works,
         fatigue: condition.fatigue,
         resting: condition.resting,
+        wound: one.wound.as_ref().map(|wound| WoundState {
+            severity: wound.severity,
+            cause: wound.cause.clone(),
+            heals_in: wound.heals_in as u64,
+            healer: wound.healer.clone(),
+        }),
+        stance: Stance::default(),
         story,
     }
 }

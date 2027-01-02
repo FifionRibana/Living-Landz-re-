@@ -8,6 +8,7 @@ pub mod dev;
 pub mod exploration;
 pub mod farming;
 pub mod tending;
+pub mod fights;
 pub mod game_data;
 pub mod guarding;
 pub mod http;

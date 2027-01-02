@@ -6,6 +6,8 @@ use shared::{
 };
 use shared::protocol::InventoryItemData;
 use shared::protocol::messages::{EquipItemMsg, PaintFieldsMsg, ProtectMsg, SetRotationMsg, TendFieldsMsg};
+use shared::protocol::combat::FightChoiceMsg;
+use shared::protocol::components::LordLook;
 use shared::protocol::people::{ForecastMsg, PeopleMsg, RequestForecastMsg};
 
 // ─── tokio → Bevy events (existing + new) ───────────────────────────
@@ -16,6 +18,7 @@ pub enum BridgeEvent {
         player_id: u64,
         chunk: TerrainChunkId,
         cell: GridCell,
+        look: LordLook,
     },
     /// ActionMoveUnit completed — update the lord's position in ECS.
     UpdateLordPosition {
@@ -104,6 +107,18 @@ pub enum BridgeEvent {
     SendWildlife {
         player_id: u64,
         seen: shared::protocol::messages::WildlifeMsg,
+    },
+    SendFight {
+        player_id: u64,
+        fight: shared::protocol::combat::FightMsg,
+    },
+    SendBattle {
+        player_id: u64,
+        battle: shared::protocol::combat::BattleMsg,
+    },
+    SendTroops {
+        player_id: u64,
+        troops: shared::protocol::combat::TroopsMsg,
     },
     SendFlocks {
         player_id: u64,
@@ -369,6 +384,19 @@ pub enum ActionRequest {
         player_id: u64,
         asked: ProtectMsg,
     },
+    SetStance {
+        player_id: u64,
+        asked: shared::protocol::combat::SetStanceMsg,
+    },
+    SetTroop {
+        player_id: u64,
+        asked: shared::protocol::combat::SetTroopMsg,
+    },
+    /// The lord of a player defies the one of another.
+    Challenge {
+        player_id: u64,
+        asked: shared::protocol::combat::ChallengeMsg,
+    },
     SetRotation {
         player_id: u64,
         asked: SetRotationMsg,
@@ -403,6 +431,8 @@ pub struct NetworkBridge {
     rx: std::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<BridgeEvent>>,
     /// Bevy → tokio: action requests pushed by Bevy systems when lightyear messages arrive
     action_tx: tokio::sync::mpsc::UnboundedSender<ActionRequest>,
+    /// The choices in the fights, apart: an order that takes long must not make anyone lose a turn.
+    fight_tx: tokio::sync::mpsc::UnboundedSender<(u64, FightChoiceMsg)>,
 }
 
 impl NetworkBridge {
@@ -423,6 +453,10 @@ impl NetworkBridge {
             }
         }
         events
+    }
+
+    pub fn send_choice(&self, player_id: u64, choice: FightChoiceMsg) {
+        let _ = self.fight_tx.send((player_id, choice));
     }
 
     /// Push an action request to the tokio handler.
@@ -452,6 +486,7 @@ impl BridgeSender {
 /// Receiver for action requests — lives in the tokio action handler task.
 pub struct ActionRequestReceiver {
     pub rx: tokio::sync::mpsc::UnboundedReceiver<ActionRequest>,
+    pub choices: tokio::sync::mpsc::UnboundedReceiver<(u64, FightChoiceMsg)>,
 }
 
 // ─── Bridge creation ────────────────────────────────────────────────
@@ -463,13 +498,15 @@ pub struct ActionRequestReceiver {
 pub fn create_bridge() -> (NetworkBridge, BridgeSender, ActionRequestReceiver) {
     let (event_tx, event_rx) = tokio::sync::mpsc::unbounded_channel();
     let (action_tx, action_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (fight_tx, choices) = tokio::sync::mpsc::unbounded_channel();
 
     (
         NetworkBridge {
             rx: std::sync::Mutex::new(event_rx),
             action_tx,
+            fight_tx,
         },
         BridgeSender { tx: event_tx },
-        ActionRequestReceiver { rx: action_rx },
+        ActionRequestReceiver { rx: action_rx, choices },
     )
 }

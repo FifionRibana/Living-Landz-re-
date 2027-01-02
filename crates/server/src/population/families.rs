@@ -21,6 +21,7 @@ struct One {
     first_name: String,
     last_name: String,
     placed: bool,
+    fights: bool,
 }
 
 impl One {
@@ -42,10 +43,11 @@ impl PopulationSystem {
         news: &mut News,
     ) -> Result<(), sqlx::Error> {
         let years = news.hours / 24.0 / settings::DAYS_PER_YEAR;
-        let mut people = self.everyone(domain, lord).await?;
+        let mut people = everyone(&mut *self.db_tables.pool.acquire().await?, domain, lord).await?;
         let dies = |one: &One| {
+            let fights = one.fights;
             let one = &one.relative;
-            !one.lord && rand::random::<f64>() < within(years, dying(one.age))
+            !one.lord && !fights && rand::random::<f64>() < within(years, dying(one.age))
         };
         let (dead, alive): (Vec<One>, Vec<One>) = people.into_iter().partition(dies);
         people = alive;
@@ -82,44 +84,6 @@ impl PopulationSystem {
             }
         }
         Ok(())
-    }
-
-    async fn everyone(&self, domain: i64, lord: u64) -> Result<Vec<One>, sqlx::Error> {
-        let rows = sqlx::query(
-            "SELECT u.id, u.first_name, u.last_name, u.gender, u.id = $2 AS lord,
-                    u.current_cell_q IS NOT NULL AS placed, u.father_id, u.mother_id, u.partner_id,
-                    (extract(epoch FROM now() - u.born_at) / 86400)::float8 AS days,
-                    (extract(epoch FROM now() - p.died_at) / 86400)::float8 AS widowed,
-                    d.happiness
-             FROM units.units u JOIN units.unit_derived_stats d ON d.unit_id = u.id
-             LEFT JOIN units.units p ON p.id = u.partner_id
-             WHERE u.id = $2 OR u.id IN (
-                 SELECT unit_id FROM organizations.members WHERE organization_id = $1)
-             ORDER BY u.id",
-        )
-        .bind(domain)
-        .bind(lord as i64)
-        .fetch_all(&self.db_tables.pool)
-        .await?;
-        let read = |row: &sqlx::postgres::PgRow| One {
-            relative: Relative {
-                id: row.get("id"),
-                age: row.get::<f64, _>("days") / settings::DAYS_PER_YEAR,
-                man: row.get::<&str, _>("gender") == "male",
-                lord: row.get("lord"),
-                father: row.get("father_id"),
-                mother: row.get("mother_id"),
-                partner: row.get("partner_id"),
-                widowed: row
-                    .get::<Option<f64>, _>("widowed")
-                    .map(|days| days / settings::DAYS_PER_YEAR),
-                happiness: row.get("happiness"),
-            },
-            first_name: row.get("first_name"),
-            last_name: row.get("last_name"),
-            placed: row.get("placed"),
-        };
-        Ok(rows.iter().map(read).collect())
     }
 
     async fn bear(
@@ -317,6 +281,70 @@ impl PopulationSystem {
         }
         Ok(())
     }
+}
+
+/// Those who fight are not taken by age before the end.
+async fn everyone(db: &mut PgConnection, domain: i64, lord: u64) -> Result<Vec<One>, sqlx::Error> {
+    let rows = sqlx::query(
+        "SELECT u.id, u.first_name, u.last_name, u.gender, u.id = $2 AS lord,
+                u.current_cell_q IS NOT NULL AS placed, u.father_id, u.mother_id, u.partner_id,
+                (extract(epoch FROM now() - u.born_at) / 86400)::float8 AS days,
+                (extract(epoch FROM now() - p.died_at) / 86400)::float8 AS widowed,
+                d.happiness,
+                EXISTS (SELECT FROM combat.fighters f WHERE f.unit_id = u.id AND f.outcome IS NULL) AS fights
+         FROM units.units u JOIN units.unit_derived_stats d ON d.unit_id = u.id
+         LEFT JOIN units.units p ON p.id = u.partner_id
+         WHERE u.id = $2 OR u.id IN (
+             SELECT unit_id FROM organizations.members WHERE organization_id = $1)
+         ORDER BY u.id",
+    )
+    .bind(domain)
+    .bind(lord as i64)
+    .fetch_all(db)
+    .await?;
+    let read = |row: &sqlx::postgres::PgRow| One {
+        relative: Relative {
+            id: row.get("id"),
+            age: row.get::<f64, _>("days") / settings::DAYS_PER_YEAR,
+            man: row.get::<&str, _>("gender") == "male",
+            lord: row.get("lord"),
+            father: row.get("father_id"),
+            mother: row.get("mother_id"),
+            partner: row.get("partner_id"),
+            widowed: row
+                .get::<Option<f64>, _>("widowed")
+                .map(|days| days / settings::DAYS_PER_YEAR),
+            happiness: row.get("happiness"),
+        },
+        first_name: row.get("first_name"),
+        last_name: row.get("last_name"),
+        placed: row.get("placed"),
+        fights: row.get("fights"),
+    };
+    Ok(rows.iter().map(read).collect())
+}
+
+/// Someone fell in a fight. Gives what the player reads; nothing if they are gone already.
+pub(crate) async fn bury_fallen(
+    db: &mut PgConnection,
+    lord: u64,
+    unit: u64,
+) -> Result<Option<String>, sqlx::Error> {
+    let domain: Option<i64> = sqlx::query_scalar(
+        "SELECT o.id FROM organizations.organizations o JOIN organizations.members m ON m.organization_id = o.id
+         WHERE o.leader_unit_id = $1 AND m.unit_id = $2 AND o.organization_type_id BETWEEN 1 AND 19",
+    )
+    .bind(lord as i64)
+    .bind(unit as i64)
+    .fetch_optional(&mut *db)
+    .await?;
+    let Some(domain) = domain else { return Ok(None) };
+    let mut people = everyone(db, domain, lord).await?;
+    let Some(i) = people.iter().position(|one| one.id() == unit as i64) else { return Ok(None) };
+    let dead = people.remove(i);
+    let mut news = News::default();
+    bury(db, domain, lord, &dead, &people, &mut news).await?;
+    Ok(news.family.pop())
 }
 
 async fn count_one(db: &mut PgConnection, domain: i64, more: i32) -> Result<(), sqlx::Error> {

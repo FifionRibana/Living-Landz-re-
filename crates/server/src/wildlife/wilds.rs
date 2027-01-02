@@ -60,7 +60,18 @@ pub struct Pen {
 pub enum Deed {
     Raid { building: u64, raid: Raid },
     /// With the people of one player on a cell. `until`: the next morning.
-    Met { species: i16, meeting: Meeting, stress: f64, player: u64, people: Vec<u64>, until: f64 },
+    /// `cell`: theirs, and how far the herd of `pack` animals is.
+    Met {
+        species: i16,
+        meeting: Meeting,
+        stress: f64,
+        player: u64,
+        people: Vec<u64>,
+        until: f64,
+        cell: GridCell,
+        distance: u8,
+        pack: u16,
+    },
 }
 
 /// The zones within reach of some cells.
@@ -143,21 +154,25 @@ impl Wilds {
     fn meet(&mut self, i: usize, one: &Species, bold: bool, moment: &Moment, speed: f64) {
         let here = self.herds[i].cell;
         let mut groups: HashMap<(GridCell, u64), Vec<u64>> = HashMap::new();
-        let mut together: HashMap<GridCell, u32> = HashMap::new();
+        let (mut together, mut lit): (HashMap<GridCell, u32>, HashSet<GridCell>) = Default::default();
         for person in self.outsiders.iter().filter(|person| hex_distance(person.cell, here) <= MEETING) {
             groups.entry((person.cell, person.player)).or_default().push(person.id);
             *together.entry(person.cell).or_default() += 1;
+            if person.torch {
+                lit.insert(person.cell);
+            }
         }
         let until = moment.now + moment.hours_to_morning() * 3600.0 / speed;
         for ((cell, player), mut people) in groups {
-            let (meeting, stress) = meet(one, bold, together[&cell], false, moment.is_night());
+            let (meeting, stress) = meet(one, bold, together[&cell], lit.contains(&cell), moment.is_night());
             let home = meeting.stops_work();
             people.retain(|id| !self.met.get(id).is_some_and(|(until, was_home)| *until > moment.now && (*was_home || !home)));
             if people.is_empty() || (stress <= 0.0 && !home) {
                 continue;
             }
             self.met.extend(people.iter().map(|id| (*id, (until, home))));
-            self.deeds.push(Deed::Met { species: one.id, meeting, stress, player, people, until });
+            let (distance, pack) = (hex_distance(cell, here) as u8, self.herds[i].count);
+            self.deeds.push(Deed::Met { species: one.id, meeting, stress, player, people, until, cell, distance, pack });
         }
     }
 
@@ -182,6 +197,16 @@ impl Wilds {
             self.herds.remove(i);
         }
         killed
+    }
+
+    /// One animal less in the nearest herd of a species: those who fought did not go far.
+    pub fn kill_near(&mut self, species: &[Species], killed: i16, cell: GridCell) {
+        let near = (0..self.herds.len())
+            .filter(|i| self.herds[*i].species == killed)
+            .min_by_key(|i| hex_distance(self.herds[*i].cell, cell));
+        if let Some(herd) = near {
+            self.kill(species, herd);
+        }
     }
 
     /// Puts the animals of a zone in herds. `first` when it wakes up: the same zone then always
@@ -691,16 +716,17 @@ mod tests {
         let species = species();
         let cell = GridCell { q: 12, r: 6 };
         let night = at(23.0 * 60.0, 10);
-        let meets = |people: u64, slug: &str, moment: &Moment| {
+        let meets_with = |people: u64, slug: &str, moment: &Moment, torch: bool| {
             let mut wilds = alone(&species, slug, cell);
             let beside = cell.neighbors()[2];
-            wilds.outsiders = (1..=people).map(|id| Outsider { id, player: 5, cell: beside }).collect();
+            wilds.outsiders = (1..=people).map(|id| Outsider { id, player: 5, cell: beside, torch }).collect();
             for _ in 0..3 {
                 (wilds.herds[0].cell, wilds.herds[0].arrives_at) = (cell, 0.0);
                 wilds.step(&species, moment, 1.0);
             }
             wilds.deeds
         };
+        let meets = |people: u64, slug: &str, moment: &Moment| meets_with(people, slug, moment, false);
         let wolves = meets(2, "wolf", &night);
         let [Deed::Met { meeting: Meeting::TheyFollow, stress: 14.0, player: 5, people, until, .. }] = &wolves[..] else {
             panic!("{wolves:?}")
@@ -708,6 +734,8 @@ mod tests {
         assert_eq!((people.len(), *until), (2, night.now + 7.0 * 3600.0));
         let three = meets(3, "wolf", &night);
         assert!(matches!(three[..], [Deed::Met { meeting: Meeting::TheyKeepAway, stress: 2.0, .. }]), "{three:?}");
+        let lit = meets_with(1, "wolf", &night, true);
+        assert!(matches!(lit[..], [Deed::Met { meeting: Meeting::TheyKeepAway, .. }]), "{lit:?}");
         let bear = meets(1, "bear", &at(600.0, 10));
         assert!(matches!(bear[..], [Deed::Met { meeting: Meeting::ItStandsUp, stress: 6.0, .. }]), "{bear:?}");
         assert!(meets(1, "redDeer", &night).is_empty());

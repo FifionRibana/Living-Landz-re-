@@ -12,6 +12,13 @@ pub struct LordPosition {
     pub cell_r: i32,
 }
 
+/// What anyone knows of a lord they see.
+#[derive(Component, Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct LordLook {
+    pub name: String,
+    pub face: super::combat::Face,
+}
+
 /// Identifies which player owns this entity
 #[derive(Component, Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct OwnedByPlayer(pub u64);

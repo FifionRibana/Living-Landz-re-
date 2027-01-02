@@ -21,6 +21,7 @@ pub const ON_ACCENT: Color = rgb(0x2a1d00);
 pub const WARN: Color = rgb(0xffdf80);
 pub const GOOD: Color = rgb(0xa5e0b0);
 pub const BAD: Color = rgb(0xffb98a);
+pub const BREATH: Color = rgb(0x8fc7ef);
 pub const ACTIVE: Color = rgb(0xf3ead6);
 pub const ON_ACTIVE: Color = rgb(0x1c2629);
 /// Buttons laid on the map, tooltips, tags.

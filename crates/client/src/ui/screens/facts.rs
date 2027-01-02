@@ -11,12 +11,15 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use shared::atlas::BuildingAtlas;
 use shared::farming::Plant;
 use shared::grid::GridCell;
+use shared::protocol::combat::Face;
 use shared::{
     ActionStatusEnum, BiomeTypeEnum, BuildingTypeEnum, ProfessionEnum, UnitData,
 };
 
 use super::clock;
 use super::outlook::{Outlook, State};
+use super::fight::Fights;
+use super::lords::Lords;
 use super::pages;
 use crate::state::resources::*;
 use crate::ui::text::{self, Key};
@@ -35,6 +38,7 @@ pub struct Facts<'w> {
     pub outlook: Res<'w, Outlook>,
     pub wildlife: Res<'w, Wildlife>,
     pub flocks: Res<'w, Flocks>,
+    pub lords: Res<'w, Lords>,
     atlas: Res<'w, BuildingAtlas>,
     portraits: Res<'w, Portraits>,
     assets: Res<'w, AssetServer>,
@@ -147,6 +151,13 @@ impl Facts<'_> {
         unit.parse_portrait_layers()
             .and_then(|layers| self.portraits.0.get(&layers).cloned())
             .unwrap_or_else(|| self.portrait(unit.avatar_url.as_deref()))
+    }
+
+    /// Of someone this client may not know.
+    pub fn face_of(&self, face: &Face) -> Handle<Image> {
+        let layers = face.layers.as_deref().and_then(UnitData::read_layers);
+        let made = layers.and_then(|layers| self.portraits.0.get(&layers).cloned());
+        made.unwrap_or_else(|| self.portrait(face.avatar.as_deref()))
     }
 
     pub fn portrait(&self, path: Option<&str>) -> Handle<Image> {
@@ -352,16 +363,20 @@ pub struct Portraits(HashMap<[usize; 4], Handle<Image>>);
 
 pub(super) fn paint_portraits(
     units: Res<UnitsDataCache>,
+    lords: Res<Lords>,
+    fights: Res<Fights>,
     assets: Res<AssetServer>,
     mut images: ResMut<Assets<Image>>,
     mut portraits: ResMut<Portraits>,
     // Kept here while they load.
     mut loading: Local<HashMap<[usize; 4], [Handle<Image>; 4]>>,
 ) {
-    for id in units.get_all_unit_ids() {
-        let Some(layers) = units.get_unit(id).and_then(|u| u.parse_portrait_layers()) else {
-            continue;
-        };
+    let known = units.get_all_unit_ids().into_iter().filter_map(|id| units.get_unit(id)?.parse_portrait_layers());
+    let duels = fights.all.values().filter_map(|(fight, _)| fight.duel.as_ref());
+    let faces = duels.flat_map(|duel| &duel.lords).map(|lord| &lord.face);
+    let faces = faces.chain(lords.0.iter().map(|lord| &lord.look.face));
+    let others = faces.filter_map(|face| UnitData::read_layers(face.layers.as_deref()?));
+    for layers in known.chain(others) {
         if portraits.0.contains_key(&layers) {
             continue;
         }

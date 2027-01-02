@@ -2,21 +2,21 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use shared::GameState;
 use shared::farming::{Climate, FARMING, FieldState, Plant, Stage, month, stage};
 use shared::goods::day_of_year;
 use shared::protocol::messages::{FlocksMsg, WildlifeMsg};
-use shared::wildlife::{Eye, Flock, Ground, Moment, Zone, is_wolf_moon};
+use shared::wildlife::{Eye, Flock, Ground, Meeting, Moment, Temper, Zone, is_wolf_moon};
 use shared::{BuildingTypeEnum, grid::GridCell};
 use sqlx::PgPool;
 use tokio::sync::Mutex;
 
 use super::{Deed, Pen, Wilds, grow_zone, open_zone, soil, zones_near};
-use crate::action_processor::ActionProcessor;
+use crate::fights::Fights;
 use crate::database::tables::{
-    all_crops, all_folk, all_land, all_places, eat, eyes, load_flocks, load_herds, outsiders, save_raid, save_wildlife,
+    Outsider, all_crops, all_folk, all_land, all_places, eat, eyes, load_flocks, load_herds, outsiders, save_raid, save_wildlife,
 };
 use crate::dev::DevConfig;
 use crate::networking::server::bridge::{BridgeEvent, BridgeSender};
@@ -46,6 +46,8 @@ struct Watched {
     /// What they were told last.
     told: WildlifeMsg,
     flocks: FlocksMsg,
+    /// When they came, as long as `DEV_ENCOUNTER` has nothing done for them.
+    since: Option<Instant>,
 }
 
 impl Keeper {
@@ -177,6 +179,37 @@ impl Keeper {
         self.wilds.lock().await.step(&self.game.species, &self.moment(), self.speed())
     }
 
+    /// For trials: people of each player who came half a minute ago meet animals, wherever those are.
+    async fn bring(&self) {
+        let Some(slug) = &self.dev.encounter else { return };
+        let Some(one) = self.game.species.iter().find(|one| one.slug == *slug) else { return };
+        let mut wilds = self.wilds.lock().await;
+        for (player, watched) in self.watched.lock().await.iter_mut() {
+            if watched.since.is_none_or(|since| since.elapsed() < Duration::from_secs(30)) {
+                continue;
+            }
+            watched.since = None;
+            let theirs: Vec<Outsider> = wilds.outsiders.iter().filter(|who| who.player == *player).copied().collect();
+            let Some(first) = theirs.first() else { continue };
+            let people = theirs.iter().filter(|who| who.cell == first.cell).take(2).map(|who| who.id).collect();
+            let (meeting, pack) = match one.params.temper {
+                Temper::Pack => (Meeting::TheyFollow, 5),
+                _ => (Meeting::ItStandsUp, 1),
+            };
+            wilds.deeds.push(Deed::Met {
+                species: one.id,
+                meeting,
+                stress: 10.0,
+                player: *player,
+                people,
+                until: now() + 3600.0,
+                cell: first.cell,
+                distance: 1,
+                pack,
+            });
+        }
+    }
+
     /// Writes the raids, and gives the encounters.
     pub async fn take_deeds(&self) -> Vec<Deed> {
         let deeds = std::mem::take(&mut self.wilds.lock().await.deeds);
@@ -202,7 +235,7 @@ impl Keeper {
 
     /// A player comes: they know of no herd yet.
     pub async fn watch(&self, player_id: u64) {
-        self.watched.lock().await.insert(player_id, Watched::default());
+        self.watched.lock().await.insert(player_id, Watched { since: Some(Instant::now()), ..Default::default() });
         if let Err(e) = self.open_eyes().await {
             tracing::error!("What player {player_id} sees: {e}");
         }
@@ -230,7 +263,7 @@ impl Keeper {
     /// Tells each player what their people see, when it changed.
     pub async fn show(&self) {
         let wilds = self.wilds.lock().await;
-        for (player_id, Watched { eyes, told, flocks }) in self.watched.lock().await.iter_mut() {
+        for (player_id, Watched { eyes, told, flocks, .. }) in self.watched.lock().await.iter_mut() {
             let seen = wilds.seen_by(eyes, &self.game.species, &self.moment(), self.speed());
             if seen != *told {
                 *told = seen.clone();
@@ -252,7 +285,7 @@ impl Keeper {
     }
 
     /// Never ends. A failure of the database is told, and tried again a minute later.
-    async fn run(&self, people: &ActionProcessor) {
+    async fn run(&self, fights: &Arc<Fights>) {
         let today = || (now() / 86_400.0) as u64;
         let (mut looked, mut written, mut day, mut eyes) = (0.0, now(), today(), 0.0);
         let mut second = tokio::time::interval(Duration::from_secs(1));
@@ -260,8 +293,9 @@ impl Keeper {
         loop {
             second.tick().await;
             self.step().await;
+            self.bring().await;
             for deed in self.take_deeds().await {
-                people.meet(&deed).await;
+                fights.meet(deed).await;
             }
             if now() - eyes >= EYES {
                 eyes = now();
@@ -296,9 +330,9 @@ impl Keeper {
 }
 
 /// Lets the herds live, and writes them when the server is stopped with Ctrl+C.
-pub fn start_wildlife(keeper: Arc<Keeper>, people: Arc<ActionProcessor>) {
+pub fn start_wildlife(keeper: Arc<Keeper>, fights: Arc<Fights>) {
     let running = keeper.clone();
-    tokio::spawn(async move { running.run(&people).await });
+    tokio::spawn(async move { running.run(&fights).await });
     tokio::spawn(async move {
         if tokio::signal::ctrl_c().await.is_err() {
             return;

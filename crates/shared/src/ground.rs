@@ -30,6 +30,11 @@ pub fn in_water(shores: &[TerrainChunkSdfData], chunk: &TerrainChunkId, pos: Vec
 /// A number from 0 to 1, the same on every machine: the sequence of a library generator
 /// may change from one version to the next.
 pub fn chance(keys: &[i64]) -> f32 {
+    draw(keys) as f32
+}
+
+/// The same number with all its digits, for what must equal the reference to the last one.
+pub fn draw(keys: &[i64]) -> f64 {
     let mut h: u64 = 0xcbf29ce484222325;
     for key in keys {
         h ^= *key as u64;
@@ -39,7 +44,7 @@ pub fn chance(keys: &[i64]) -> f32 {
     h = h.wrapping_mul(0x9E3779B97F4A7C15);
     h ^= h >> 29;
     h = h.wrapping_mul(0xBF58476D1CE4E5B9);
-    (((h ^ (h >> 32)) & 0xffff_ffff) as f64 / 4294967296.0) as f32
+    ((h ^ (h >> 32)) & 0xffff_ffff) as f64 / 4294967296.0
 }
 
 #[cfg(test)]
