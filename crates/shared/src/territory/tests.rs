@@ -213,3 +213,33 @@ fn erasing_a_street_tells_what_it_cuts_off() {
     assert_eq!(along(&streets, at(0), at(7)), None);
     assert_eq!(along(&streets, at(1), at(1)), None);
 }
+
+#[test]
+fn what_a_parcel_asks_and_the_days_told_are_those_of_the_reference() {
+    // `besoins` and `annonce` of territoire.py.
+    let expected = [
+        [60.0, 7.0, 10.0], [160.0, 18.0, 14.0], [400.0, 44.0, 18.0], [900.0, 100.0, 24.0],
+        [1900.0, 200.0, 30.0], [3230.0, 340.0, 34.0], [5491.0, 578.0, 40.0], [9335.0, 983.0, 46.0],
+    ];
+    for (held, [people, dwellings, days]) in (1..).zip(expected) {
+        assert_eq!(needs(held), Stage { people, dwellings, days });
+    }
+    for (level, helpers, days) in
+        [(0.0, 0, [4.7, 15.6]), (6.0, 3, [2.4, 7.6]), (12.0, 8, [1.4, 4.0]), (5.5, 1, [3.0, 9.6])]
+    {
+        assert_eq!(guess(level, helpers), days);
+    }
+    assert_eq!(rations(6.0, 3), 31.0);
+    assert_eq!((rations_back(31.0, 30.0), rations_back(31.0, 4.0)), (15.5, 4.0));
+}
+
+#[test]
+fn what_is_missing_is_told_in_words() {
+    let needed = needs(1);
+    let has = |people, dwellings, days| Stage { people, dwellings, days };
+    assert_eq!(has(60.0, 9.0, 10.0).lacks(&needed), None);
+    assert!(has(60.0, 9.0, 10.0).covers(&needed));
+    let told = has(59.0, 4.0, 2.0).lacks(&needed).unwrap();
+    assert_eq!(told, "Il manque encore 1 habitant, 3 logis et 8 jours");
+    assert_eq!(has(70.0, 7.0, 9.0).lacks(&needed).unwrap(), "Il manque encore 1 jour");
+}

@@ -3,6 +3,7 @@ use std::sync::LazyLock;
 
 use serde::Deserialize;
 
+use super::Expansion;
 use crate::BuildingTypeEnum;
 
 const FILE: &str = include_str!("../../../../tools/game_seed/data/territoire.json");
@@ -14,6 +15,7 @@ pub static TERRITORY: LazyLock<Territory> = LazyLock::new(|| read(FILE).expect("
 pub struct Territory {
     pub placement: Placement,
     pub parcels: Cut,
+    pub expansion: Expansion,
     pub ranks: Vec<RankName>,
     pub buildings: HashMap<BuildingTypeEnum, Needs>,
     pub(super) refusals: HashMap<String, String>,
@@ -110,6 +112,7 @@ fn read(file: &str) -> Result<Territory, String> {
     struct File {
         placement: Placement,
         parcels: Cut,
+        expansion: Expansion,
         ranks: Vec<RankName>,
         refusals: HashMap<String, String>,
         ground_fr: HashMap<Ground, String>,
@@ -133,6 +136,7 @@ fn read(file: &str) -> Result<Territory, String> {
         None => Ok(Territory {
             placement: file.placement,
             parcels: file.parcels,
+            expansion: file.expansion,
             ranks: file.ranks,
             buildings,
             refusals: file.refusals,

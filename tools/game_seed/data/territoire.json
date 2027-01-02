@@ -79,6 +79,7 @@
    18,
    46
   ],
+  "guess_slow": 1.4,
   "food_per_person_day": 1.0,
   "upkeep_hours_per_week": {
    "home": 0,
