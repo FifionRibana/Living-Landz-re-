@@ -219,12 +219,14 @@ impl ActionProcessor {
         let workshop = workshop_quality(standing.as_ref());
         // Closed, the order itself will be refused: the time is that of an open one.
         let ease = Some(ease_of(standing.as_ref())).filter(|ease| *ease > 0.0).unwrap_or(1.0);
+        let ease = ease * self.ease_of_way(standing.as_ref()).await?;
         let (skill, seconds, making) = match asked.order {
             WorkOrder::Craft { recipe, quantity, pace, least } => {
                 let recipe = self.recipe(recipe)?;
                 let seconds = f64::from(recipe.craft_duration_seconds)
                     * f64::from(quantity)
-                    * pace.rule().time;
+                    * pace.rule().time
+                    * (1.0 + self.lost_to_market(asked.cell).await?);
                 let material = self.material_of(lord, recipe, quantity, least).await?;
                 let threshold = f64::from(recipe.required_skill_level);
                 let making = Making { material, workshop, pace, ..Making::new(0.0, threshold) };
@@ -240,6 +242,8 @@ impl ActionProcessor {
                 let chore = self.next_chore(asked.cell, &asked.unit_ids).await?;
                 (self.farming_skill()?, chore.ok_or("the fields need nothing")?.hours * HOURS, None)
             }
+            // It makes nothing and teaches nothing.
+            WorkOrder::Guard => return Err("nothing to forecast for a guard".into()),
             WorkOrder::Train(trade) => {
                 let skill = self.skill(catalogue.trade(trade.to_id()).main)?;
                 (skill, settings::TRAINING_HOURS * HOURS, None)

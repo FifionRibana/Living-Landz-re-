@@ -1,5 +1,8 @@
 //! A database of its own for a test, with the schema of the game. It never touches another one.
 
+#[allow(dead_code)]
+pub mod hamlet;
+
 use sqlx::{Connection, Executor, PgConnection, PgPool};
 
 const SCHEMA: &str = include_str!("../../../../migrations/001_initial_schema.up.sql");
@@ -38,6 +41,11 @@ const COMBAT: &str = include_str!("../../../../migrations/20270103_combat.sql");
 const DUELS: &str = include_str!("../../../../migrations/20270104_duels.sql");
 
 const GROUPS: &str = include_str!("../../../../migrations/20270105_groups.sql");
+
+const PARCELS: &str = include_str!("../../../../migrations/20270106_parcels.sql");
+
+const SURVEYS: &str = include_str!("../../../../migrations/20270107_surveys.sql");
+const RANKS: &str = include_str!("../../../../migrations/20270108_ranks.sql");
 
 /// Runs a test on a new database, filled by `before` as it was before the piles, and drops it
 /// afterwards. `TEST_DATABASE_URL` says where to make
@@ -81,7 +89,7 @@ async fn fill(pool: &PgPool, before: &'static str) {
     let mut db = pool.acquire().await.unwrap();
     db.execute(schema.join("\n").as_str()).await.unwrap();
     db.execute("RESET ALL").await.unwrap();
-    for script in [SEED_TABLES].into_iter().chain(MIGRATIONS).chain([before, PILES, OBJECTS, REPAIRS, FRESHNESS, FIELDS, FARM_WORK, WILDLIFE, DEEDS, COMBAT, DUELS, GROUPS]) {
+    for script in [SEED_TABLES].into_iter().chain(MIGRATIONS).chain([before, PILES, OBJECTS, REPAIRS, FRESHNESS, FIELDS, FARM_WORK, WILDLIFE, DEEDS, COMBAT, DUELS, GROUPS, PARCELS, SURVEYS, RANKS]) {
         db.execute(script).await.unwrap();
     }
 }

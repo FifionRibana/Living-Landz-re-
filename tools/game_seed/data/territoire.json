@@ -1,0 +1,516 @@
+{
+ "placement": {
+  "dwelling_depth": 3,
+  "field_depth": 5,
+  "outside_domain": [
+   "street"
+  ],
+  "isolated": {
+   "work": 0.75,
+   "grows": false
+  },
+  "distance": {
+   "per_cell": 0.04,
+   "street_factor": {
+    "dirt": 1.0,
+    "gravel": 0.7,
+    "paved": 0.5
+   },
+   "green_up_to": 0.2,
+   "yellow_up_to": 0.4
+  }
+ },
+ "parcels": {
+  "spacing": 10,
+  "jitter": 2,
+  "world_seed": 12345
+ },
+ "expansion": {
+  "needs": [
+   {
+    "people": 60,
+    "dwellings": 7,
+    "days": 10
+   },
+   {
+    "people": 160,
+    "dwellings": 18,
+    "days": 14
+   },
+   {
+    "people": 400,
+    "dwellings": 44,
+    "days": 18
+   },
+   {
+    "people": 900,
+    "dwellings": 100,
+    "days": 24
+   },
+   {
+    "people": 1900,
+    "dwellings": 200,
+    "days": 30
+   }
+  ],
+  "then_times": {
+   "people": 1.7,
+   "dwellings": 1.7,
+   "days": 1.15
+  },
+  "helpers_max": 8,
+  "hours_per_cell": 1.3,
+  "slow": {
+   "plain": 1.0,
+   "field": 1.0,
+   "forest": 1.5,
+   "rock": 1.8,
+   "river": 2.0,
+   "sea": 0.6
+  },
+  "speed": {
+   "base": 0.55,
+   "per_level": 0.045
+  },
+  "per_helper": 0.14,
+  "hours_a_day": 10,
+  "start_hours": 4,
+  "guess_cells": [
+   18,
+   46
+  ],
+  "guess_slow": 1.4,
+  "food_per_person_day": 1.0,
+  "upkeep_hours_per_week": {
+   "home": 0,
+   "base": 6,
+   "per_step": 1.35,
+   "step_from": 1
+  },
+  "guard_ahead_days": 3.5,
+  "condition_lost_per_week": 25,
+  "condition_back_per_week": 40,
+  "contestable_below": 1,
+  "refund_when_taken": 0.5,
+  "clue_level": 5
+ },
+ "ranks": [
+  {
+   "slug": "hamlet",
+   "name_fr": "Hameau",
+   "people": 0
+  },
+  {
+   "slug": "village",
+   "name_fr": "Village",
+   "people": 200,
+   "needs": [
+    "placeMarche",
+    "lieuDeCulte"
+   ],
+   "workshops": 2
+  },
+  {
+   "slug": "borough",
+   "name_fr": "Bourg",
+   "people": 1500,
+   "needs": [
+    "murPierre",
+    "batimentAdmin",
+    "hospice"
+   ],
+   "workshops": 4
+  },
+  {
+   "slug": "town",
+   "name_fr": "Ville",
+   "people": 5000,
+   "needs": [
+    "murailles"
+   ],
+   "workshops": 5
+  },
+  {
+   "slug": "city",
+   "name_fr": "Cité",
+   "people": 20000,
+   "needs": [
+    "doubleEnceinte",
+    "universite"
+   ],
+   "workshops": 5
+  }
+ ],
+ "promotion": {
+  "automatic_after_days": 14,
+  "fall_below": 0.8,
+  "grace_days": 30
+ },
+ "workshops": [
+  "forge",
+  "fonderie",
+  "tannerie",
+  "atelierCharpentier",
+  "briqueterie",
+  "brasserie",
+  "moulin",
+  "cuisine",
+  "atelierTissage",
+  "atelierPotier",
+  "verrerie"
+ ],
+ "refusals": {
+  "Unknown": "Terre encore inconnue",
+  "Water": "On ne bâtit pas sur l’eau",
+  "Outside": "Hors du domaine",
+  "OtherDomain": "Cette terre est à {}",
+  "Occupied": "La case est prise",
+  "Ground": "Il faut {} ici",
+  "NoStreet": "Aucune rue à côté",
+  "TooDeep": "Trop loin d’une rue : percez-en une",
+  "Rank": "Il faut être {}"
+ },
+ "ground_fr": {
+  "deposit": "un gisement",
+  "rock": "de la roche",
+  "loose": "de l’argile, du sable ou de la tourbe",
+  "shore": "une rive"
+ },
+ "buildings": [
+  {
+   "slug": "atelierDuFeu",
+   "rank": "hamlet",
+   "access": "street"
+  },
+  {
+   "slug": "atelierDuBois",
+   "rank": "hamlet",
+   "access": "street"
+  },
+  {
+   "slug": "atelierTextile",
+   "rank": "hamlet",
+   "access": "street"
+  },
+  {
+   "slug": "mine",
+   "rank": "hamlet",
+   "access": "street",
+   "on": "deposit"
+  },
+  {
+   "slug": "carriere",
+   "rank": "hamlet",
+   "access": "street",
+   "on": "rock"
+  },
+  {
+   "slug": "charbonniere",
+   "rank": "hamlet",
+   "access": "street"
+  },
+  {
+   "slug": "fonderie",
+   "rank": "village",
+   "access": "street"
+  },
+  {
+   "slug": "forge",
+   "rank": "hamlet",
+   "access": "street"
+  },
+  {
+   "slug": "siteExtraction",
+   "rank": "hamlet",
+   "access": "street",
+   "on": "loose"
+  },
+  {
+   "slug": "briqueterie",
+   "rank": "village",
+   "access": "street"
+  },
+  {
+   "slug": "atelierPotier",
+   "rank": "borough",
+   "access": "street"
+  },
+  {
+   "slug": "verrerie",
+   "rank": "town",
+   "access": "street"
+  },
+  {
+   "slug": "ferme",
+   "rank": "hamlet",
+   "access": "street"
+  },
+  {
+   "slug": "moulin",
+   "rank": "village",
+   "access": "street"
+  },
+  {
+   "slug": "cuisine",
+   "rank": "village",
+   "access": "street"
+  },
+  {
+   "slug": "abattoir",
+   "rank": "borough",
+   "access": "street"
+  },
+  {
+   "slug": "brasserie",
+   "rank": "village",
+   "access": "street"
+  },
+  {
+   "slug": "quaiPeche",
+   "rank": "hamlet",
+   "access": "street",
+   "on": "shore"
+  },
+  {
+   "slug": "atelierCharpentier",
+   "rank": "hamlet",
+   "access": "street"
+  },
+  {
+   "slug": "tannerie",
+   "rank": "hamlet",
+   "access": "street"
+  },
+  {
+   "slug": "atelierTissage",
+   "rank": "borough",
+   "access": "street"
+  },
+  {
+   "slug": "atelierArtisanatFin",
+   "rank": "borough",
+   "access": "street"
+  },
+  {
+   "slug": "poulailler",
+   "rank": "hamlet",
+   "access": "street"
+  },
+  {
+   "slug": "etable",
+   "rank": "hamlet",
+   "access": "street"
+  },
+  {
+   "slug": "bergerie",
+   "rank": "hamlet",
+   "access": "street"
+  },
+  {
+   "slug": "porcherie",
+   "rank": "hamlet",
+   "access": "street"
+  },
+  {
+   "slug": "ecurie",
+   "rank": "village",
+   "access": "street"
+  },
+  {
+   "slug": "rucher",
+   "rank": "hamlet",
+   "access": "street"
+  },
+  {
+   "slug": "templeHospice",
+   "rank": "village",
+   "access": "street"
+  },
+  {
+   "slug": "taverneComptoir",
+   "rank": "village",
+   "access": "street"
+  },
+  {
+   "slug": "entrepotComptoir",
+   "rank": "village",
+   "access": "street"
+  },
+  {
+   "slug": "placeMarche",
+   "rank": "hamlet",
+   "access": "street"
+  },
+  {
+   "slug": "lieuDeCulte",
+   "rank": "hamlet",
+   "access": "street"
+  },
+  {
+   "slug": "hospice",
+   "rank": "village",
+   "access": "street"
+  },
+  {
+   "slug": "batimentAdmin",
+   "rank": "village",
+   "access": "street"
+  },
+  {
+   "slug": "taverne",
+   "rank": "borough",
+   "access": "street"
+  },
+  {
+   "slug": "bainsPublics",
+   "rank": "town",
+   "access": "street"
+  },
+  {
+   "slug": "theatre",
+   "rank": "town",
+   "access": "street"
+  },
+  {
+   "slug": "observatoire",
+   "rank": "town",
+   "access": "street"
+  },
+  {
+   "slug": "universite",
+   "rank": "town",
+   "access": "street"
+  },
+  {
+   "slug": "palissade",
+   "rank": "hamlet",
+   "access": "none"
+  },
+  {
+   "slug": "tourDeGuet",
+   "rank": "village",
+   "access": "street"
+  },
+  {
+   "slug": "murPierre",
+   "rank": "village",
+   "access": "none"
+  },
+  {
+   "slug": "murailles",
+   "rank": "town",
+   "access": "none"
+  },
+  {
+   "slug": "doubleEnceinte",
+   "rank": "city",
+   "access": "none"
+  },
+  {
+   "slug": "entrepot",
+   "rank": "hamlet",
+   "access": "street"
+  },
+  {
+   "slug": "grenierSilo",
+   "rank": "village",
+   "access": "street"
+  },
+  {
+   "slug": "glaciere",
+   "rank": "village",
+   "access": "street"
+  },
+  {
+   "slug": "puits",
+   "rank": "hamlet",
+   "access": "none"
+  },
+  {
+   "slug": "pontBois",
+   "rank": "village",
+   "access": "none"
+  },
+  {
+   "slug": "pontPierre",
+   "rank": "borough",
+   "access": "none"
+  },
+  {
+   "slug": "quaiPort",
+   "rank": "town",
+   "access": "street",
+   "on": "shore"
+  },
+  {
+   "slug": "aqueducs",
+   "rank": "city",
+   "access": "none"
+  },
+  {
+   "slug": "campement",
+   "rank": "hamlet",
+   "access": "none"
+  },
+  {
+   "slug": "huttePalierI",
+   "rank": "hamlet",
+   "access": "dwelling"
+  },
+  {
+   "slug": "chaumierePalierI",
+   "rank": "hamlet",
+   "access": "dwelling"
+  },
+  {
+   "slug": "grandeChaumiere",
+   "rank": "hamlet",
+   "access": "dwelling"
+  },
+  {
+   "slug": "maisonSimple",
+   "rank": "village",
+   "access": "dwelling"
+  },
+  {
+   "slug": "maison",
+   "rank": "village",
+   "access": "dwelling"
+  },
+  {
+   "slug": "grandeMaison",
+   "rank": "borough",
+   "access": "dwelling"
+  },
+  {
+   "slug": "maisonDeBourg",
+   "rank": "borough",
+   "access": "dwelling"
+  },
+  {
+   "slug": "maisonBourgeoise",
+   "rank": "town",
+   "access": "dwelling"
+  },
+  {
+   "slug": "hotelParticulier",
+   "rank": "town",
+   "access": "dwelling"
+  },
+  {
+   "slug": "immeuble",
+   "rank": "town",
+   "access": "dwelling"
+  },
+  {
+   "slug": "grandImmeuble",
+   "rank": "city",
+   "access": "dwelling"
+  },
+  {
+   "slug": "complexeUrbain",
+   "rank": "city",
+   "access": "dwelling"
+  }
+ ]
+}

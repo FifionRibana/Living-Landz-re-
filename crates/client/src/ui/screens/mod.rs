@@ -27,6 +27,7 @@ pub mod book;
 pub mod clock;
 pub mod domain;
 pub mod events;
+pub mod extend;
 pub mod facts;
 pub mod families;
 pub mod field;
@@ -39,12 +40,14 @@ pub mod header;
 pub mod map;
 pub mod object;
 pub mod market;
+pub mod lands;
 pub mod lords;
 pub mod messages;
 pub mod orders;
 pub mod outlook;
 pub mod pages;
 pub mod people;
+pub mod places;
 pub mod person;
 pub mod production;
 pub mod question;
@@ -74,14 +77,19 @@ impl Plugin for ScreensPlugin {
             .init_resource::<fields::Fields>()
             .init_resource::<fight::Fights>()
             .init_resource::<lords::Lords>()
+            .init_resource::<places::Places>()
             .init_resource::<battle::Battles>()
             .init_resource::<battle::Troops>()
+            .init_resource::<extend::Expansion>()
+            .init_resource::<lands::Known>()
             .configure_sets(
                 Update,
                 ScreenSet
                     .run_if(in_state(AppState::InGame))
                     .after(crate::grid::input::handlers::handle_map_right_click),
             )
+            // It comes with the login, before the first image of the game: unread, it would be lost.
+            .add_systems(Update, (extend::receive, lands::receive).before(ScreenSet))
             .add_systems(
                 Update,
                 (
@@ -98,6 +106,8 @@ impl Plugin for ScreensPlugin {
                     ),
                     (
                         (fields::follow, works::update).chain(),
+                        (extend::act, extend::ask, extend::update, extend::paint, extend::tell).chain(),
+                        (places::follow, places::draw, places::outline, places::update).chain(),
                         todo::update,
                         time::update,
                         events::update,
@@ -105,7 +115,7 @@ impl Plugin for ScreensPlugin {
                     ),
                     (
                         people::update,
-                        domain::update,
+                        (lands::ask, domain::update).chain(),
                         production::update,
                         market::update,
                         book::update,

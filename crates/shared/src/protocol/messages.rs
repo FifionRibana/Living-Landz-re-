@@ -293,6 +293,31 @@ pub struct StreetsUpdateMsg {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct FieldsUpdateMsg(pub Vec<crate::farming::Field>);
 
+/// The land of the player, what it lacks, and who is beside. Empty without a domain.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct DomainMsg {
+    pub cells: Vec<GridCell>,
+    pub others: Vec<Neighbour>,
+    /// The buildings that no street reaches, with their type.
+    pub isolated: Vec<(GridCell, i16)>,
+    /// The market places that are open.
+    pub markets: Vec<GridCell>,
+}
+
+/// What another domain holds near ours.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Neighbour {
+    pub name: String,
+    pub cells: Vec<GridCell>,
+}
+
+/// Takes away the street between two cells, along the streets.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+pub struct EraseStreetMsg {
+    pub from: GridCell,
+    pub to: GridCell,
+}
+
 /// Cells painted in one gesture, to grow a plant there or to give them back to the grass.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct PaintFieldsMsg {

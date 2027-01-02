@@ -70,8 +70,6 @@ pub struct DebugOverlayState {
     pub chunk_boundaries: bool,
     /// Organization domain hex outlines (territory cells).
     pub domain_hexes: bool,
-    /// Organization voronoi borders.
-    pub voronoi_domains: bool,
     /// Mist/exploration voronoi borders.
     pub voronoi_mist: bool,
     /// LL-C: draw Ymir's `cliffs.geojson` polylines (producer-side ground truth)
@@ -91,7 +89,6 @@ impl Default for DebugOverlayState {
             hex_shore_types: false,
             chunk_boundaries: false,
             domain_hexes: false,
-            voronoi_domains: false,
             voronoi_mist: false,
             ymir_cliffs: false,
             ymir_rivers: false,

@@ -10,13 +10,13 @@ use shared::protocol::combat::Face;
 use shared::protocol::components::LordLook;
 use crate::wildlife::Keeper;
 use crate::work::{Order, Post};
-use crate::world;
-use crate::world::placement::{can_grow, can_lay_street, place_anyhow, show_building};
+use crate::world::placement::{can_lay_street, place_anyhow, show_building};
 use crate::world::resources::WorldGlobalState;
+use crate::world::territory::border::draw_border;
+use crate::world::territory::parcels;
 use shared::grid::GridCell;
-use shared::protocol::ColorData;
 use shared::{
-    ActionStatusEnum, ActionTypeEnum, BuildingTypeEnum, ContourSegmentData, GameState,
+    ActionStatusEnum, ActionTypeEnum, BuildingTypeEnum, GameState,
     OrganizationType, ProfessionEnum, SlotPosition, TerrainChunkId,
 };
 use sqlx::Row;
@@ -164,6 +164,12 @@ pub fn start_action_rpc_handler(
                 ActionRequest::SetStance { player_id, asked } => {
                     action_processor.set_stance(player_id, asked).await;
                 }
+                ActionRequest::LookAtStanding { player_id } => action_processor.show_standing(player_id, true).await,
+                ActionRequest::Guard { player_id, asked } => {
+                    let post = Post { player_id, chunk_id: asked.chunk_id, cell: asked.cell };
+                    action_processor.order_work(post, Order::Guard, asked.unit_ids, asked.manner).await;
+                }
+                ActionRequest::Survey { player_id, asked } => action_processor.survey(player_id, asked).await,
                 ActionRequest::SetTroop { player_id, asked } => action_processor.set_troop(player_id, asked).await,
                 ActionRequest::Challenge { player_id, asked } => match asked.battle {
                     true => fights.call_to_battle(player_id, asked.player_id).await,
@@ -180,6 +186,9 @@ pub fn start_action_rpc_handler(
                 }
                 ActionRequest::PaintFields { player_id, asked } => {
                     action_processor.paint_fields(player_id, asked).await;
+                }
+                ActionRequest::EraseStreet { player_id, asked } => {
+                    action_processor.erase_street(player_id, asked).await;
                 }
                 ActionRequest::SetUpkeep { player_id, rule } => {
                     action_processor.set_upkeep(player_id, rule).await;
@@ -223,6 +232,9 @@ pub fn start_action_rpc_handler(
                         wildlife.watch(player_id).await;
                     }
                     fights.watch(player_id).await;
+                    action_processor.show_domain(player_id).await;
+                    action_processor.show_expansion(player_id).await;
+                    action_processor.show_standing(player_id, true).await;
                 }
                 ActionRequest::PlayerLeft { player_id } => {
                     if let Some(wildlife) = &wildlife {
@@ -275,6 +287,7 @@ pub fn start_action_rpc_handler(
                         &grid_config,
                         &dev_config,
                         &world_global_state,
+                        &action_processor,
                     )
                     .await;
                 }
@@ -420,7 +433,7 @@ async fn handle_move_unit(
         return;
     }
 
-    if let Err(reason) = action_processor.check_no_fight(&[unit_id]).await {
+    if let Err(reason) = action_processor.check_here(&[unit_id]).await {
         bridge_sender.send(BridgeEvent::SendActionError { player_id, reason });
         return;
     }
@@ -561,7 +574,11 @@ async fn handle_build_building(
     };
 
     // 2. The land must be free
-    if let Err(reason) = can_build_on(db_tables, lord_unit_id, cell, building_type).await {
+    let free = match db_tables.pool.acquire().await {
+        Ok(mut db) => action_processor.check_building(&mut db, lord_unit_id, cell, building_type).await,
+        Err(e) => Err(format!("Erreur DB: {e}")),
+    };
+    if let Err(reason) = free {
         bridge_sender.send(BridgeEvent::SendActionError { player_id, reason });
         return;
     }
@@ -683,38 +700,6 @@ async fn handle_build_building(
     }
 }
 
-/// Why a lord cannot build on a cell, if so: another domain's land, or something already there
-/// that is not the same building, which grows.
-/// Trees make way.
-async fn can_build_on(
-    db_tables: &DatabaseTables,
-    lord_id: u64,
-    cell: GridCell,
-    kind: BuildingTypeEnum,
-) -> Result<(), String> {
-    let elsewhere: bool = sqlx::query_scalar(
-        "SELECT EXISTS (
-            SELECT 1 FROM organizations.territory_cells tc
-            JOIN organizations.organizations o ON o.id = tc.organization_id
-            WHERE tc.cell_q = $1 AND tc.cell_r = $2 AND o.leader_unit_id IS DISTINCT FROM $3
-        )",
-    )
-    .bind(cell.q)
-    .bind(cell.r)
-    .bind(lord_id as i64)
-    .fetch_one(&db_tables.pool)
-    .await
-    .map_err(|e| format!("Erreur DB: {e}"))?;
-    if elsewhere {
-        return Err("Cette terre appartient à un autre domaine".to_string());
-    }
-    if is_field(&db_tables.pool, cell).await.map_err(|e| format!("Erreur DB: {e}"))? {
-        return Err(IS_FIELD.to_string());
-    }
-    let standing = db_tables.buildings.load_on(&cell).await?;
-    standing.map_or(Ok(()), |building| can_grow(&building, kind).map(|_| ()))
-}
-
 // ─── BuildRoad ───────────────────────────────────────────────────────
 
 async fn handle_build_road(
@@ -741,11 +726,13 @@ async fn handle_build_road(
         end_cell.r
     );
 
-    let free = match crate::road::street_path(start_cell, end_cell) {
-        Ok(path) => can_lay_street(db_tables, &grid_config.layout, &path).await,
-        Err(reason) => Err(reason),
+    let check = async {
+        let path = crate::road::street_path(start_cell, end_cell)?;
+        let lord = action_processor.find_lord_unit_id(player_id).await?.ok_or("Aucun seigneur trouvé")?;
+        action_processor.check_street(lord, &path).await?;
+        can_lay_street(db_tables, &grid_config.layout, &path).await
     };
-    if let Err(reason) = free {
+    if let Err(reason) = check.await {
         let reason = format!("La rue n'est pas tracée. {reason}");
         bridge_sender.send(BridgeEvent::SendActionError { player_id, reason });
         return;
@@ -1058,9 +1045,7 @@ async fn handle_load_player_data(
         ).bind(lord_data.id as i64).fetch_optional(&db_tables.pool).await {
             Ok(Some((id, name, type_id, leader_id, pop, emblem, objects, buildings))) => {
                 let org_id = id;
-                let named_count: i64 = sqlx::query_scalar(
-                    "SELECT COUNT(*) FROM units.units u INNER JOIN organizations.territory_cells tc ON u.current_cell_q = tc.cell_q AND u.current_cell_r = tc.cell_r WHERE tc.organization_id = $1 AND u.is_lord = false"
-                ).bind(org_id).fetch_one(&db_tables.pool).await.unwrap_or(0);
+                let named_count = db_tables.organizations.count_named(org_id as u64).await.unwrap_or(0);
 
                 let building_rows = sqlx::query(
                     "SELECT building_type_id FROM buildings.buildings_base b INNER JOIN organizations.territory_cells tc ON b.cell_q = tc.cell_q AND b.cell_r = tc.cell_r WHERE tc.organization_id = $1 AND b.is_built AND b.condition >= 1"
@@ -1157,9 +1142,16 @@ async fn handle_create_lord(
             }
         };
 
-    let Some(starting_cell) =
-        crate::world::spawn::random_coast(world_global_state, &grid_config.layout)
-    else {
+    // Where they can found, if the coast still has such a place.
+    let mut born = None;
+    for _ in 0..20 {
+        born = crate::world::spawn::random_coast(world_global_state, &grid_config.layout);
+        let Some(cell) = born else { break };
+        if matches!(parcels::holder_near(&db_tables.pool, cell).await, Ok(None)) {
+            break;
+        }
+    }
+    let Some(starting_cell) = born else {
         bridge_sender.send(BridgeEvent::SendLordCreateError {
             player_id,
             reason: "Cette carte n'a pas de côte où naître".to_string(),
@@ -1246,6 +1238,7 @@ async fn handle_found_hamlet(
     grid_config: &Arc<shared::grid::GridConfig>,
     dev_config: &DevConfig,
     world: &Arc<WorldGlobalState>,
+    action_processor: &Arc<ActionProcessor>,
 ) {
     tracing::info!("Player {} requesting to found a hamlet", player_id);
 
@@ -1310,6 +1303,7 @@ async fn handle_found_hamlet(
     let db_tables = db_tables.clone();
     let grid_config = grid_config.clone();
     let world = world.clone();
+    let action_processor = action_processor.clone();
     tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(duration_ms)).await;
         finish_hamlet(
@@ -1323,6 +1317,7 @@ async fn handle_found_hamlet(
             &world,
         )
         .await;
+        action_processor.show_land_taken(cell).await;
     });
 }
 
@@ -1332,16 +1327,8 @@ async fn can_found_hamlet(
     lord_id: u64,
     cell: GridCell,
 ) -> Result<(), String> {
-    let owner: Option<i64> = sqlx::query_scalar(
-        "SELECT organization_id FROM organizations.territory_cells WHERE cell_q = $1 AND cell_r = $2",
-    )
-    .bind(cell.q)
-    .bind(cell.r)
-    .fetch_optional(&db_tables.pool)
-    .await
-    .map_err(|e| format!("Erreur DB: {e}"))?;
-    if owner.is_some() {
-        return Err("Cette cellule appartient déjà à un territoire".to_string());
+    if let Some(name) = parcels::holder_near(&db_tables.pool, cell).await? {
+        return Err(format!("Trop près du domaine « {name} » : fondez plus loin"));
     }
 
     let led: Option<i64> = sqlx::query_scalar(
@@ -1361,6 +1348,22 @@ async fn can_found_hamlet(
         Some(id) => Err(format!("Vous avez déjà une organisation (ID: {id})")),
         None => Ok(()),
     }
+}
+
+/// The parcel of a new domain. Without land there is no domain.
+async fn claim_or_undo(db_tables: &DatabaseTables, org_id: u64, cell: GridCell) -> Result<Vec<GridCell>, String> {
+    let claimed = parcels::claim_home(&db_tables.pool, org_id, cell).await;
+    if let Err(e) = &claimed {
+        tracing::error!("Domain {org_id} is not founded: {e}");
+        let undone = sqlx::query("DELETE FROM organizations.organizations WHERE id = $1")
+            .bind(org_id as i64)
+            .execute(&db_tables.pool)
+            .await;
+        if let Err(e) = undone {
+            tracing::error!("Domain {org_id} stays without land: {e}");
+        }
+    }
+    claimed.map_err(|_| "Cette terre n'est pas libre".to_string())
 }
 
 /// One founding at a time, so that two of them never claim the same land.
@@ -1410,6 +1413,14 @@ async fn finish_hamlet(
                 player_id,
                 reason: format!("Échec de la création: {}", e),
             });
+            return;
+        }
+    };
+
+    let claimed_cells = match claim_or_undo(db_tables, org_id, cell).await {
+        Ok(cells) => cells,
+        Err(reason) => {
+            bridge_sender.send(BridgeEvent::SendHamletFoundError { player_id, reason });
             return;
         }
     };
@@ -1472,55 +1483,8 @@ async fn finish_hamlet(
         .execute(&db_tables.pool)
         .await;
 
-    let claimed_cells = world::territory::claim_zone(db_tables, org_id, &cell).await;
-
-    // Generate territory contours
-    if let Ok(territory_cells) = db_tables.organizations.load_territory_cells(org_id).await
-        && !territory_cells.is_empty()
-    {
-        tracing::info!(
-            "Building contour for org {} from {} territory cells. Sample: {:?}",
-            org_id,
-            territory_cells.len(),
-            &territory_cells[..territory_cells.len().min(5)]
-        );
-
-        use hexx::Hex;
-        let territory_hex: std::collections::HashSet<Hex> =
-            territory_cells.iter().map(|c| c.to_hex()).collect();
-        let contour_points = &world::territory::build_contour(
-            &grid_config.layout,
-            &territory_hex,
-            0.0,
-            org_id as u64,
-        );
-        let contour_chunks = crate::utils::chunks::split_contour_into_chunks(contour_points);
-
-        tracing::info!(
-            "Contour generated: {} points, split into {} chunks",
-            contour_points.len(),
-            contour_chunks.len()
-        );
-        for (chunk_id, contour_segments) in &contour_chunks {
-            let _ = db_tables
-                .territory_contours
-                .store_contour(org_id, chunk_id.x, chunk_id.y, contour_segments)
-                .await;
-            let (border_color, fill_color) = world::territory::generate_org_colors(org_id);
-            bridge_sender.send(BridgeEvent::BroadcastTerritoryContourUpdate {
-                chunk_id: *chunk_id,
-                contours: vec![shared::protocol::TerritoryContourChunkData {
-                    organization_id: org_id,
-                    chunk_id: *chunk_id,
-                    segments: contour_segments
-                        .iter()
-                        .map(ContourSegmentData::from_contour_segment)
-                        .collect(),
-                    border_color: ColorData::from_array(border_color),
-                    fill_color: ColorData::from_array(fill_color),
-                }],
-            });
-        }
+    if let Err(e) = draw_border(db_tables, &grid_config.layout, bridge_sender, org_id).await {
+        tracing::error!("The border of domain {org_id} is not drawn: {e}");
     }
 
     bridge_sender.send(BridgeEvent::SendHamletFounded {
@@ -1705,44 +1669,13 @@ async fn handle_debug_create_organization(
 
     match db_tables.organizations.create_organization(request).await {
         Ok(org_id) => {
-            world::territory::claim_zone(db_tables, org_id, &cell).await;
+            if let Err(reason) = claim_or_undo(db_tables, org_id, cell).await {
+                bridge_sender.send(BridgeEvent::SendDebugError { player_id, reason });
+                return;
+            }
 
-            // Generate contours
-            if let Ok(territory_cells) = db_tables.organizations.load_territory_cells(org_id).await
-            {
-                if !territory_cells.is_empty() {
-                    use hexx::Hex;
-                    let territory_hex: std::collections::HashSet<Hex> =
-                        territory_cells.iter().map(|c| c.to_hex()).collect();
-                    let contour_points = &world::territory::build_contour(
-                        &grid_config.layout,
-                        &territory_hex,
-                        0.0,
-                        org_id as u64,
-                    );
-                    let contour_chunks =
-                        crate::utils::chunks::split_contour_into_chunks(contour_points);
-                    for (chunk_id, segs) in &contour_chunks {
-                        let _ = db_tables
-                            .territory_contours
-                            .store_contour(org_id, chunk_id.x, chunk_id.y, segs)
-                            .await;
-                        let (bc, fc) = world::territory::generate_org_colors(org_id);
-                        bridge_sender.send(BridgeEvent::BroadcastTerritoryContourUpdate {
-                            chunk_id: *chunk_id,
-                            contours: vec![shared::protocol::TerritoryContourChunkData {
-                                organization_id: org_id,
-                                chunk_id: *chunk_id,
-                                segments: segs
-                                    .iter()
-                                    .map(ContourSegmentData::from_contour_segment)
-                                    .collect(),
-                                border_color: ColorData::from_array(bc),
-                                fill_color: ColorData::from_array(fc),
-                            }],
-                        });
-                    }
-                }
+            if let Err(e) = draw_border(db_tables, &grid_config.layout, bridge_sender, org_id).await {
+                tracing::error!("The border of domain {org_id} is not drawn: {e}");
             }
 
             bridge_sender.send(BridgeEvent::SendDebugOrganizationCreated {
@@ -1950,6 +1883,7 @@ async fn handle_destroy_building(
     }
 
     show_building(db_tables, bridge_sender, cell).await;
+    action_processor.show_domain(player_id).await;
     action_processor.show_worn(player_id, None).await;
     // What was in it is theirs again.
     action_processor.show_stock(player_id, lord.id).await;
@@ -2040,6 +1974,8 @@ async fn handle_liquidate_organization(
         y: r.get("chunk_y"),
     })
     .collect();
+
+    let land = db_tables.organizations.load_territory_cells(org_id).await.unwrap_or_default();
 
     // Order matters: the fields know their farms and the buildings their territory
     action_processor.leave_fields(org_id).await;
@@ -2135,4 +2071,8 @@ async fn handle_liquidate_organization(
         organization_id: org_id,
         affected_chunks,
     });
+    action_processor.show_domain(player_id).await;
+    if let Some(cell) = land.first() {
+        action_processor.show_land_taken(*cell).await;
+    }
 }

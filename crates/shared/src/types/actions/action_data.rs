@@ -270,6 +270,8 @@ pub enum SpecificAction {
     TrainUnit(TrainUnitAction),
     Repair(RepairAction),
     Farm(FarmAction),
+    /// The parcels that need it are found at the end.
+    Guard,
 }
 
 impl SpecificAction {
@@ -284,6 +286,7 @@ impl SpecificAction {
             Self::TrainUnit(_) => 7,
             Self::Repair(_) => 8,
             Self::Farm(_) => 9,
+            Self::Guard => 10,
             Self::Unknown() => 0,
         }
     }
@@ -299,6 +302,7 @@ impl SpecificAction {
             Self::TrainUnit(a) => a.action_type(),
             Self::Repair(_) => ActionTypeEnum::Repair,
             Self::Farm(_) => ActionTypeEnum::Farm,
+            Self::Guard => ActionTypeEnum::Guard,
             Self::Unknown() => ActionTypeEnum::Unknown,
         }
     }
@@ -313,7 +317,7 @@ impl SpecificAction {
             Self::CraftResource(a) => a.duration_ms(context),
             Self::TrainUnit(a) => a.duration_ms(context),
             // Counted by the server.
-            Self::Repair(_) | Self::Farm(_) | Self::Unknown() => 5_000,
+            Self::Repair(_) | Self::Farm(_) | Self::Guard | Self::Unknown() => 5_000,
         }
     }
 }

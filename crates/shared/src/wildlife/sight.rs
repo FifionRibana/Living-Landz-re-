@@ -2,8 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use super::settings::{ORDINARY_EYE, SIGHT, TRACKS};
 use super::{Herd, Mood};
-use crate::grid::GridCell;
-use crate::voronoi::hex_distance;
+use crate::grid::{GridCell, hex_distance};
 
 /// Someone who looks around.
 #[derive(Debug, Clone, Copy, PartialEq)]

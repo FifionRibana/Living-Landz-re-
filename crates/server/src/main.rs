@@ -24,6 +24,9 @@ mod keeping;
 mod outlook;
 mod population;
 mod road;
+mod siting;
+mod standing;
+mod surveys;
 mod units;
 mod upkeep;
 mod utils;
@@ -201,6 +204,10 @@ fn main() {
         // ── Territory contours (regenerate if missing after --clear) ──
         world::systems::ensure_territory_contours(&db_tables).await;
 
+        world::territory::parcels::give_old_domains_a_home(&db_tables.pool)
+            .await
+            .expect("Run migrations/20270106_parcels.sql first");
+
         world::placement::place_old_buildings(&db_tables, &world_global_state, &grid_config).await;
 
         let world_global_state_arc = Arc::new(world_global_state);
@@ -255,6 +262,7 @@ fn main() {
 
         // ── Background processors ──
         action_processor::start_action_processor(action_processor.clone());
+        surveys::start_surveys(action_processor.clone());
 
         let fights = Arc::new(fights::Fights::new(action_processor.clone(), fights::Clocks::default()));
         match fights.resume().await {

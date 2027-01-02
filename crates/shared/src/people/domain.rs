@@ -55,6 +55,8 @@ pub struct Dweller {
     /// The same number for a couple and its children, who leave together. 0 for nobody else.
     pub household: i64,
     pub gone: bool,
+    /// Out of the domain with rations: see `Domain::pack`.
+    pub away: bool,
 }
 
 /// What was on the table: the share of what people wanted, and how many kinds of food.
@@ -82,6 +84,8 @@ pub struct Domain {
     pub inhabitants: i32,
     /// The last one.
     pub meal: Meal,
+    /// Rations left to those who are away. Once it is empty, food is sent to them from the domain.
+    pub pack: f64,
 }
 
 impl Domain {
@@ -96,13 +100,19 @@ impl Domain {
         self.notables.iter().filter(|one| !one.gone)
     }
 
+    /// Rations that those who are away eat in a day.
+    fn packed_daily(&self) -> f64 {
+        let away = self.there().filter(|one| one.away && self.pack > 0.0);
+        FOOD_PER_DAY * away.map(|one| one.character.appetite()).sum::<f64>()
+    }
+
     /// Parts that everyone together uses in a day, for the needs that use something.
     pub fn daily(&self, need: Need) -> f64 {
         let sum = |part: fn(Character) -> f64| {
             f64::from(self.inhabitants) + self.there().map(|one| part(one.character)).sum::<f64>()
         };
         match need {
-            Need::Food => FOOD_PER_DAY * sum(Character::appetite),
+            Need::Food => FOOD_PER_DAY * sum(Character::appetite) - self.packed_daily(),
             Need::Drink => DRINKS_PER_DAY * sum(Character::thirst),
             Need::Clothing => CLOTHES_PER_DAY * sum(|_| 1.0),
             Need::Warmth if self.home.cold => WOOD_PER_DAY * sum(|_| 1.0),
@@ -116,6 +126,9 @@ impl Domain {
         let wanted = |need| self.daily(need) * DAY;
         let [food, drink, cloth, wood] =
             [Need::Food, Need::Drink, Need::Clothing, Need::Warmth].map(wanted);
+
+        let from_pack = self.pack > 0.0;
+        self.pack = (self.pack - self.packed_daily() * DAY).max(0.0);
 
         // What everyone shares alike.
         let mut take = |need, wanted: f64| {
@@ -156,6 +169,9 @@ impl Domain {
         };
         let feel = |one: &mut Dweller, comfort: f64| {
             one.satisfaction = shared.with(Need::Housing, comfort);
+            let Meal { ration, kinds } =
+                if one.away && from_pack { Meal::default() } else { Meal { ration, kinds } };
+            one.satisfaction.set(Need::Food, table(ration, kinds));
             if one.character.thirst() == 0.0 {
                 one.satisfaction.set(Need::Drink, 1.0);
             }

@@ -1,12 +1,16 @@
-//! Works: streets, houses, fields, and later extensions and repairs.
+//! Works: streets, houses, fields, the enlarging of the domain, and later repairs.
 
 use bevy::prelude::*;
 use shared::grid::{GridCell, GridConfig};
+use shared::territory::{Wanted, along, cut_off, lay, Refusal};
 
+use super::alerts::alone_percent;
+use super::extend::{self, Extend};
 use super::facts::Facts;
 use super::fields::Fields;
 use super::frame::*;
 use super::orders::Order;
+use super::places::verdict;
 use super::sheet::{HOMES, Offer, build_offer, costs, picture, time_left};
 use super::{Drawn, Go, Group, Kit, Nav, Region, show};
 use crate::grid::resources::{RoadPreview, SelectedHexes};
@@ -26,18 +30,26 @@ const TABS: [(&str, Key); 5] = [
 pub const STREETS: usize = 0;
 pub const HOMES_TAB: usize = 1;
 pub const FIELDS: usize = 2;
+pub const EXTEND: usize = 3;
 
 #[derive(PartialEq)]
 pub struct Works {
     pub tab: usize,
     /// Pieces of the street drawn, and its length in metres.
     pub street: Option<(usize, u32)>,
+    /// Why the street drawn can't be built.
+    pub stopped: Option<String>,
+    /// How many buildings would have no street without the one already there between its two ends.
+    pub there: Option<usize>,
+    /// The street drawn is no shorter than that one.
+    pub useless: bool,
     pub home: usize,
     pub homes: Vec<Offer>,
-    /// A home can be built on the chosen cell.
-    pub free: bool,
+    /// Whether the home can be built on the chosen cell, or why not.
+    pub free: Option<Result<(), String>>,
     pub sites: usize,
     pub fields: Fields,
+    pub extend: Extend,
 }
 
 pub(super) fn update(
@@ -52,8 +64,23 @@ pub(super) fn update(
     grid: Res<GridConfig>,
     fields: Res<Fields>,
 ) {
-    let works = (*overlay.get() == Overlay::Works).then(|| Works {
+    let works = (*overlay.get() == Overlay::Works).then(|| {
+        let ground = facts.ground();
+        let land = |cell: &GridCell| ground.at(cell);
+        let home = facts.game.buildable(HOMES).nth(nav.at(Group::Home));
+        let chosen = selected.ids.last().map(GridCell::from_hex);
+        let drawn = (road.path.len() > 1).then_some(&road.path);
+        let stopped = drawn.and_then(|path| lay(path, &land).err());
+        let way = drawn.and_then(|path| along(&ground.pieces, path[0], path[path.len() - 1]));
+        Works {
         tab: nav.at(Group::Works),
+        stopped: stopped.map(|(cell, why)| why.phrase(facts.domain.other(&cell))),
+        useless: drawn.zip(way.as_ref()).is_some_and(|(path, way)| path.len() >= way.len()),
+        there: way.map(|way| {
+            let built = facts.world.loaded_buildings().filter(|one| facts.domain.ours.contains(&one.base_data.cell));
+            let built = built.filter_map(|one| Some((one.base_data.cell, one.to_building_type()?)));
+            cut_off(built, &ground.pieces, &way, &land).len()
+        }),
         street: (!road.path.is_empty()).then(|| {
             let points = road
                 .path
@@ -67,12 +94,11 @@ pub(super) fn update(
         homes: (facts.game.buildable(HOMES))
             .map(|kind| build_offer(&facts, kind))
             .collect(),
-        free: selected
-            .ids
-            .last()
-            .is_some_and(|hex| facts.can_build(&GridCell::from_hex(hex))),
+        free: chosen.zip(home).map(|(cell, kind)| verdict(&facts, &ground, &grid, &cell, Wanted::Building(kind))),
         sites: facts.tasks().iter().filter(|task| task.is_site()).count(),
         fields: fields.clone(),
+        extend: if nav.at(Group::Works) == EXTEND { extend::read(&facts) } else { default() },
+        }
     });
     show(&mut commands, &mut kit, &drawn, works);
 }
@@ -115,7 +141,7 @@ impl Region for Works {
                 STREETS => self.streets(p, kit),
                 HOMES_TAB => self.homes(p, kit),
                 FIELDS => self.fields.draw(p, kit),
-                3 => note(p, &theme, Key::ExtendLater),
+                EXTEND => self.extend.draw(p, kit),
                 _ => note(p, &theme, Key::RepairLater),
             }
             rule(p);
@@ -146,16 +172,34 @@ impl Works {
                     format!("{length} m"),
                 );
             }
-            None => note(p, theme, Key::NoStreet),
+            None => {
+                note(p, theme, Key::NoStreet);
+                note(p, theme, Key::WhereStreets);
+            }
+        }
+        if let Some(why) = &self.stopped {
+            p.spawn(theme.bold(why.clone(), 15.0, theme::BAD));
+        }
+        if let Some(lost) = self.there {
+            p.spawn(theme.text(Key::StreetThere, theme::TEXT));
+            let percent = alone_percent();
+            let (words, ink) = match lost {
+                0 => (Key::NobodyCutOff.into(), theme::MUTED),
+                1 => (Key::OneCutOff.with(percent), theme::BAD),
+                n => (Key::ManyCutOff.with(n).replacen("{}", &percent.to_string(), 1), theme::BAD),
+            };
+            p.spawn(theme.text(words, ink));
+            let word = if lost == 0 { Key::EraseStreet } else { Key::EraseAnyway };
+            button(p, theme, ButtonLook::Quiet, Some("decombres"), word.fr(), 0.0).insert(Order::EraseStreet);
         }
         note(p, theme, Key::PavingLater);
         if let Some((pieces, _)) = self.street {
             p.spawn(row(6.0)).with_children(|p| {
-                if pieces > 0 {
+                if pieces > 0 && self.stopped.is_none() && !self.useless {
                     let word = Key::BuildStreet.fr();
                     button(p, theme, ButtonLook::Main, None, word, 1.6).insert(Order::Street);
                 }
-                button(p, theme, ButtonLook::Quiet, None, Key::Erase.fr(), 1.0).insert(Go::Erase);
+                button(p, theme, ButtonLook::Quiet, None, Key::DropDrawing.fr(), 1.0).insert(Go::Erase);
             });
         }
     }
@@ -166,8 +210,7 @@ impl Works {
             line(p, i == self.home, 52.0)
                 .insert(Go::Tab(Group::Home, i))
                 .with_children(|p| {
-                    picture(p, theme, &home.image, "maison");
-                    p.spawn(theme.bold(home.name.clone(), 15.0, theme::TEXT));
+                    home.title(p, theme, "maison");
                 });
         }
         let Some(home) = self.homes.get(self.home) else {
@@ -177,7 +220,12 @@ impl Works {
             time_left(p, theme, time);
         }
         costs(p, theme, &home.costs);
-        if self.free {
+        if let Some(rank) = home.locked {
+            p.spawn(theme.bold(Refusal::Rank(rank).phrase(""), 15.0, theme::BAD));
+        } else if let Some(Err(why)) = &self.free {
+            p.spawn(theme.bold(why.clone(), 15.0, theme::BAD));
+        }
+        if self.free == Some(Ok(())) {
             p.spawn(row(0.0)).with_children(|p| {
                 let word = Key::BuildThenNext.fr();
                 button(p, theme, ButtonLook::Main, None, word, 1.0).insert(home.order);

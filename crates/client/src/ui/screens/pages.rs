@@ -9,6 +9,7 @@ use shared::people::{
     Link, Need, Stat, Stats, StressLevel, Trait, cap, comforts, hours_for, soothes,
 };
 use shared::protocol::{HarvestYieldNet, ItemDefinitionNet, RecipeNet};
+use shared::territory::Rank;
 use shared::{
     BiomeTypeEnum, BuildingTypeEnum, EquipmentSlotEnum, ItemTypeEnum, OrganizationType,
     ProfessionEnum, ResourceSpecificTypeEnum, trainable_professions,
@@ -866,7 +867,8 @@ impl Writer<'_> {
     }
 
     fn organization(&mut self, kind: OrganizationType) {
-        let rank = kind.to_id() - OrganizationType::Hamlet.to_id();
+        // Only the settlements have people to please.
+        let rank = Rank::ALL.iter().position(|rank| rank.organization() == kind).map_or(-1, |rank| rank as i16);
         let needs = &self.game.people.needs;
         let asked = needs.iter().filter(|rule| rule.expected_from == rank);
         let asked = asked.map(|rule| {
@@ -927,7 +929,7 @@ impl Writer<'_> {
             return;
         };
         self.fact(Key::CountsFor, percent(rule.weight / total(game)));
-        let from = OrganizationType::from_id(OrganizationType::Hamlet.to_id() + rule.expected_from);
+        let from = Rank::ALL[rule.expected_from as usize].organization();
         self.leads(Key::ExpectedFrom, Subject::Organization(from));
         let goods = game.people.goods.iter().filter(|good| good.need == need);
         let filled = goods.clone().map(|good| {

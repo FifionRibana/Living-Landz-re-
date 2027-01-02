@@ -255,6 +255,7 @@ fn hamlet(goods: &[(&str, i64)]) -> Domain {
         crowd: content,
         inhabitants: 29,
         meal: Meal::default(),
+        pack: 0.0,
     }
 }
 
@@ -274,6 +275,24 @@ fn stale_food_goes_first_and_feeds_half_as_much() {
     // Four at a quarter, then two at a half.
     assert_eq!(stores.take(&catalogue, Need::Food, 2.0), (2.0, 1));
     assert_eq!((stores.used[&bread], stores.stale[&bread]), (6, 0));
+}
+
+#[test]
+fn those_who_are_away_eat_from_their_pack_then_from_the_domain() {
+    let catalogue = catalogue();
+    let mut domain = hamlet(&[]);
+    domain.notables[0].away = true;
+    domain.pack = 1.5;
+    domain.live(&catalogue, 24, || 1.0);
+    same(domain.pack, 0.5);
+    same(domain.daily(Need::Food), 29.0);
+    // They alone are fed.
+    let food = |one: &Dweller| one.satisfaction.get(Need::Food).unwrap();
+    assert!(food(&domain.notables[0]) > food(&domain.crowd));
+    domain.live(&catalogue, 24, || 1.0);
+    same(domain.pack, 0.0);
+    same(domain.daily(Need::Food), 30.0);
+    same(food(&domain.notables[0]), food(&domain.crowd));
 }
 
 #[test]

@@ -5,7 +5,8 @@ use bevy::prelude::*;
 use shared::constants::CHUNK_SIZE;
 use shared::grid::{GridCell, GridConfig};
 use shared::protocol::combat::{ChallengeMsg, FightChoiceMsg, SetStanceMsg};
-use shared::protocol::messages::{DebugTimeMsg, EquipItemMsg, PaintFieldsMsg, ProtectMsg, Protection, SetRotationMsg, TendFieldsMsg};
+use shared::protocol::standing::GuardLandMsg;
+use shared::protocol::messages::{DebugTimeMsg, EquipItemMsg, EraseStreetMsg, PaintFieldsMsg, ProtectMsg, Protection, SetRotationMsg, TendFieldsMsg};
 use shared::{BuildingTypeEnum, Manner, ProfessionEnum, ResourceSpecificTypeEnum, TerrainChunkId, UpkeepRule};
 
 use super::question::{Question, Work};
@@ -32,6 +33,8 @@ pub enum Order {
     Explore,
     /// Along the preview, from the first cell chosen to the last.
     Street,
+    /// The street that already joins the first cell chosen to the last.
+    EraseStreet,
     /// The cells painted, with the plant chosen or back to the grass.
     Fields,
     /// The chosen person learns a trade, where they are.
@@ -48,6 +51,8 @@ pub enum Order {
     GiveUp,
     /// The fields of the farm.
     Tend,
+    /// Someone goes round the parcels of the domain.
+    Guard(u64),
     /// Add a crop to the rotation of the field, 0 for a rest, or take one away.
     Rotate(i16),
     Unrotate(usize),
@@ -78,8 +83,10 @@ pub(super) struct Orders<'w> {
     gathers: MessageWriter<'w, SendActionHarvestResource>,
     explores: MessageWriter<'w, SendActionExplore>,
     streets: MessageWriter<'w, SendActionBuildRoad>,
+    erasures: MessageWriter<'w, SendEraseStreet>,
     fields: MessageWriter<'w, SendPaintFields>,
     farms: MessageWriter<'w, SendTendFields>,
+    rounds: MessageWriter<'w, SendGuardLand>,
     rotations: MessageWriter<'w, SendSetRotation>,
     trainings: MessageWriter<'w, SendActionTrainUnit>,
     ends: MessageWriter<'w, SendLiquidateOrganization>,
@@ -125,6 +132,14 @@ pub(super) fn send(
                 }
                 continue;
             }
+            Order::EraseStreet => {
+                if let (Some(first), Some(last)) = (selected.ids.first(), selected.ids.last()) {
+                    let (from, to) = (GridCell::from_hex(first), GridCell::from_hex(last));
+                    orders.erasures.write(SendEraseStreet(EraseStreetMsg { from, to }));
+                    selected.clear();
+                }
+                continue;
+            }
             Order::Fields => {
                 let plant = match brush.tool {
                     Some(Tool::Plant(id)) => Some(id),
@@ -133,6 +148,17 @@ pub(super) fn send(
                 };
                 orders.fields.write(SendPaintFields(PaintFieldsMsg { plant, cells: verdicts.accepted() }));
                 brush.cells.clear();
+                continue;
+            }
+            Order::Guard(id) => {
+                if let Some(person) = facts.person(id) {
+                    orders.work(Work::Guard(SendGuardLand(GuardLandMsg {
+                        chunk_id: chunk_of(&grid, &person.cell),
+                        cell: person.cell,
+                        unit_ids: vec![id],
+                        manner: Manner::Ask,
+                    })));
+                }
                 continue;
             }
             Order::Train(target_profession) => {
@@ -195,6 +221,11 @@ pub(super) fn send(
                 orders.musters.write(SendTroop(asked));
                 continue;
             }
+            // Where the lord stands: no cell to choose.
+            Order::Found => {
+                orders.founds.write(SendFoundHamlet);
+                continue;
+            }
             Order::GiveUp => {
                 orders.question.asked = None;
                 continue;
@@ -224,9 +255,6 @@ pub(super) fn send(
         let chosen = chosen.selected_ids().to_vec();
         match *order {
             Order::Come => orders.send_to(&facts, &grid, &chosen, cell),
-            Order::Found => {
-                orders.founds.write(SendFoundHamlet);
-            }
             Order::Build(building_type) => {
                 orders.builds.write(SendActionBuildBuilding {
                     chunk_id,
@@ -288,8 +316,10 @@ pub(super) fn send(
                 });
             }
             Order::Street
+            | Order::EraseStreet
             | Order::Fields
             | Order::Train(_)
+            | Order::Guard(_)
             | Order::Dissolve
             | Order::Speed(_)
             | Order::Stop(_)
@@ -302,6 +332,7 @@ pub(super) fn send(
             | Order::Challenge(_)
             | Order::Stance(_)
             | Order::Troop(..)
+            | Order::Found
             | Order::GiveUp => {}
         }
         nav.page = Page::Overview;
@@ -349,6 +380,9 @@ impl Orders<'_> {
             }
             Work::Tend(order) => {
                 self.farms.write(order);
+            }
+            Work::Guard(order) => {
+                self.rounds.write(order);
             }
         }
         *self.question = Question { work: Some(work), asked: None };

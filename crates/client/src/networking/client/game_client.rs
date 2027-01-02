@@ -22,7 +22,7 @@ pub(crate) fn world_name() -> String {
 }
 use crate::state::resources::{
     ActionTracker, ConnectionStatus, CurrentOrganization, GameDataCache, InventoryCache,
-    NotificationState, PlayerInfo, TrackedAction, UnitsCache, UnitsDataCache, Flocks, Wildlife, WorldCache,
+    Domain, NotificationState, PlayerInfo, TrackedAction, UnitsCache, UnitsDataCache, Flocks, Wildlife, WorldCache,
 };
 use crate::states::AppState;
 use shared::protocol::components::{LordPosition, MovingUnitId, MovingUnitPosition, OwnedByPlayer};
@@ -37,7 +37,7 @@ use shared::protocol::messages::{
     LoginSuccessMsg, LordCreateErrorMsg, LordCreatedMsg, LordDataMsg, MoveUnitToSlotMsg,
     OrganizationAtCellMsg, OrganizationLiquidatedMsg, PlayerOrganizationDataMsg,
     PopulationChangedMsg, RequestInventoryMsg, RequestOrganizationAtCellMsg,
-    RoadChunkSdfUpdateMsg, BuildingUpdateMsg, StreetsUpdateMsg, FieldsUpdateMsg, PaintFieldsMsg, SetRotationMsg, TendFieldsMsg, TerrainChunkDataMsg, TerritoryBorderSdfUpdateMsg,
+    RoadChunkSdfUpdateMsg, BuildingUpdateMsg, StreetsUpdateMsg, FieldsUpdateMsg, DomainMsg, EraseStreetMsg, PaintFieldsMsg, SetRotationMsg, TendFieldsMsg, TerrainChunkDataMsg, TerritoryBorderSdfUpdateMsg,
     TerritoryContourUpdateMsg, UnitPositionUpdatedMsg, UnitProfessionChangedMsg,
     UnitSlotUpdatedMsg, UnitWorkStatusUpdateMsg,
 };
@@ -144,6 +144,9 @@ pub struct SendEquipItem(pub EquipItemMsg);
 #[derive(Message, Clone)]
 pub struct SendPaintFields(pub PaintFieldsMsg);
 
+#[derive(Message)]
+pub struct SendEraseStreet(pub EraseStreetMsg);
+
 #[derive(Message, Clone)]
 pub struct SendTendFields(pub TendFieldsMsg);
 
@@ -165,6 +168,16 @@ pub struct SendChallenge(pub shared::protocol::combat::ChallengeMsg);
 
 #[derive(Message, Clone)]
 pub struct SendTroop(pub shared::protocol::combat::SetTroopMsg);
+
+#[derive(Message, Clone)]
+pub struct SendGuardLand(pub shared::protocol::standing::GuardLandMsg);
+
+/// Tell us again what the domain is worth.
+#[derive(Message, Clone)]
+pub struct SendLookAtStanding;
+
+#[derive(Message, Clone)]
+pub struct SendSurvey(pub shared::protocol::survey::SurveyMsg);
 
 #[derive(Message, Clone)]
 pub struct SendSetUpkeep(pub shared::UpkeepRule);
@@ -218,6 +231,7 @@ impl Plugin for GameClientPlugin {
             .insert_resource(HttpGlobalSender { tx: global_tx })
             .insert_resource(HttpGlobalReceiver::new(global_rx))
             .init_resource::<TerritoryDebugCells>()
+            .init_resource::<Domain>()
             .add_systems(
                 Update,
                 (
@@ -227,6 +241,7 @@ impl Plugin for GameClientPlugin {
                     receive_organization_data,
                     receive_game_data,
                     receive_wildlife,
+                    receive_domain,
                 ),
             )
             .add_systems(
@@ -265,7 +280,11 @@ impl Plugin for GameClientPlugin {
             .add_message::<SendStance>()
             .add_message::<SendChallenge>()
             .add_message::<SendTroop>()
+            .add_message::<SendSurvey>()
+            .add_message::<SendGuardLand>()
+            .add_message::<SendLookAtStanding>()
             .add_message::<SendPaintFields>()
+            .add_message::<SendEraseStreet>()
             .add_message::<SendTendFields>()
             .add_message::<SendSetRotation>()
             .add_message::<SendMoveUnitToSlot>()
@@ -299,7 +318,7 @@ impl Plugin for GameClientPlugin {
                     send_debug_delete_organization,
                     send_debug_spawn_unit,
                     send_destroy_building,
-                    (send_liquidate_organization, send_debug_time, send_stop_work, send_equip_item, send_set_upkeep, send_protect, send_fight, send_paint_fields, send_farm_orders),
+                    (send_liquidate_organization, send_debug_time, send_stop_work, send_equip_item, send_set_upkeep, send_protect, send_fight, (send_paint_fields, send_erase_street), (send_farm_orders, send_land_orders)),
                     receive_lord_created,
                     receive_lord_create_error,
                 ),
@@ -1631,6 +1650,14 @@ fn receive_fields_update(
     }
 }
 
+fn receive_domain(mut receivers: Query<&mut MessageReceiver<DomainMsg>>, mut domain: ResMut<Domain>) {
+    for mut receiver in receivers.iter_mut() {
+        if let Some(said) = receiver.receive().last() {
+            *domain = said.into();
+        }
+    }
+}
+
 /// Something was built, grows or was removed, by anyone.
 fn receive_building_update(
     mut receivers: Query<&mut MessageReceiver<BuildingUpdateMsg>>,
@@ -1656,6 +1683,8 @@ fn receive_building_update(
 fn receive_territory_contour_update(
     mut receivers: Query<&mut MessageReceiver<TerritoryContourUpdateMsg>>,
     mut contour_cache: ResMut<crate::rendering::territory::TerritoryContourCache>,
+    mut commands: Commands,
+    drawn: Query<(Entity, &crate::rendering::territory::TerritoryContourEntity)>,
 ) {
     for mut receiver in receivers.iter_mut() {
         for msg in receiver.receive() {
@@ -1664,6 +1693,11 @@ fn receive_territory_contour_update(
                 msg.chunk_id.x, msg.chunk_id.y
             );
             for contour_data in &msg.contours {
+                // The border has moved: it will be drawn again.
+                let same = |one: &crate::rendering::territory::TerritoryContourEntity| {
+                    (one.chunk_id, one.organization_id) == (msg.chunk_id, contour_data.organization_id)
+                };
+                drawn.iter().filter(|(_, one)| same(one)).for_each(|(entity, _)| commands.entity(entity).despawn());
                 contour_cache.add_contour(
                     msg.chunk_id,
                     contour_data.organization_id,
@@ -1797,10 +1831,14 @@ fn receive_unit_slot_updated(
     }
 }
 
-fn receive_hamlet_found_error(mut receivers: Query<&mut MessageReceiver<HamletFoundErrorMsg>>) {
+fn receive_hamlet_found_error(
+    mut receivers: Query<&mut MessageReceiver<HamletFoundErrorMsg>>,
+    mut notifications: ResMut<NotificationState>,
+) {
     for mut receiver in receivers.iter_mut() {
         for msg in receiver.receive() {
             warn!("❌ Hamlet founding failed: {}", msg.reason);
+            notifications.push_error(msg.reason);
         }
     }
 }
@@ -1912,6 +1950,20 @@ fn send_equip_item(
     }
 }
 
+fn send_land_orders(
+    mut guards: MessageReader<SendGuardLand>,
+    mut looks: MessageReader<SendLookAtStanding>,
+    mut guard: Query<&mut MessageSender<shared::protocol::standing::GuardLandMsg>>,
+    mut look: Query<&mut MessageSender<shared::protocol::standing::LookAtStandingMsg>>,
+) {
+    if let Some(mut sender) = guard.iter_mut().next() {
+        guards.read().for_each(|event| sender.send::<ReliableGameChannel>(event.0.clone()));
+    }
+    if let Some(mut sender) = look.iter_mut().next() {
+        looks.read().for_each(|_| sender.send::<ReliableGameChannel>(shared::protocol::standing::LookAtStandingMsg));
+    }
+}
+
 fn send_farm_orders(
     mut tending: MessageReader<SendTendFields>,
     mut rotations: MessageReader<SendSetRotation>,
@@ -1941,16 +1993,32 @@ fn send_paint_fields(
     }
 }
 
+fn send_erase_street(
+    mut events: MessageReader<SendEraseStreet>,
+    mut senders: Query<&mut MessageSender<EraseStreetMsg>>,
+) {
+    for SendEraseStreet(asked) in events.read() {
+        if let Some(mut sender) = senders.iter_mut().next() {
+            sender.send::<ReliableGameChannel>(*asked);
+        }
+    }
+}
+
 fn send_fight(
     mut choices: MessageReader<SendFightChoice>,
     mut stances: MessageReader<SendStance>,
     mut challenges: MessageReader<SendChallenge>,
     mut troops: MessageReader<SendTroop>,
+    mut surveys: MessageReader<SendSurvey>,
     mut fights: Query<&mut MessageSender<shared::protocol::combat::FightChoiceMsg>>,
     mut people: Query<&mut MessageSender<shared::protocol::combat::SetStanceMsg>>,
     mut rivals: Query<&mut MessageSender<shared::protocol::combat::ChallengeMsg>>,
     mut groups: Query<&mut MessageSender<shared::protocol::combat::SetTroopMsg>>,
+    mut teams: Query<&mut MessageSender<shared::protocol::survey::SurveyMsg>>,
 ) {
+    if let Some(mut sender) = teams.iter_mut().next() {
+        surveys.read().for_each(|event| sender.send::<ReliableGameChannel>(event.0.clone()));
+    }
     if let Some(mut sender) = groups.iter_mut().next() {
         troops.read().for_each(|event| sender.send::<ReliableGameChannel>(event.0.clone()));
     }

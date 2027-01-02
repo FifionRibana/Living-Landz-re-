@@ -20,6 +20,8 @@ pub struct DevConfig {
     pub encounter: Option<String>,
     /// How many raiders come to the lord of a player soon after their player arrives.
     pub raid: Option<u32>,
+    /// A domain may send a team out whatever it has.
+    pub survey: bool,
 }
 
 impl DevConfig {
@@ -35,6 +37,8 @@ impl DevConfig {
     /// arrives
     /// DEV_RAID=40 brings so many raiders near the lord of a player who has groups there, 30 seconds
     /// after the player arrives
+    /// DEV_SURVEY=true lets a domain send a team to mark out a parcel, whatever its people and its
+    /// dwellings
     pub fn from_env() -> Self {
         let dev_mode = std::env::var("DEV_MODE")
             .map(|v| v == "true" || v == "1")
@@ -72,6 +76,7 @@ impl DevConfig {
             hour_shift,
             encounter: std::env::var("DEV_ENCOUNTER").ok().filter(|_| dev_mode),
             raid: std::env::var("DEV_RAID").ok().filter(|_| dev_mode).and_then(|count| count.parse().ok()),
+            survey: dev_mode && std::env::var("DEV_SURVEY").is_ok_and(|v| v == "true" || v == "1"),
             wolf_moon: dev_mode && std::env::var("DEV_WOLF_MOON").is_ok_and(|v| v == "true" || v == "1"),
         }
     }

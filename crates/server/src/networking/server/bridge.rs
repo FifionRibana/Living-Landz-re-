@@ -5,7 +5,7 @@ use shared::{
     TerrainChunkId,
 };
 use shared::protocol::InventoryItemData;
-use shared::protocol::messages::{EquipItemMsg, PaintFieldsMsg, ProtectMsg, SetRotationMsg, TendFieldsMsg};
+use shared::protocol::messages::{DomainMsg, EquipItemMsg, EraseStreetMsg, PaintFieldsMsg, ProtectMsg, SetRotationMsg, TendFieldsMsg};
 use shared::protocol::combat::FightChoiceMsg;
 use shared::protocol::components::LordLook;
 use shared::protocol::people::{ForecastMsg, PeopleMsg, RequestForecastMsg};
@@ -116,6 +116,14 @@ pub enum BridgeEvent {
         player_id: u64,
         battle: shared::protocol::combat::BattleMsg,
     },
+    SendStanding {
+        player_id: u64,
+        standing: shared::protocol::standing::StandingMsg,
+    },
+    SendExpansion {
+        player_id: u64,
+        expansion: shared::protocol::survey::ExpansionMsg,
+    },
     SendTroops {
         player_id: u64,
         troops: shared::protocol::combat::TroopsMsg,
@@ -177,6 +185,10 @@ pub enum BridgeEvent {
         named_unit_count: i32,
         population_capacity: i32,
         immigrant: Option<shared::UnitData>,
+    },
+    SendDomain {
+        player_id: u64,
+        domain: DomainMsg,
     },
     SendHamletFounded {
         player_id: u64,
@@ -388,6 +400,18 @@ pub enum ActionRequest {
         player_id: u64,
         asked: shared::protocol::combat::SetStanceMsg,
     },
+    LookAtStanding {
+        player_id: u64,
+    },
+    /// People go and guard the parcels.
+    Guard {
+        player_id: u64,
+        asked: shared::protocol::standing::GuardLandMsg,
+    },
+    Survey {
+        player_id: u64,
+        asked: shared::protocol::survey::SurveyMsg,
+    },
     SetTroop {
         player_id: u64,
         asked: shared::protocol::combat::SetTroopMsg,
@@ -400,6 +424,10 @@ pub enum ActionRequest {
     SetRotation {
         player_id: u64,
         asked: SetRotationMsg,
+    },
+    EraseStreet {
+        player_id: u64,
+        asked: EraseStreetMsg,
     },
     PaintFields {
         player_id: u64,

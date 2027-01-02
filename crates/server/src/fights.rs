@@ -22,7 +22,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::time::{Instant, sleep, timeout_at};
 
 use crate::action_processor::ActionProcessor;
-use crate::database::tables::{open_fight, running_fights, save_stance, save_turn, stop_fight, untold_fights, who_fights};
+use crate::database::tables::{open_fight, running_fights, save_stance, save_turn, stop_fight, untold_fights, who_fights, who_surveys};
 use crate::networking::server::bridge::BridgeEvent;
 use crate::wildlife::Deed;
 use crate::work::failed;
@@ -667,10 +667,19 @@ impl Open {
 }
 
 impl ActionProcessor {
-    /// Nobody works, leaves nor changes arms in a fight.
+    /// Nobody does anything else in a fight.
     pub(crate) async fn check_no_fight(&self, unit_ids: &[u64]) -> Result<(), String> {
         match who_fights(&self.db_tables.pool, unit_ids).await.map_err(failed)? {
             Some(name) => Err(format!("{name} se bat : attendez la fin du combat")),
+            None => Ok(()),
+        }
+    }
+
+    /// Nobody works, leaves nor changes arms in a fight, or away with the surveyors.
+    pub(crate) async fn check_here(&self, unit_ids: &[u64]) -> Result<(), String> {
+        self.check_no_fight(unit_ids).await?;
+        match who_surveys(&self.db_tables.pool, unit_ids).await.map_err(failed)? {
+            Some(name) => Err(format!("{name} borne une terre : rappelez d'abord l'équipe")),
             None => Ok(()),
         }
     }

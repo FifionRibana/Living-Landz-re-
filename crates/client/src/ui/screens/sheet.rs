@@ -11,11 +11,13 @@ use shared::grid::{GridCell, GridConfig};
 use shared::kit::{BUILDINGS, Manner};
 use shared::land::{NoRoom, choose};
 use shared::protocol::people::Outcome;
+use shared::territory::{Rank, Refusal, Wanted, Way, lost_on_the_way, place, rank_for, way};
 use shared::wildlife::HUNT_LUCK;
 use shared::{
     BiomeTypeEnum, BuildingCategoryEnum, BuildingTypeEnum, ResourceSpecificTypeEnum, ShoreType, StreetData,
 };
 
+use super::alerts::alone_percent;
 use super::facts::{Facts, Task, now};
 use super::beasts::{self, Sign};
 use super::field::{self, FieldSheet};
@@ -125,6 +127,10 @@ pub struct CellSheet {
     pub lords: Vec<Visitor>,
     /// The cells that a farm works, when it is one.
     pub tends: Option<usize>,
+    /// No street reaches the building.
+    pub alone: bool,
+    /// How far its market is, for a workshop, in cells.
+    pub market: Option<u32>,
 }
 
 /// Something to build or to make.
@@ -138,6 +144,10 @@ pub struct Offer {
     pub costs: Vec<Cost>,
     /// The size there is room for on the cell, once the client knows it.
     pub room: Option<Room>,
+    /// Why it can't stand there.
+    pub refused: Option<String>,
+    /// The rank that it asks for, when the domain has not got there yet.
+    pub locked: Option<Rank>,
 }
 
 /// What a cell leaves to a building.
@@ -263,7 +273,11 @@ pub(super) fn update(
     .filter(|_| *overlay.get() == Overlay::None && !nav.closed && battles.now.is_none());
     if cell.is_some() && *last != cell {
         *last = cell;
-        nav.page = Page::Overview;
+        // While a place is chosen for a building, the sheet goes along from cell to cell.
+        let free = cell.is_some_and(|cell| facts.can_build(&cell));
+        if !(free && matches!(nav.page, Page::Building(_))) {
+            nav.page = Page::Overview;
+        }
     }
     let sheet = cell.map(|cell| {
         let data = facts.world.get_cell(&cell);
@@ -337,7 +351,7 @@ pub(super) fn update(
             size: building.and_then(|b| Some([b.size(), b.base_data.place?.largest.max(1)])),
             grows: building.and_then(|b| Some((kind?, b.next_size()?))),
             site: standing.and_then(|b| b.site()).map(|site| (site.progress(now()) * 100.0) as u32),
-            offers: offers(&facts, &nav, kind, |kind| rooms.get(&facts, &grid.layout, cell, kind)),
+            offers: offers(&facts, &nav, cell, kind, |kind| rooms.get(&facts, &grid.layout, cell, kind)),
             plan: plan(&facts, &nav, cell, &chosen),
             field: field::read(&facts, &grid, &cell, nav.page == Page::Rotation),
             flock: flock::read(&facts, &cell),
@@ -346,6 +360,11 @@ pub(super) fn update(
             tends: building.filter(|_| kind == Some(BuildingTypeEnum::Ferme)).map(|farm| {
                 let mine = |field: &&Field| field.farm == Some(farm.base_data.id);
                 facts.world.fields().filter(mine).count()
+            }),
+            alone: facts.domain.isolated.iter().any(|(alone, _)| *alone == cell),
+            market: kind.and_then(|kind| {
+                let crafts = !facts.game.recipes_for_building(kind.to_id()).is_empty();
+                facts.domain.to_market(&cell).filter(|_| crafts)
             }),
         }
     });
@@ -523,6 +542,22 @@ fn gathers(
         .collect()
 }
 
+impl Offer {
+    /// Its picture and its name. In grey with its rank, as long as the domain is too small for it.
+    pub fn title(&self, p: &mut ChildSpawnerCommands, theme: &Theme, icon: &str) {
+        let (tint, ink) = match self.locked {
+            Some(_) => (Color::srgba(0.8, 0.8, 0.8, 0.55), theme::MUTED),
+            None => (Color::WHITE, theme::TEXT),
+        };
+        tinted(p, theme, &self.image, icon, tint);
+        p.spawn((Node { flex_grow: 1.0, ..default() }, children![theme.bold(self.name.clone(), 15.0, ink)]));
+        if let Some(rank) = self.locked {
+            p.spawn(theme.text(rank.name(), theme::MUTED));
+            p.spawn(theme.icon("verrou", 16.0, theme::MUTED));
+        }
+    }
+}
+
 pub fn build_offer(facts: &Facts, kind: BuildingTypeEnum) -> Offer {
     Offer {
         order: Order::Build(kind),
@@ -538,6 +573,8 @@ pub fn build_offer(facts: &Facts, kind: BuildingTypeEnum) -> Offer {
             .map(|c| cost(facts, c.item_id, c.quantity, 0.0))
             .collect(),
         room: None,
+        refused: None,
+        locked: Some(rank_for(kind)).filter(|rank| *rank > facts.rank()),
     }
 }
 
@@ -553,10 +590,18 @@ pub(super) fn cost(facts: &Facts, item: i32, need: i32, least: f64) -> Cost {
 fn offers(
     facts: &Facts,
     nav: &Nav,
+    cell: GridCell,
     kind: Option<BuildingTypeEnum>,
     mut room: impl FnMut(BuildingTypeEnum) -> Option<Room>,
 ) -> Vec<Offer> {
-    let mut offer = |kind| Offer { room: room(kind), ..build_offer(facts, kind) };
+    let ground = facts.ground();
+    let mut offer = |kind| {
+        let refused = place(&cell, Wanted::Building(kind), facts.rank(), &|cell| ground.at(cell)).err();
+        // What is not known yet, the server will say.
+        let refused = refused.filter(|why| *why != Refusal::Unknown);
+        let refused = refused.map(|why| why.phrase(facts.domain.other(&cell)));
+        Offer { room: room(kind), refused, ..build_offer(facts, kind) }
+    };
     let page = nav.page;
     // The list shows what there is; the order, what it may take.
     let least = if matches!(page, Page::Work(_)) { nav.least() } else { 0.0 };
@@ -588,6 +633,8 @@ fn offers(
                     .map(|i| cost(facts, i.item_id, i.quantity, least))
                     .collect(),
                 room: None,
+                refused: None,
+                locked: None,
             })
             .collect(),
         _ => vec![],
@@ -744,6 +791,19 @@ impl CellSheet {
         if let Some((left, name)) = self.poor {
             let color = if left < 25 { theme::BAD } else { theme::TEXT };
             p.spawn(theme.bold(Key::PoorState.with(name).replacen("{}", &left.to_string(), 1), 15.0, color));
+        }
+        if self.alone {
+            p.spawn(theme.bold(Key::NoStreetHere.with(alone_percent()), 15.0, theme::BAD));
+        }
+        if let Some(cells) = self.market.filter(|cells| *cells > 0) {
+            let lost = lost_on_the_way(cells);
+            let ink = match way(lost) {
+                Way::Green => theme::GOOD,
+                Way::Yellow => theme::WARN,
+                Way::Red => theme::BAD,
+            };
+            let words = Key::FarFromMarket.with(cells).replacen("{}", &((lost * 100.0).round()).to_string(), 1);
+            p.spawn(theme.text(words, ink));
         }
         if let Some([size, largest]) = self.size {
             let words = Key::SizeHere.with(size).replacen("{}", &largest.to_string(), 1);
@@ -1070,15 +1130,13 @@ impl CellSheet {
                         Go::Page(Page::Building(kind)),
                     ))
                     .with_children(|p| {
-                        picture(p, theme, &offer.image, "marteau");
-                        p.spawn((
-                            Node {
-                                flex_grow: 1.0,
-                                ..default()
-                            },
-                            children![theme.bold(offer.name.clone(), 15.0, theme::TEXT)],
-                        ));
-                        if let Some(room) = offer.room {
+                        offer.title(p, theme, "marteau");
+                        if offer.locked.is_some() {
+                            return;
+                        }
+                        if let Some(why) = &offer.refused {
+                            p.spawn(theme.text(why.clone(), theme::BAD));
+                        } else if let Some(room) = offer.room {
                             let (words, ink) = match room {
                                 Room::Size(0) | Room::NoShore(0) => (Key::BodyOnly.into(), theme::MUTED),
                                 Room::Size(size) => (Key::SmallRoom.with(size), theme::MUTED),
@@ -1111,7 +1169,9 @@ impl CellSheet {
         if let Some((_, size)) = self.grows {
             p.spawn(theme.text(Key::GrowTo.with(size), theme::TEXT));
         }
-        if let Some(room) = offer.room {
+        if let Some(why) = &offer.refused {
+            p.spawn(theme.bold(why.clone(), 15.0, theme::BAD));
+        } else if let Some(room) = offer.room {
             let words = match room {
                 Room::Size(0) | Room::NoShore(0) => Key::RoomForBody.into(),
                 Room::Size(size) | Room::NoShore(size) => Key::RoomFor.with(size),
@@ -1130,6 +1190,13 @@ impl CellSheet {
         p.spawn(theme.text(Key::Materials, theme::MUTED));
         costs(p, theme, &offer.costs);
         let back = if self.grows.is_some() { Page::Overview } else { Page::Buildings(0) };
+        if offer.refused.is_some() {
+            p.spawn(theme.text(Key::TouchFreeCell, theme::MUTED));
+            p.spawn(row(6.0)).with_children(|p| {
+                button(p, theme, ButtonLook::Quiet, None, Key::Back.fr(), 1.0).insert(Go::Page(back));
+            });
+            return;
+        }
         self.answer(p, theme, Key::Launch, offer.order, back);
     }
 
@@ -1352,6 +1419,10 @@ pub fn picture(
     image: &Option<Handle<Image>>,
     icon: &str,
 ) {
+    tinted(p, theme, image, icon, Color::WHITE);
+}
+
+fn tinted(p: &mut ChildSpawnerCommands, theme: &Theme, image: &Option<Handle<Image>>, icon: &str, tint: Color) {
     p.spawn(Node {
         width: px(44),
         justify_content: JustifyContent::Center,
@@ -1362,7 +1433,7 @@ pub fn picture(
     .with_children(|p| match image {
         Some(image) => {
             p.spawn((
-                ImageNode::new(image.clone()),
+                ImageNode::new(image.clone()).with_color(tint),
                 Node {
                     max_width: px(42),
                     max_height: px(38),

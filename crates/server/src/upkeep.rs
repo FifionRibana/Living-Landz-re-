@@ -175,7 +175,7 @@ impl ActionProcessor {
             Order::Craft { recipe, .. } => self.recipe(recipe)?.required_skill_id,
             Order::Harvest(_) | Order::Tend => None,
             // A pupil is no craftsman yet.
-            Order::Train(_) => return Ok(false),
+            Order::Train(_) | Order::Guard => return Ok(false),
         };
         self.repair_something(post, people, skill, Some(action_id)).await
     }
@@ -218,6 +218,7 @@ impl ActionProcessor {
              WHERE m.organization_id = $1 AND NOT u.is_lord AND u.working_on_action_id IS NULL
                AND u.current_cell_q IS NOT NULL AND u.profession_id = ANY($2)
                AND NOT EXISTS (SELECT FROM combat.fighters f WHERE f.unit_id = u.id AND f.outcome IS NULL)
+               AND NOT EXISTS (SELECT FROM organizations.survey_members s WHERE s.unit_id = u.id)
                AND NOT EXISTS (SELECT FROM combat.wounds w
                    WHERE w.unit_id = u.id AND w.severity = 'severe' AND w.heals_at > now())
              ORDER BY u.id",
@@ -273,7 +274,7 @@ impl ActionProcessor {
         }
         // An object is repaired in the workshop, a building where it stands.
         let ease = match job.target {
-            RepairTarget::Object(_) => ease_of(standing.as_ref()),
+            RepairTarget::Object(_) => ease_of(standing.as_ref()) * self.ease_of_way(standing.as_ref()).await?,
             RepairTarget::Building(_) => 1.0,
         };
         let plan = Plan {
@@ -582,6 +583,7 @@ impl ActionProcessor {
             if let Ok(Some(player)) = player {
                 self.show_worn(player as u64, None).await;
                 if closed {
+                    self.show_domain(player as u64).await;
                     self.send_population_update(player as u64).await;
                 }
             }

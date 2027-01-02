@@ -19,7 +19,7 @@ pub struct OrganizationContour {
 }
 
 impl TerritoryContourCache {
-    /// Add a contour to the cache
+    /// Add a contour to the cache, in place of the one this organization had there
     pub fn add_contour(
         &mut self,
         chunk_id: TerrainChunkId,
@@ -36,10 +36,11 @@ impl TerritoryContourCache {
             fill_color,
         };
 
-        self.contours
-            .entry(chunk_id)
-            .or_insert_with(Vec::new)
-            .push(contour);
+        let contours = self.contours.entry(chunk_id).or_default();
+        contours.retain(|one| one.organization_id != organization_id);
+        if !contour.segments.is_empty() {
+            contours.push(contour);
+        }
     }
 
     /// Get all contours for a specific chunk

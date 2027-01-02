@@ -8,5 +8,7 @@ mod data_types;
 pub mod people;
 pub mod netcode_config;
 pub mod plugin;
+pub mod standing;
+pub mod survey;
 
 pub use data_types::*;

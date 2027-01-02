@@ -2,7 +2,6 @@ use bevy::prelude::*;
 use bevy::tasks::IoTaskPool;
 use shared::exploration::voronoi;
 use shared::grid::{GridCell, GridConfig};
-use shared::voronoi::zone_seed;
 use std::collections::HashMap;
 
 use crate::camera::MainCamera;
@@ -149,41 +148,6 @@ pub fn poll_territory_cells(
             debug_cells.0 = cells;
         }
     }
-}
-
-pub fn draw_org_voronoi_debug(
-    mut gizmos: Gizmos,
-    org_debug: Res<OrgVoronoiDebug>,
-    debug_state: Res<DebugOverlayState>,
-    grid_config: Res<GridConfig>,
-    camera_query: Query<&Transform, With<MainCamera>>,
-) {
-    if !org_debug.enabled && !debug_state.voronoi_domains {
-        return;
-    }
-    let Ok(camera_tf) = camera_query.single() else {
-        return;
-    };
-    let camera_pos = camera_tf.translation.truncate();
-
-    let center_hex = grid_config.layout.world_pos_to_hex(camera_pos);
-    let view_radius = 30;
-
-    let mut cell_zones: HashMap<GridCell, i64> = HashMap::new();
-
-    for dq in -view_radius..=view_radius {
-        for dr in -view_radius..=view_radius {
-            let cell = GridCell {
-                q: center_hex.x + dq,
-                r: center_hex.y + dr,
-            };
-
-            let seed = zone_seed(cell);
-            cell_zones.insert(cell, seed.q as i64 * 1_000_003 + seed.r as i64);
-        }
-    }
-
-    draw_voronoi_borders(&mut gizmos, &cell_zones, &grid_config.layout);
 }
 
 // ─── F12 — Mist/Exploration Voronoi ─────────────────────────────────

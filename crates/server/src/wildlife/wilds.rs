@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use shared::grid::GridCell;
 use shared::ground::chance;
 use shared::protocol::messages::WildlifeMsg;
-use shared::voronoi::hex_distance;
+use shared::grid::hex_distance;
 use shared::wildlife::{
     Avoided, Eye, FlockView, Folk, Ground, HUNT_PAUSE_H, HUNT_REACH, Herd, MEETING, Meeting, Moment, NIGHT_H, Raid,
     Species, TRACE, WILDLIFE, Zone, damage, decide, feeds_in_orchards, gather, hunt_chance, hunts, is_bold,

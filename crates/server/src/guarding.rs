@@ -157,6 +157,6 @@ impl ActionProcessor {
                 tracing::error!("Action {} does not wait for the morning: {e}", info.action_id);
             }
         }
-        !stopped.is_empty()
+        self.delay_survey(people, until).await || !stopped.is_empty()
     }
 }

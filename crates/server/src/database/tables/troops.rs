@@ -79,12 +79,14 @@ pub async fn save_troop(
     tx.commit().await
 }
 
-/// Where these people are, without those who are on their way or in a fight.
+/// Where these people are, without those who are on their way, with a
+/// survey team or in a fight.
 pub async fn standing_at(db: &mut PgConnection, people: &[u64]) -> Result<HashMap<u64, GridCell>, sqlx::Error> {
     let rows: Vec<(i64, i32, i32)> = sqlx::query_as(
         "SELECT u.id, u.current_cell_q, u.current_cell_r FROM units.units u
          WHERE u.id = ANY($1) AND u.current_cell_q IS NOT NULL AND u.current_cell_r IS NOT NULL
            AND NOT EXISTS (SELECT FROM combat.fighters f WHERE f.unit_id = u.id AND f.outcome IS NULL)
+           AND NOT EXISTS (SELECT FROM organizations.survey_members t WHERE t.unit_id = u.id)
            AND NOT EXISTS (SELECT FROM actions.move_unit_actions m JOIN actions.scheduled_actions s
                ON s.id = m.action_id WHERE m.unit_id = u.id AND s.status_id IN (1, 2))",
     )

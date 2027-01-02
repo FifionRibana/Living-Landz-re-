@@ -7,6 +7,8 @@ use crate::protocol::{
     },
     components::{LordLook, LordPosition, OwnedByPlayer},
     combat::{BattleMsg, ChallengeMsg, FightChoiceMsg, FightMsg, SetStanceMsg, SetTroopMsg, TroopsMsg},
+    standing::{GuardLandMsg, LookAtStandingMsg, StandingMsg},
+    survey::{ExpansionMsg, SurveyMsg},
     people::{ForecastMsg, PeopleMsg, RequestForecastMsg, RequestPeopleMsg},
     messages::{
         ActionBuildBuildingMsg, ActionBuildRoadMsg, ActionCompletedMsg, ActionCraftResourceMsg,
@@ -18,7 +20,7 @@ use crate::protocol::{
         OrganizationAtCellMsg, PlayerOrganizationDataMsg, PopulationChangedMsg,
         RequestInventoryMsg,
         RequestOrganizationAtCellMsg,
-        RoadChunkSdfUpdateMsg, BuildingUpdateMsg, StreetsUpdateMsg, FieldsUpdateMsg, PaintFieldsMsg, SetRotationMsg, TendFieldsMsg,
+        RoadChunkSdfUpdateMsg, BuildingUpdateMsg, StreetsUpdateMsg, FieldsUpdateMsg, DomainMsg, EraseStreetMsg, PaintFieldsMsg, SetRotationMsg, TendFieldsMsg,
         TerritoryBorderCellsMsg, TerritoryBorderSdfUpdateMsg, TerritoryContourUpdateMsg,
         UnitPositionUpdatedMsg, UnitProfessionChangedMsg, UnitSlotUpdatedMsg,
         UnitWorkStatusUpdateMsg,
@@ -124,6 +126,16 @@ impl Plugin for ProtocolPlugin {
             .add_direction(NetworkDirection::ServerToClient);
         app.register_message::<TroopsMsg>()
             .add_direction(NetworkDirection::ServerToClient);
+        app.register_message::<ExpansionMsg>()
+            .add_direction(NetworkDirection::ServerToClient);
+        app.register_message::<StandingMsg>()
+            .add_direction(NetworkDirection::ServerToClient);
+        app.register_message::<GuardLandMsg>()
+            .add_direction(NetworkDirection::ClientToServer);
+        app.register_message::<LookAtStandingMsg>()
+            .add_direction(NetworkDirection::ClientToServer);
+        app.register_message::<SurveyMsg>()
+            .add_direction(NetworkDirection::ClientToServer);
         app.register_message::<SetTroopMsg>()
             .add_direction(NetworkDirection::ClientToServer);
         app.register_message::<FightMsg>()
@@ -147,6 +159,8 @@ impl Plugin for ProtocolPlugin {
         app.register_message::<BuildingUpdateMsg>()
             .add_direction(NetworkDirection::ServerToClient);
         app.register_message::<StreetsUpdateMsg>()
+            .add_direction(NetworkDirection::ServerToClient);
+        app.register_message::<DomainMsg>()
             .add_direction(NetworkDirection::ServerToClient);
         app.register_message::<FieldsUpdateMsg>()
             .add_direction(NetworkDirection::ServerToClient);
@@ -207,6 +221,8 @@ impl Plugin for ProtocolPlugin {
         app.register_message::<StopWorkMsg>()
             .add_direction(NetworkDirection::ClientToServer);
         app.register_message::<EquipItemMsg>()
+            .add_direction(NetworkDirection::ClientToServer);
+        app.register_message::<EraseStreetMsg>()
             .add_direction(NetworkDirection::ClientToServer);
         app.register_message::<PaintFieldsMsg>()
             .add_direction(NetworkDirection::ClientToServer);

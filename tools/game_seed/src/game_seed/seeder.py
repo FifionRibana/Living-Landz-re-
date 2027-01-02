@@ -115,6 +115,9 @@ class Seeder:
                 report["actions.action_statuses"] = self._seed_id_name(
                     cur, "actions.action_statuses", data.action_statuses
                 )
+                report["terrain.road_types"] = self._seed_road_types(
+                    cur, data.road_categories, data.road_types
+                )
                 report["organizations.organization_types"] = (
                     self._seed_organization_types(cur, data.organization_types)
                 )
@@ -252,6 +255,30 @@ class Seeder:
                 (e.id, e.name, e.extra.get("code")),
             )
         return {"upserted": len(entries)}
+
+    def _seed_road_types(
+        self,
+        cur: psycopg.Cursor[Any],
+        categories: list[LookupEntry],
+        types: list[LookupEntry],
+    ) -> TableStats:
+        """Seed the kinds of streets: no street can be saved without them (FK).
+
+        Those already there stay as they are: streets point to them.
+        """
+        for e in categories:
+            cur.execute(
+                "INSERT INTO terrain.road_categories (id, name) "
+                "VALUES (%s, %s) ON CONFLICT DO NOTHING",
+                (e.id, e.name),
+            )
+        for e in types:
+            cur.execute(
+                "INSERT INTO terrain.road_types (id, category_id, variant) "
+                "VALUES (%s, %s, %s) ON CONFLICT DO NOTHING",
+                (e.id, e.extra["category_id"], e.name),
+            )
+        return {"upserted": len(types)}
 
     def _seed_organization_types(
         self, cur: psycopg.Cursor[Any], entries: list[LookupEntry]

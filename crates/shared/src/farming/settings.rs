@@ -40,8 +40,6 @@ pub struct Settings {
     pub farm_far: u32,
     /// The part of the work that each cell of distance adds.
     pub travel_per_cell: f64,
-    /// How many fields there may be between a field and its road.
-    pub road_depth: u32,
     /// The age of the first fruits and of the full yield, in days.
     pub orchard_first_days: f64,
     pub orchard_full_days: f64,
