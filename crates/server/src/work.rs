@@ -12,10 +12,12 @@ use shared::people::{
     Master, Skill, StressLevel, Trait, settings, speed_at_work,
 };
 use shared::protocol::messages::EquipItemMsg;
+use shared::wildlife::{HUNT_LUCK, HUNT_REACH};
+use sqlx::PgConnection;
 use shared::protocol::people::LifeEvent;
 pub use shared::protocol::people::WorkOrder as Order;
 use shared::{
-    ActionBaseData, ActionData, ActionSpecificTypeEnum, ActionStatusEnum, ActionTypeEnum,
+    ResourceSpecificTypeEnum, ActionBaseData, ActionData, ActionSpecificTypeEnum, ActionStatusEnum, ActionTypeEnum,
     BuildingData, BuildingTypeEnum, EquipmentSlotEnum,
     CraftResourceAction, FarmAction, HarvestResourceAction, HarvestYield, Manner, ProfessionEnum, Recipe,
     SpecificAction, TerrainChunkId, TrainUnitAction,
@@ -44,6 +46,9 @@ pub struct Post {
 
 /// The skill whose works are done with a hammer.
 const HAMMERED: &str = "smithing";
+
+/// What an animal may give, in the order it is told.
+const LOOT: [&str; 5] = ["meat", "hide", "pelt", "antler", "ivory"];
 
 /// What an order comes to, once everything is checked.
 pub(crate) struct Plan {
@@ -556,11 +561,16 @@ impl ActionProcessor {
                 let yields = self.game_state.harvest_yields_for(resource.to_id());
                 let first = yields.first().ok_or("Il n'y a rien à récolter ici")?;
                 let skill = self.skill(first.skill_id)?;
+                let hunts = resource == ResourceSpecificTypeEnum::Game;
+                if hunts && self.wilds.lock().await.game_near(&self.game_state.species, cell).is_none() {
+                    return Err(format!("Il n'y a pas de gibier à moins de {HUNT_REACH} cases"));
+                }
                 if let Some(kind) = tool {
                     self.choose_tools(lord, kind, skill, &mut workers).await?;
                 }
+                let item = self.game_state.item_name(first.result_item_id, FRENCH);
                 Ok(Plan {
-                    name: self.game_state.item_name(first.result_item_id, FRENCH),
+                    name: if hunts { "Chasse".into() } else { item },
                     hours: f64::from(first.duration_seconds) / 3600.0 / speed_of(&workers, skill) / ease,
                     action: SpecificAction::HarvestResource(HarvestResourceAction {
                         player_id,
@@ -693,6 +703,7 @@ impl ActionProcessor {
         let mut master = None;
         let mut masterpieces = Vec::new();
         let mut field = None;
+        let mut caught = None;
         let skill = match order {
             Order::Tend => {
                 field = self.finish_chore(&mut tx, info, &places, &workers, standing.as_ref(), workshop).await?;
@@ -769,7 +780,14 @@ impl ActionProcessor {
                     ..gathering(first, best.map_or(0.0, |one| one.knowledge(skill)))
                 };
                 let chance = rand::random();
-                for found in &yields {
+                if resource == ResourceSpecificTypeEnum::Game {
+                    let making = Making { material: first.material(), ..making };
+                    let quality = making.quality(character, chance).unwrap_or_default();
+                    caught = self.hunt(&mut tx, info.cell, lords, quality).await?;
+                }
+                // What a hunter brings back comes from the animal.
+                let gathered = yields.iter().filter(|_| resource != ResourceSpecificTypeEnum::Game);
+                for found in gathered {
                     let making = Making { material: found.material(), ..making };
                     let quality = making.quality(character, chance).unwrap_or_default();
                     let pile = Pile::fresh(found.base_quantity, quality);
@@ -817,9 +835,44 @@ impl ActionProcessor {
         for (_, name, item, quality) in masterpieces {
             self.tell_masterpiece(info.player_id, &name, item, quality);
         }
+        if let Some(reason) = caught {
+            self.bridge_sender.send(BridgeEvent::SendActionError { player_id: info.player_id, reason });
+        }
         self.show_fields(field.into_iter().collect());
         self.show_stock(info.player_id, lord).await;
         Ok(())
+    }
+
+    /// An outing of hunters: with some luck, an animal of the nearest herd. What it gives goes `to`
+    /// the lord. Gives what the player reads.
+    async fn hunt(
+        &self,
+        db: &mut PgConnection,
+        from: GridCell,
+        to: Place,
+        quality: f64,
+    ) -> Result<Option<String>, String> {
+        if rand::random::<f64>() >= HUNT_LUCK {
+            return Ok(None);
+        }
+        let all = &self.game_state.species;
+        let mut wilds = self.wilds.lock().await;
+        let Some(herd) = wilds.game_near(all, from) else { return Ok(None) };
+        let killed = wilds.kill(all, herd);
+        drop(wilds);
+        let Some(one) = all.iter().find(|one| one.id == killed) else { return Ok(None) };
+        let mut gains = Vec::new();
+        for part in LOOT {
+            let Some(&count) = one.params.loot.get(part) else { continue };
+            // A hide comes tanned, as it always did.
+            let slug = if part == "hide" { "leather" } else { part };
+            let Some(item) = self.game_state.item_by_slug(slug) else { continue };
+            let goods = Goods::New { item: item.id, pile: Pile::fresh(count, quality), made: None };
+            transfer(db, goods, Some(to)).await.map_err(failed)?;
+            gains.push(format!("{count} × {}", self.game_state.item_name(item.id, FRENCH).to_lowercase()));
+        }
+        let name = self.game_state.get_translation("species", killed.into(), "name", FRENCH);
+        Ok(Some(format!("La chasse a réussi : {}. {}", name.unwrap_or_default().to_lowercase(), gains.join(", "))))
     }
 
     pub(crate) fn tell_masterpiece(&self, player_id: u64, name: &str, item: i32, quality: f64) {
